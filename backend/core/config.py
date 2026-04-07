@@ -15,6 +15,8 @@ class Settings(BaseSettings):
     supabase_url: str = Field(default="https://placeholder.supabase.co", env="SUPABASE_URL")
     supabase_anon_key: str = Field(default="placeholder", env="SUPABASE_KEY")
     supabase_service_key: str = Field(default="placeholder", env="SUPABASE_SERVICE_KEY")
+    # JWT secret for local token validation (Settings > API > JWT Secret in Supabase dashboard)
+    supabase_jwt_secret: str = Field(default="", env="SUPABASE_JWT_SECRET")
     
     # Database
     database_url: str = Field(default="postgresql://localhost", env="DATABASE_URL")
@@ -26,7 +28,7 @@ class Settings(BaseSettings):
     
     # CORS Configuration — valor bruto separado por vírgulas, use cors_origins_list para obter a lista
     cors_origins: str = Field(
-        default="http://localhost:3000,http://localhost:3001,https://sl-academy.vercel.app",
+        default="http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:3003,http://localhost:3004,http://localhost:3005,http://localhost:3006,http://localhost:3007,http://localhost:3008,http://localhost:3009,http://localhost:3010,https://sl-academy.vercel.app",
         env="CORS_ORIGINS"
     )
 

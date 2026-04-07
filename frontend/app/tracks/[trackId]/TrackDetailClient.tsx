@@ -6,17 +6,19 @@ import Link from 'next/link';
 import { DashboardLayout } from '@/components/DashboardLayout';
 import { trackApi, lessonApi } from '@/lib/api';
 import { Track, Lesson } from '@/types';
+import { motion } from 'framer-motion';
+
+import { ArrowLeft, Clock, Play, ChevronRight, BookOpen, Lock, CheckCircle2, AlertCircle } from 'lucide-react';
 
 function SkeletonLesson() {
     return (
-        <div className="card p-5 flex items-start gap-4">
-            <div className="skeleton w-14 h-14 rounded-xl flex-shrink-0" />
-            <div className="flex-1 space-y-2">
-                <div className="skeleton h-4 w-1/2" />
-                <div className="skeleton h-3 w-3/4" />
-                <div className="skeleton h-3 w-1/4" />
+        <div className="bg-white dark:bg-[#0d1c32] rounded-3xl p-6 flex flex-col md:flex-row md:items-center gap-6 shadow-[0_10px_20px_-10px_rgba(4,19,41,0.02)] border border-transparent dark:border-white/5 animate-pulse mt-4">
+            <div className="w-14 h-14 bg-[#f2f4f6] dark:bg-[#041329] rounded-xl flex-shrink-0" />
+            <div className="flex-1 space-y-3 pt-1 w-full">
+                <div className="h-3 bg-[#e2e8f0] dark:bg-white/5 w-1/3 rounded" />
+                <div className="h-4 bg-[#e2e8f0] dark:bg-white/5 w-2/3 rounded" />
             </div>
-            <div className="skeleton w-6 h-6 rounded" />
+            <div className="w-12 h-12 bg-[#f2f4f6] dark:bg-[#041329] rounded-xl flex-shrink-0" />
         </div>
     );
 }
@@ -46,7 +48,7 @@ export default function TrackDetailClient() {
             setTrack(trackData);
             setLessons(lessonsData.filter(l => !l.deleted_at).sort((a, b) => a.position - b.position));
         } catch (err: any) {
-            setError(err.message || 'Erro ao carregar trilha');
+            setError(err.message || 'Erro de contingência no registro da trilha');
         } finally {
             setLoading(false);
         }
@@ -54,118 +56,157 @@ export default function TrackDetailClient() {
 
     const formatDuration = (seconds: number): string => {
         const m = Math.floor(seconds / 60);
-        if (m < 60) return `${m} min`;
+        if (m < 60) return `${m} MIN`;
         const h = Math.floor(m / 60);
         const rem = m % 60;
-        return rem > 0 ? `${h}h ${rem}min` : `${h}h`;
+        return rem > 0 ? `${h}H ${rem}MIN` : `${h}H`;
     };
 
     return (
         <DashboardLayout>
-            <div className="max-w-3xl mx-auto space-y-6">
-                {/* Back */}
-                <button
+            <div className="max-w-5xl mx-auto space-y-12 pb-24">
+
+                {/* Tactical Navigation */}
+                <motion.button
+                    initial={{ opacity: 0, x: -10 }}
+                    animate={{ opacity: 1, x: 0 }}
                     onClick={() => router.back()}
-                    className="inline-flex items-center gap-2 text-sm text-slate-400 hover:text-slate-200 transition-colors"
+                    className="group flex items-center gap-4 text-xs font-black text-[#76849f] dark:text-slate-400 uppercase tracking-widest hover:text-[#041329] dark:hover:text-white transition-all"
                 >
-                    <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" />
-                    </svg>
-                    Voltar
-                </button>
+                    <div className="w-10 h-10 rounded-xl bg-white dark:bg-[#0d1c32] shadow-[0_10px_20px_-10px_rgba(4,19,41,0.06)] border border-transparent dark:border-white/5 flex items-center justify-center group-hover:border-[#00dce5]/30 transition-all">
+                        <ArrowLeft size={16} className="group-hover:-translate-x-1 transition-transform" />
+                    </div>
+                    Voltar ao Hub Clínico
+                </motion.button>
 
                 {error && (
-                    <div className="alert-error">
-                        <svg className="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z" />
-                        </svg>
-                        <p>{error}</p>
-                    </div>
+                    <motion.div
+                        initial={{ opacity: 0, y: -10 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        className="bg-[#ba1a1a]/5 border border-[#ba1a1a]/20 p-6 rounded-[2rem] flex items-center gap-6 shadow-sm"
+                    >
+                        <div className="w-12 h-12 bg-white dark:bg-[#041329] rounded-2xl flex items-center justify-center shadow-sm">
+                            <AlertCircle size={24} className="text-[#ba1a1a]" />
+                        </div>
+                        <span className="text-sm font-black text-[#041329] dark:text-white uppercase tracking-wider">{error}</span>
+                    </motion.div>
                 )}
 
                 {loading ? (
-                    <>
-                        <div className="space-y-2">
-                            <div className="skeleton h-7 w-1/2 rounded-lg" />
-                            <div className="skeleton h-4 w-3/4 rounded" />
+                    <div className="space-y-12 mt-8">
+                        <div className="space-y-6">
+                            <div className="h-16 bg-[#e2e8f0] dark:bg-white/5 w-1/2 rounded-2xl animate-pulse" />
+                            <div className="h-4 bg-[#e2e8f0] dark:bg-white/5 w-3/4 rounded-xl animate-pulse" />
                         </div>
-                        <div className="space-y-3">
-                            {[1, 2, 3].map(i => <SkeletonLesson key={i} />)}
+                        <div className="grid grid-cols-1 gap-4">
+                            {[1, 2, 3, 4].map(i => <SkeletonLesson key={i} />)}
                         </div>
-                    </>
+                    </div>
                 ) : track ? (
-                    <>
-                        {/* Track Header */}
-                        <div className="card p-6">
-                            <div className="flex items-start gap-4">
-                                <div className="w-12 h-12 bg-blue-600/15 border border-blue-500/20 rounded-xl flex items-center justify-center flex-shrink-0">
-                                    <svg className="w-6 h-6 text-blue-400" fill="none" stroke="currentColor" strokeWidth={1.5} viewBox="0 0 24 24">
-                                        <path strokeLinecap="round" strokeLinejoin="round" d="M12 6.042A8.967 8.967 0 0 0 6 3.75c-1.052 0-2.062.18-3 .512v14.25A8.987 8.987 0 0 1 6 18c2.305 0 4.408.867 6 2.292m0-14.25a8.966 8.966 0 0 1 6-2.292c1.052 0 2.062.18 3 .512v14.25A8.987 8.987 0 0 0 18 18a8.967 8.967 0 0 0-6 2.292m0-14.25v14.25" />
-                                    </svg>
-                                </div>
-                                <div className="flex-1">
-                                    <h1 className="text-xl font-bold text-slate-100">{track.title}</h1>
+                    <motion.div
+                        initial={{ opacity: 0, y: 20 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        className="space-y-12"
+                    >
+                        {/* Track Intellectual Header */}
+                        <div className="relative bg-white dark:bg-[#0d1c32] rounded-[3rem] p-10 md:p-16 shadow-[0_20px_40px_-15px_rgba(4,19,41,0.04)] dark:shadow-none border border-transparent dark:border-white/5 overflow-hidden">
+                            <div className="absolute top-0 right-0 w-[400px] h-[400px] bg-gradient-to-bl from-[#00dce5]/10 to-transparent dark:from-[#00dce5]/5 rounded-bl-full pointer-events-none" />
+
+                            <div className="space-y-6 relative z-10 flex flex-col md:flex-row md:items-end justify-between gap-10">
+                                <div className="max-w-3xl space-y-6">
+                                    <div className="flex items-center gap-3">
+                                        <div className="w-1.5 h-6 bg-[#00dce5] rounded-full shadow-[0_0_10px_rgba(0,220,229,0.5)]" />
+                                        <span className="text-xs font-bold text-[#76849f] dark:text-slate-400 uppercase tracking-widest">Protocolo Vigente</span>
+                                    </div>
+                                    <h1 className="text-5xl sm:text-6xl md:text-7xl font-black text-[#041329] dark:text-white tracking-tighter leading-[0.95]">
+                                        {track.title}
+                                    </h1>
                                     {track.description && (
-                                        <p className="text-sm text-slate-400 mt-1">{track.description}</p>
+                                        <p className="text-[#44474d] dark:text-slate-300 text-lg font-medium leading-relaxed max-w-2xl">
+                                            {track.description}
+                                        </p>
                                     )}
-                                    <p className="text-xs text-slate-500 mt-2">
-                                        {lessons.length} {lessons.length === 1 ? 'aula' : 'aulas'}
-                                    </p>
+                                </div>
+
+                                <div className="bg-[#f7f9fb] dark:bg-[#041329] rounded-[2rem] border border-transparent dark:border-white/5 py-8 px-10 text-center shadow-inner min-w-[200px]">
+                                    <div className="text-5xl font-black text-[#00dce5] tracking-tighter leading-none mb-2">{lessons.length}</div>
+                                    <div className="text-[11px] font-black text-[#76849f] dark:text-slate-500 uppercase tracking-widest">Unidades<br />Operacionais</div>
                                 </div>
                             </div>
                         </div>
 
-                        {lessons.length === 0 ? (
-                            <div className="card">
-                                <div className="empty-state">
-                                    <svg className="empty-state-icon" fill="none" stroke="currentColor" strokeWidth={1.5} viewBox="0 0 24 24">
-                                        <path strokeLinecap="round" strokeLinejoin="round" d="M5.25 5.653c0-.856.917-1.398 1.667-.986l11.54 6.347a1.125 1.125 0 0 1 0 1.972l-11.54 6.347a1.125 1.125 0 0 1-1.667-.986V5.653Z" />
-                                    </svg>
-                                    <p className="empty-state-title">Nenhuma aula disponível</p>
-                                    <p className="empty-state-text">Esta trilha ainda não possui aulas publicadas</p>
+                        {/* Lessons Execution Grid */}
+                        <div className="space-y-6 pt-4">
+                            <div className="flex items-center justify-between border-b border-[#f2f4f6] dark:border-white/5 pb-6">
+                                <h2 className="text-sm font-black text-[#041329] dark:text-white uppercase tracking-[0.2em] ml-2">Plano de Execução</h2>
+                                <span className="bg-[#E9C349]/10 text-[#E9C349] px-3 py-1.5 rounded-md text-[10px] font-black uppercase tracking-widest">Acesso Restrito</span>
+                            </div>
+
+                            {lessons.length === 0 ? (
+                                <div className="bg-white dark:bg-[#0d1c32] rounded-[3rem] border border-transparent dark:border-white/5 p-24 text-center shadow-[0_20px_40px_-15px_rgba(4,19,41,0.04)] dark:shadow-none">
+                                    <div className="w-20 h-20 bg-[#f7f9fb] dark:bg-[#041329] rounded-[2rem] flex items-center justify-center mx-auto mb-8 shadow-inner">
+                                        <Lock size={32} strokeWidth={2} className="text-[#76849f] dark:text-slate-500" />
+                                    </div>
+                                    <h3 className="text-xl font-black text-[#041329] dark:text-white tracking-tighter mb-2">Content Deployment Pending</h3>
+                                    <p className="text-sm font-semibold text-[#76849f] dark:text-slate-400">Novas unidades clínicas serão operacionalizadas em breve nesta trilha.</p>
                                 </div>
-                            </div>
-                        ) : (
-                            <div className="space-y-3">
-                                {lessons.map((lesson, index) => (
-                                    <Link
-                                        key={lesson.id}
-                                        href={`/lessons/${lesson.id}`}
-                                        className="card p-5 flex items-start gap-4 hover:border-blue-500/30 hover:bg-blue-600/[0.03] transition-all group block"
-                                    >
-                                        <div className="flex-shrink-0 w-11 h-11 bg-blue-600/15 border border-blue-500/20 rounded-xl flex items-center justify-center group-hover:bg-blue-600/25 transition-colors">
-                                            <span className="text-sm font-bold text-blue-400">{index + 1}</span>
-                                        </div>
-                                        <div className="flex-1 min-w-0">
-                                            <h3 className="text-sm font-semibold text-slate-100 group-hover:text-blue-300 transition-colors leading-snug">
-                                                {lesson.title}
-                                            </h3>
-                                            {lesson.description && (
-                                                <p className="text-xs text-slate-500 mt-0.5 line-clamp-2">{lesson.description}</p>
-                                            )}
-                                            <div className="flex items-center gap-3 mt-1.5">
-                                                <span className="inline-flex items-center gap-1 text-xs text-slate-500">
-                                                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                                                        <path strokeLinecap="round" strokeLinejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z" />
-                                                    </svg>
-                                                    {formatDuration(lesson.duration_seconds)}
-                                                </span>
-                                                <span className="inline-flex items-center gap-1 text-xs text-slate-500">
-                                                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                                                        <path strokeLinecap="round" strokeLinejoin="round" d="M5.25 5.653c0-.856.917-1.398 1.667-.986l11.54 6.347a1.125 1.125 0 0 1 0 1.972l-11.54 6.347a1.125 1.125 0 0 1-1.667-.986V5.653Z" />
-                                                    </svg>
-                                                    Vídeo
-                                                </span>
-                                            </div>
-                                        </div>
-                                        <svg className="w-4 h-4 text-slate-600 group-hover:text-blue-400 flex-shrink-0 mt-1 transition-colors" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                                            <path strokeLinecap="round" strokeLinejoin="round" d="M8.25 4.5l7.5 7.5-7.5 7.5" />
-                                        </svg>
-                                    </Link>
-                                ))}
-                            </div>
-                        )}
-                    </>
+                            ) : (
+                                <div className="grid grid-cols-1 gap-4">
+                                    {lessons.map((lesson, index) => (
+                                        <motion.div
+                                            initial={{ opacity: 0, scale: 0.98 }}
+                                            animate={{ opacity: 1, scale: 1 }}
+                                            transition={{ duration: 0.4, delay: index * 0.05 }}
+                                            key={lesson.id}
+                                        >
+                                            <Link
+                                                href={`/lessons/${lesson.id}`}
+                                                className="group bg-white dark:bg-[#0d1c32] rounded-[2rem] p-6 lg:p-8 flex flex-col md:flex-row md:items-center gap-6 lg:gap-10 border border-transparent dark:border-white/5 hover:border-slate-200 dark:hover:border-[#00dce5]/30 shadow-[0_10px_20px_-10px_rgba(4,19,41,0.02)] transition-all duration-300 relative overflow-hidden"
+                                            >
+                                                {/* Left Accent Bar */}
+                                                <div className="absolute top-0 left-0 w-2 h-full bg-[#00dce5] opacity-0 group-hover:opacity-100 transition-opacity" />
+
+                                                <div className="flex-shrink-0 w-16 h-16 bg-[#f7f9fb] dark:bg-[#041329] rounded-2xl flex items-center justify-center relative overflow-hidden shadow-sm">
+                                                    <span className="text-2xl font-black text-[#041329]/20 dark:text-white/20 group-hover:text-[#00dce5] transition-colors relative z-10">
+                                                        {(index + 1).toString().padStart(2, '0')}
+                                                    </span>
+                                                </div>
+
+                                                <div className="flex-1 space-y-2">
+                                                    <div className="flex items-center gap-4 mb-1">
+                                                        <span className="text-[10px] font-black text-[#E9C349] uppercase tracking-[0.2em] bg-[#E9C349]/10 px-2 py-0.5 rounded-md">Módulo Clínico</span>
+                                                    </div>
+                                                    <h3 className="text-2xl font-black text-[#041329] dark:text-white tracking-tighter group-hover:text-[#00dce5] transition-colors pr-4">
+                                                        {lesson.title}
+                                                    </h3>
+                                                    {lesson.description && (
+                                                        <p className="text-sm font-medium text-[#76849f] dark:text-slate-400 leading-relaxed line-clamp-2 pr-8">
+                                                            {lesson.description}
+                                                        </p>
+                                                    )}
+
+                                                    <div className="flex flex-wrap items-center gap-6 pt-4">
+                                                        <div className="flex items-center gap-2 text-xs font-bold text-[#041329] dark:text-white uppercase tracking-widest bg-[#f7f9fb] dark:bg-[#041329] px-3 py-1.5 rounded-lg border border-[#e2e8f0] dark:border-white/5">
+                                                            <Clock size={14} className="text-[#00dce5]" />
+                                                            {formatDuration(lesson.duration_seconds)}
+                                                        </div>
+                                                        <div className="flex items-center gap-2 text-xs font-bold text-[#041329] dark:text-white uppercase tracking-widest bg-[#f7f9fb] dark:bg-[#041329] px-3 py-1.5 rounded-lg border border-[#e2e8f0] dark:border-white/5">
+                                                            <Play size={14} className="text-[#ba1a1a]" />
+                                                            <span className="mt-0.5">Vídeo Ops</span>
+                                                        </div>
+                                                    </div>
+                                                </div>
+
+                                                <div className="flex-shrink-0 flex items-center justify-center w-14 h-14 rounded-2xl bg-[#f7f9fb] dark:bg-[#041329] text-[#76849f] dark:text-slate-500 group-hover:bg-[#00dce5] group-hover:text-white transition-colors shadow-sm ml-auto md:ml-0 self-end md:self-center">
+                                                    <ChevronRight size={24} strokeWidth={2.5} />
+                                                </div>
+                                            </Link>
+                                        </motion.div>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+                    </motion.div>
                 ) : null}
             </div>
         </DashboardLayout>

@@ -1,13 +1,10 @@
-/**
- * SL Academy Platform - Doubt Form Component
- * Form for submitting doubts with text and optional image
- */
-
 'use client';
 
 import { useState } from 'react';
+import { motion } from 'framer-motion';
 import { doubtApi, uploadApi } from '@/lib/api';
 import { DoubtCreate } from '@/types';
+import { ImagePlus, X, Send, AlertCircle, Loader2 } from 'lucide-react';
 
 interface DoubtFormProps {
   lessonId: string;
@@ -22,99 +19,55 @@ export function DoubtForm({ lessonId, onSuccess }: DoubtFormProps) {
   const [error, setError] = useState<string | null>(null);
   const [textError, setTextError] = useState<string | null>(null);
 
-  const validateText = (value: string): boolean => {
-    if (value.length < 10) {
-      setTextError('A dúvida deve ter pelo menos 10 caracteres');
+  const validateText = (value: string) => {
+    if (value.length > 0 && value.length < 10) {
+      setTextError('Mínimo de 10 caracteres');
       return false;
     }
     if (value.length > 5000) {
-      setTextError('A dúvida não pode ter mais de 5000 caracteres');
+      setTextError('Máximo de 5000 caracteres');
       return false;
     }
     setTextError(null);
     return true;
   };
 
-  const handleTextChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    const value = e.target.value;
-    setText(value);
-    if (value.length > 0) {
-      validateText(value);
-    } else {
-      setTextError(null);
-    }
-  };
-
   const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-
-    // Validate file size (5MB)
-    if (file.size > 5 * 1024 * 1024) {
-      setError('A imagem não pode ter mais de 5MB');
+    if (file.size > 5 * 1024 * 1024) { setError('Imagem maior que 5MB'); return; }
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      setError('Use JPEG, PNG ou WebP');
       return;
     }
-
-    // Validate file type
-    const validTypes = ['image/jpeg', 'image/png', 'image/webp'];
-    if (!validTypes.includes(file.type)) {
-      setError('Formato de imagem inválido. Use JPEG, PNG ou WebP');
-      return;
-    }
-
     setImageFile(file);
     setError(null);
-
-    // Create preview
     const reader = new FileReader();
-    reader.onloadend = () => {
-      setImagePreview(reader.result as string);
-    };
+    reader.onloadend = () => setImagePreview(reader.result as string);
     reader.readAsDataURL(file);
-  };
-
-  const handleRemoveImage = () => {
-    setImageFile(null);
-    setImagePreview(null);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-
-    if (!validateText(text)) {
+    if (!validateText(text) || text.trim().length < 10) {
+      setTextError('Mínimo de 10 caracteres');
       return;
     }
-
     setIsSubmitting(true);
-
     try {
       let imageUrl: string | undefined;
-
-      // Upload image if provided
       if (imageFile) {
-        const uploadResult = await uploadApi.image(imageFile);
-        imageUrl = uploadResult.url;
+        const res = await uploadApi.image(imageFile);
+        imageUrl = res.url;
       }
-
-      // Submit doubt
-      const doubtData: DoubtCreate = {
-        lesson_id: lessonId,
-        text,
-        image_url: imageUrl,
-      };
-
-      await doubtApi.create(doubtData);
-
-      // Reset form
+      const payload: DoubtCreate = { lesson_id: lessonId, text, image_url: imageUrl };
+      await doubtApi.create(payload);
       setText('');
       setImageFile(null);
       setImagePreview(null);
       setTextError(null);
-
-      if (onSuccess) {
-        onSuccess();
-      }
+      onSuccess?.();
     } catch (err: any) {
       setError(err.message || 'Erro ao enviar dúvida');
     } finally {
@@ -122,88 +75,99 @@ export function DoubtForm({ lessonId, onSuccess }: DoubtFormProps) {
     }
   };
 
+  const charPct = Math.min(text.length / 5000, 1);
+  const charColor = text.length > 4500 ? 'text-red-500' : text.length >= 10 ? 'text-[#00dce5]' : 'text-[#76849f]';
+
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
+
+      {/* Text area */}
       <div>
-        <label htmlFor="doubt-text" className="block text-sm font-medium text-gray-300 mb-2">
-          Descreva sua dúvida
+        <label className="block text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide mb-2">
+          Descreva sua dúvida *
         </label>
-        <textarea
-          id="doubt-text"
-          value={text}
-          onChange={handleTextChange}
-          rows={5}
-          className={`w-full px-4 py-2 bg-gray-800 border ${
-            textError ? 'border-red-500' : 'border-gray-700'
-          } rounded-lg text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-blue-500`}
-          placeholder="Digite sua dúvida aqui (mínimo 10 caracteres)..."
-          disabled={isSubmitting}
-        />
-        <div className="flex justify-between mt-1">
-          {textError && <p className="text-sm text-red-500">{textError}</p>}
-          <p className={`text-sm ml-auto ${text.length > 5000 ? 'text-red-500' : 'text-gray-500'}`}>
-            {text.length} / 5000
-          </p>
+        <div className="relative">
+          <textarea
+            value={text}
+            onChange={e => { setText(e.target.value); validateText(e.target.value); }}
+            rows={5}
+            placeholder="Descreva sua dúvida com detalhes (mínimo 10 caracteres)…"
+            disabled={isSubmitting}
+            className={`w-full px-4 py-3.5 rounded-xl border text-sm text-[#041329] dark:text-white placeholder-[#76849f] bg-[#f7f9fb] dark:bg-[#041329] focus:outline-none focus:ring-2 focus:ring-[#00dce5] transition-all resize-none pb-8 ${
+              textError ? 'border-red-400 dark:border-red-600' : 'border-gray-200 dark:border-[#1a3a4f]'
+            }`}
+          />
+          <div className="absolute bottom-3 right-3 flex items-center gap-2">
+            <span className={`text-[10px] font-bold ${charColor}`}>{text.length} / 5000</span>
+          </div>
         </div>
+        {textError && (
+          <p className="text-xs text-red-500 mt-1 flex items-center gap-1">
+            <AlertCircle size={12} /> {textError}
+          </p>
+        )}
       </div>
 
+      {/* Image upload */}
       <div>
-        <label htmlFor="doubt-image" className="block text-sm font-medium text-gray-300 mb-2">
+        <label className="block text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide mb-2">
           Imagem (opcional)
         </label>
-        {!imagePreview ? (
-          <div className="flex items-center">
+
+        {imagePreview ? (
+          <div className="relative inline-block">
+            <img
+              src={imagePreview}
+              alt="Preview"
+              className="max-h-48 rounded-xl border border-gray-200 dark:border-[#1a3a4f] object-cover"
+            />
+            <button
+              type="button"
+              onClick={() => { setImageFile(null); setImagePreview(null); }}
+              className="absolute top-2 right-2 w-6 h-6 bg-red-500 text-white rounded-full flex items-center justify-center hover:bg-red-600 transition-colors"
+            >
+              <X size={12} />
+            </button>
+          </div>
+        ) : (
+          <label className="inline-flex items-center gap-2 px-4 py-2.5 border border-dashed border-gray-300 dark:border-[#1a3a4f] rounded-xl text-sm text-[#76849f] dark:text-[#b9c7e4] cursor-pointer hover:border-[#00dce5] hover:text-[#00dce5] transition-colors">
+            <ImagePlus size={16} />
+            Adicionar imagem
             <input
-              id="doubt-image"
               type="file"
               accept="image/jpeg,image/png,image/webp"
               onChange={handleImageChange}
               className="hidden"
               disabled={isSubmitting}
             />
-            <label
-              htmlFor="doubt-image"
-              className="px-4 py-2 bg-gray-700 text-white rounded-lg cursor-pointer hover:bg-gray-600 transition-colors"
-            >
-              Escolher imagem
-            </label>
-            <span className="ml-3 text-sm text-gray-500">
-              JPEG, PNG ou WebP (máx. 5MB)
-            </span>
-          </div>
-        ) : (
-          <div className="relative inline-block">
-            <img
-              src={imagePreview}
-              alt="Preview"
-              className="max-w-xs max-h-48 rounded-lg border border-gray-700"
-            />
-            <button
-              type="button"
-              onClick={handleRemoveImage}
-              className="absolute top-2 right-2 p-1 bg-red-600 text-white rounded-full hover:bg-red-700 transition-colors"
-              disabled={isSubmitting}
-            >
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-              </svg>
-            </button>
-          </div>
+          </label>
         )}
+        <p className="text-[10px] text-[#76849f] mt-1.5">JPEG, PNG ou WebP • máx. 5MB</p>
       </div>
 
+      {/* Error */}
       {error && (
-        <div className="p-3 bg-red-900/50 border border-red-700 rounded-lg">
-          <p className="text-sm text-red-300">{error}</p>
-        </div>
+        <motion.div
+          initial={{ opacity: 0, y: -4 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="flex items-center gap-2 px-4 py-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-xl"
+        >
+          <AlertCircle size={14} className="text-red-500 flex-shrink-0" />
+          <p className="text-xs text-red-700 dark:text-red-400">{error}</p>
+        </motion.div>
       )}
 
+      {/* Submit */}
       <button
         type="submit"
-        disabled={isSubmitting || !text || !!textError}
-        className="w-full px-6 py-3 bg-blue-600 text-white rounded-lg font-medium hover:bg-blue-700 disabled:bg-gray-700 disabled:cursor-not-allowed transition-colors"
+        disabled={isSubmitting || text.trim().length < 10 || !!textError}
+        className="w-full inline-flex items-center justify-center gap-2 py-3.5 rounded-xl bg-[#00dce5] text-[#041329] text-sm font-bold hover:bg-[#00c4cc] disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-[0_8px_20px_-6px_rgba(0,220,229,0.3)]"
       >
-        {isSubmitting ? 'Enviando...' : 'Enviar Dúvida'}
+        {isSubmitting ? (
+          <><Loader2 size={16} className="animate-spin" /> Enviando…</>
+        ) : (
+          <><Send size={16} /> Enviar Dúvida</>
+        )}
       </button>
     </form>
   );

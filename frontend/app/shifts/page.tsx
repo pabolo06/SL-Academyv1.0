@@ -1,24 +1,29 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Calendar, Sun, Sunset, Moon, Loader, AlertCircle, MessageSquare, Send, Bot, User, RefreshCw } from 'lucide-react';
+import { Calendar, Sun, Sunset, Moon, Loader, AlertCircle, Send, Bot, User, RefreshCw, ChevronRight } from 'lucide-react';
 import { DashboardLayout } from '@/components/DashboardLayout';
 import { scheduleApi, rosteringApi } from '@/lib/api';
 import { ScheduleSlot, RosteringChatMessage } from '@/types';
+import { motion } from 'framer-motion';
 
 const SHIFT_CONFIG = {
-  morning:   { label: 'Manhã',  icon: Sun,     bg: 'bg-amber-50 dark:bg-amber-900/20',  border: 'border-amber-200 dark:border-amber-700',  text: 'text-amber-700 dark:text-amber-300',  badge: 'bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300' },
-  afternoon: { label: 'Tarde',  icon: Sunset,   bg: 'bg-orange-50 dark:bg-orange-900/20', border: 'border-orange-200 dark:border-orange-700', text: 'text-orange-700 dark:text-orange-300', badge: 'bg-orange-100 dark:bg-orange-900/40 text-orange-800 dark:text-orange-300' },
-  night:     { label: 'Noite',  icon: Moon,     bg: 'bg-indigo-50 dark:bg-indigo-900/20', border: 'border-indigo-200 dark:border-indigo-700', text: 'text-indigo-700 dark:text-indigo-300', badge: 'bg-indigo-100 dark:bg-indigo-900/40 text-indigo-800 dark:text-indigo-300' },
+  morning: { label: 'Unidade Matutina', icon: Sun, color: '#E9C349', bg: 'bg-[#E9C349]' },
+  afternoon: { label: 'Unidade Vespertina', icon: Sunset, color: '#ba1a1a', bg: 'bg-[#ba1a1a]' },
+  night: { label: 'Unidade Noturna', icon: Moon, color: '#00dce5', bg: 'bg-[#00dce5]' },
 };
 
-const DAY_NAMES = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
-const MONTH_NAMES = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+const DAY_NAMES = ['DOM', 'SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SÁB'];
+const MONTH_NAMES = ['JAN', 'FEV', 'MAR', 'ABR', 'MAI', 'JUN', 'JUL', 'AGO', 'SET', 'OUT', 'NOV', 'DEZ'];
 
 function formatDate(dateStr: string) {
   const [y, m, d] = dateStr.split('-').map(Number);
   const date = new Date(y, m - 1, d);
-  return `${DAY_NAMES[date.getDay()]}, ${d} ${MONTH_NAMES[m - 1]}`;
+  return {
+    dayName: DAY_NAMES[date.getDay()],
+    dayNum: d,
+    month: MONTH_NAMES[m - 1]
+  };
 }
 
 function groupByDate(slots: ScheduleSlot[]) {
@@ -36,9 +41,8 @@ export default function ShiftsPage() {
   const [error, setError] = useState<string | null>(null);
   const [showChat, setShowChat] = useState(false);
 
-  // AI Chat for swap requests
   const [messages, setMessages] = useState<RosteringChatMessage[]>([
-    { role: 'assistant', content: 'Olá! Posso ajudá-lo a solicitar uma troca de turno ou consultar sua escala. Qual turno deseja trocar?' }
+    { role: 'assistant', content: 'Central Operacional Oslo. Protocolo de remanejamento ativo. Como posso apoiar a sua escala hoje?' }
   ]);
   const [inputMsg, setInputMsg] = useState('');
   const [isChatLoading, setIsChatLoading] = useState(false);
@@ -51,7 +55,7 @@ export default function ShiftsPage() {
       const data = await scheduleApi.getMyShifts();
       setSlots(data);
     } catch (e: any) {
-      setError(e.message || 'Erro ao carregar plantões');
+      setError(e.message || 'Falha na requisição de escala operacional');
     } finally {
       setIsLoading(false);
     }
@@ -77,7 +81,7 @@ export default function ShiftsPage() {
       const response = await rosteringApi.chat([...messages, userMsg]);
       setMessages(prev => [...prev, { role: 'assistant', content: response.reply }]);
     } catch (e: any) {
-      setMessages(prev => [...prev, { role: 'assistant', content: 'Desculpe, ocorreu um erro. Tente novamente.' }]);
+      setMessages(prev => [...prev, { role: 'assistant', content: 'Interrupção de comunicação no servidor L4. Por favor, retransmita o comando.' }]);
     } finally {
       setIsChatLoading(false);
     }
@@ -88,144 +92,226 @@ export default function ShiftsPage() {
 
   return (
     <DashboardLayout requiredRole="doctor">
-      <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
-        {/* Header */}
-        <div className="mb-6 flex items-start justify-between">
-          <div>
-            <h1 className="text-3xl font-bold text-gray-900 dark:text-white mb-1">Meus Plantões</h1>
-            <p className="text-gray-600 dark:text-gray-400">Seus turnos escalados nesta semana</p>
-          </div>
-          <div className="flex gap-2">
-            <button onClick={loadShifts} disabled={isLoading} className="flex items-center gap-1.5 px-3 py-2 text-sm text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white border border-gray-300 dark:border-gray-600 rounded-lg transition-colors">
-              <RefreshCw size={14} className={isLoading ? 'animate-spin' : ''} />
-              Atualizar
+      <div className="max-w-7xl mx-auto pb-24">
+
+        {/* Tactical Header */}
+        <div className="mb-12 flex flex-col xl:flex-row xl:items-end justify-between gap-8">
+          <motion.div
+            initial={{ opacity: 0, x: -20 }}
+            animate={{ opacity: 1, x: 0 }}
+            transition={{ duration: 0.5 }}
+            className="space-y-4"
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-1.5 h-6 bg-[#E9C349] rounded-full shadow-[0_0_10px_rgba(233,195,73,0.5)]" />
+              <span className="text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-widest flex items-center gap-2">
+                <Calendar size={14} /> Logística de Plantão
+              </span>
+            </div>
+            <h1 className="text-5xl md:text-6xl font-black text-[#041329] dark:text-white tracking-tighter">
+              Sua Escala <span className="text-[#E9C349]">Operacional</span>
+            </h1>
+            <p className="text-sm font-semibold text-[#44474d] dark:text-slate-300 leading-relaxed max-w-2xl">
+              Visualização sincronizada dos seus turnos no hospital sede. Solicite remanejamentos diretamente à inteligência central.
+            </p>
+          </motion.div>
+
+          <motion.div
+            initial={{ opacity: 0, x: 20 }}
+            animate={{ opacity: 1, x: 0 }}
+            transition={{ duration: 0.5, delay: 0.2 }}
+            className="flex items-center gap-4"
+          >
+            <button
+              onClick={loadShifts}
+              disabled={isLoading}
+              className="px-6 py-4 bg-white dark:bg-[#0d1c32] border border-transparent dark:border-white/5 rounded-2xl shadow-[0_10px_30px_-10px_rgba(4,19,41,0.06)] dark:shadow-none text-xs font-black text-[#041329] dark:text-white uppercase tracking-widest hover:bg-[#f7f9fb] transition-all flex items-center gap-3"
+            >
+              <RefreshCw size={16} className={isLoading ? 'animate-spin' : ''} />
+              <span className="hidden sm:inline">Sync Radar</span>
             </button>
             <button
               onClick={() => setShowChat(v => !v)}
-              className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded-lg transition-colors"
+              className={`px-8 py-4 rounded-2xl text-xs font-black uppercase tracking-widest transition-all shadow-[0_10px_30px_-10px_rgba(4,19,41,0.1)] flex items-center gap-3 ${showChat ? 'bg-[#041329] text-white hover:bg-black' : 'bg-[#E9C349] text-[#041329] hover:bg-[#facc15]'
+                }`}
             >
-              <MessageSquare size={16} />
-              Solicitar Troca
+              <Bot size={18} />
+              {showChat ? 'Fechar A.I. Central' : 'Solicitar Remanejamento'}
             </button>
-          </div>
+          </motion.div>
         </div>
 
         {error && (
-          <div className="mb-4 p-4 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg flex gap-3">
-            <AlertCircle size={18} className="text-red-600 flex-shrink-0 mt-0.5" />
-            <p className="text-red-800 dark:text-red-300 text-sm">{error}</p>
-          </div>
+          <motion.div
+            initial={{ opacity: 0, y: -10 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="mb-10 bg-[#ba1a1a]/5 border border-[#ba1a1a]/20 p-6 rounded-[2rem] flex items-center gap-6 shadow-sm"
+          >
+            <div className="w-12 h-12 bg-white dark:bg-[#041329] rounded-2xl flex items-center justify-center shadow-sm">
+              <AlertCircle size={24} className="text-[#ba1a1a]" />
+            </div>
+            <span className="text-sm font-black text-[#041329] dark:text-white uppercase tracking-wider">{error}</span>
+          </motion.div>
         )}
 
-        {/* AI Chat Panel */}
+        {/* AI Chat Intervention */}
         {showChat && (
-          <div className="mb-6 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-sm">
-            <div className="border-b border-gray-200 dark:border-gray-700 px-4 py-3 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Bot size={18} className="text-blue-500" />
-                <span className="font-semibold text-sm text-gray-900 dark:text-white">Assistente de Troca de Turno</span>
+          <motion.div
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: 'auto' }}
+            exit={{ opacity: 0, height: 0 }}
+            className="mb-12 bg-white dark:bg-[#0d1c32] rounded-[3rem] shadow-[0_30px_60px_-15px_rgba(4,19,41,0.08)] dark:shadow-none border border-transparent dark:border-white/5 overflow-hidden flex flex-col"
+          >
+            <div className="bg-[#f7f9fb] dark:bg-[#041329] px-10 py-6 border-b border-[#f2f4f6] dark:border-white/5 flex items-center justify-between">
+              <div className="flex items-center gap-4">
+                <div className="w-12 h-12 bg-white dark:bg-[#0d1c32] rounded-2xl flex items-center justify-center shadow-sm">
+                  <Bot size={24} className="text-[#E9C349]" />
+                </div>
+                <div>
+                  <h3 className="text-base font-black text-[#041329] dark:text-white tracking-tighter">OSLO A.I. DIRECTOR</h3>
+                  <p className="text-xs font-bold text-[#76849f] dark:text-slate-400 uppercase tracking-widest">Protocolo de Escala</p>
+                </div>
               </div>
-              <button onClick={() => setShowChat(false)} className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 text-xs">Fechar</button>
             </div>
-            <div className="h-72 overflow-y-auto p-4 space-y-3">
+
+            <div className="h-[400px] overflow-y-auto p-10 space-y-8 bg-white/50 dark:bg-transparent">
               {messages.map((msg, i) => (
-                <div key={i} className={`flex gap-2 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                <motion.div
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  key={i}
+                  className={`flex gap-6 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
+                >
                   {msg.role === 'assistant' && (
-                    <div className="w-7 h-7 rounded-full bg-blue-600/20 border border-blue-500/30 flex items-center justify-center flex-shrink-0">
-                      <Bot size={14} className="text-blue-500" />
+                    <div className="w-12 h-12 flex-shrink-0 bg-[#f7f9fb] dark:bg-[#041329] rounded-2xl flex items-center justify-center shadow-sm">
+                      <Bot size={20} className="text-[#E9C349]" />
                     </div>
                   )}
-                  <div className={`max-w-[78%] px-3 py-2 rounded-2xl text-sm leading-relaxed ${
-                    msg.role === 'user'
-                      ? 'bg-blue-600 text-white rounded-br-sm'
-                      : 'bg-gray-100 dark:bg-gray-700 text-gray-900 dark:text-white rounded-bl-sm'
-                  }`}>
+                  <div className={`max-w-[75%] p-6 rounded-3xl text-sm font-medium leading-relaxed shadow-sm ${msg.role === 'user'
+                      ? 'bg-[#E9C349] text-[#041329] rounded-br-sm'
+                      : 'bg-white dark:bg-[#041329] text-[#44474d] dark:text-white border border-[#f2f4f6] dark:border-white/5 rounded-bl-sm'
+                    }`}>
                     {msg.content}
                   </div>
                   {msg.role === 'user' && (
-                    <div className="w-7 h-7 rounded-full bg-gray-200 dark:bg-gray-600 flex items-center justify-center flex-shrink-0">
-                      <User size={14} className="text-gray-600 dark:text-gray-300" />
+                    <div className="w-12 h-12 flex-shrink-0 bg-[#041329] rounded-2xl flex items-center justify-center shadow-sm">
+                      <User size={20} className="text-white" />
                     </div>
                   )}
-                </div>
+                </motion.div>
               ))}
               {isChatLoading && (
-                <div className="flex gap-2">
-                  <div className="w-7 h-7 rounded-full bg-blue-600/20 border border-blue-500/30 flex items-center justify-center">
-                    <Bot size={14} className="text-blue-500" />
+                <div className="flex gap-6">
+                  <div className="w-12 h-12 flex-shrink-0 bg-[#f7f9fb] dark:bg-[#041329] rounded-2xl flex items-center justify-center shadow-sm">
+                    <Bot size={20} className="text-[#E9C349] animate-pulse" />
                   </div>
-                  <div className="px-3 py-2 bg-gray-100 dark:bg-gray-700 rounded-2xl rounded-bl-sm">
-                    <div className="flex gap-1 items-center">
-                      <span className="w-1.5 h-1.5 bg-gray-400 rounded-full animate-bounce" style={{ animationDelay: '0ms' }} />
-                      <span className="w-1.5 h-1.5 bg-gray-400 rounded-full animate-bounce" style={{ animationDelay: '150ms' }} />
-                      <span className="w-1.5 h-1.5 bg-gray-400 rounded-full animate-bounce" style={{ animationDelay: '300ms' }} />
-                    </div>
+                  <div className="p-6 bg-white dark:bg-[#041329] border border-[#f2f4f6] dark:border-white/5 rounded-3xl rounded-bl-sm shadow-sm flex items-center gap-2">
+                    <div className="w-2 h-2 rounded-full bg-[#E9C349] animate-bounce" style={{ animationDelay: '0ms' }} />
+                    <div className="w-2 h-2 rounded-full bg-[#E9C349] animate-bounce" style={{ animationDelay: '150ms' }} />
+                    <div className="w-2 h-2 rounded-full bg-[#E9C349] animate-bounce" style={{ animationDelay: '300ms' }} />
                   </div>
                 </div>
               )}
               <div ref={chatEndRef} />
             </div>
-            <form onSubmit={handleSendMessage} className="border-t border-gray-200 dark:border-gray-700 p-3 flex gap-2">
+
+            <form onSubmit={handleSendMessage} className="p-6 bg-white dark:bg-[#0d1c32] border-t border-[#f2f4f6] dark:border-white/5 flex gap-4">
               <input
                 type="text"
                 value={inputMsg}
                 onChange={e => setInputMsg(e.target.value)}
-                placeholder="Ex: Quero trocar meu plantão de quinta à noite…"
+                placeholder="Insira a diretriz de troca..."
                 disabled={isChatLoading}
-                className="flex-1 px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
+                className="flex-1 px-8 py-5 bg-[#f7f9fb] dark:bg-[#041329] border border-transparent dark:border-white/5 rounded-2xl text-sm font-semibold text-[#041329] dark:text-white placeholder:text-[#76849f] dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 ring-[#E9C349]/50 transition-all"
               />
-              <button type="submit" disabled={!inputMsg.trim() || isChatLoading} className="p-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl transition-colors">
-                {isChatLoading ? <Loader size={16} className="animate-spin" /> : <Send size={16} />}
+              <button
+                type="submit"
+                disabled={!inputMsg.trim() || isChatLoading}
+                className="px-10 py-5 bg-[#041329] dark:bg-white text-white dark:text-[#041329] rounded-2xl opacity-90 hover:opacity-100 disabled:opacity-30 transition-all flex items-center justify-center shadow-lg"
+              >
+                {isChatLoading ? <Loader size={20} className="animate-spin" /> : <Send size={20} />}
               </button>
             </form>
-          </div>
+          </motion.div>
         )}
 
-        {/* Shifts */}
+        {/* Shifts Grid/List */}
         {isLoading ? (
-          <div className="flex justify-center py-16"><Loader size={32} className="text-blue-500 animate-spin" /></div>
-        ) : grouped.length === 0 ? (
-          <div className="text-center py-16 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg">
-            <Calendar size={48} className="text-gray-300 dark:text-gray-600 mx-auto mb-4" />
-            <p className="text-gray-600 dark:text-gray-400 font-medium text-lg">Nenhum plantão escalado esta semana</p>
-            <p className="text-gray-400 dark:text-gray-500 text-sm mt-2">Aguarde a publicação da escala pelo gestor</p>
+          <div className="flex flex-col items-center justify-center py-40 space-y-8 bg-white dark:bg-[#0d1c32] rounded-[3rem] shadow-[0_20px_40px_-15px_rgba(4,19,41,0.04)] dark:shadow-none">
+            <Loader size={48} className="text-[#E9C349] animate-spin" />
+            <span className="text-xs font-black text-[#76849f] dark:text-slate-400 uppercase tracking-widest">Mapeando Escala Operacional</span>
           </div>
+        ) : grouped.length === 0 ? (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            className="py-40 bg-white dark:bg-[#0d1c32] rounded-[3rem] shadow-[0_20px_40px_-15px_rgba(4,19,41,0.04)] dark:shadow-none border border-transparent dark:border-white/5 flex flex-col items-center text-center space-y-8"
+          >
+            <div className="w-24 h-24 bg-[#f7f9fb] dark:bg-[#041329] rounded-[2rem] flex items-center justify-center shadow-inner">
+              <Calendar size={40} className="text-[#76849f] dark:text-slate-500" />
+            </div>
+            <div className="space-y-3">
+              <p className="text-2xl font-black text-[#041329] dark:text-white tracking-tighter">Nenhuma Unidade Alocada</p>
+              <p className="text-sm font-semibold text-[#76849f] dark:text-slate-400 max-w-xs mx-auto">Aguardando publicação oficial do comitê diretivo para a quinzena vigente.</p>
+            </div>
+          </motion.div>
         ) : (
-          <div className="space-y-4">
-            {grouped.map(([date, daySlots]) => (
-              <div key={date} className={`bg-white dark:bg-gray-800 rounded-lg border shadow-sm ${date === today ? 'border-blue-400 dark:border-blue-600 ring-1 ring-blue-400/30' : 'border-gray-200 dark:border-gray-700'}`}>
-                <div className={`px-4 py-3 border-b border-gray-100 dark:border-gray-700 flex items-center justify-between ${date === today ? 'bg-blue-50 dark:bg-blue-900/20' : ''}`}>
-                  <div className="flex items-center gap-2">
-                    <Calendar size={16} className={date === today ? 'text-blue-600 dark:text-blue-400' : 'text-gray-400'} />
-                    <span className={`font-semibold text-sm ${date === today ? 'text-blue-700 dark:text-blue-300' : 'text-gray-900 dark:text-white'}`}>
-                      {formatDate(date)}
-                    </span>
-                  </div>
-                  {date === today && (
-                    <span className="text-xs font-semibold px-2 py-0.5 bg-blue-600 text-white rounded-full">Hoje</span>
-                  )}
-                </div>
-                <div className="p-3 space-y-2">
-                  {daySlots.map(slot => {
-                    const cfg = SHIFT_CONFIG[slot.shift as keyof typeof SHIFT_CONFIG] || SHIFT_CONFIG.morning;
-                    const Icon = cfg.icon;
-                    return (
-                      <div key={slot.id} className={`flex items-center gap-3 p-3 rounded-lg border ${cfg.bg} ${cfg.border}`}>
-                        <div className={`p-2 rounded-lg bg-white/70 dark:bg-black/20 ${cfg.text}`}>
-                          <Icon size={18} />
-                        </div>
-                        <div>
-                          <span className={`inline-flex items-center px-2.5 py-0.5 text-xs font-semibold rounded-full ${cfg.badge}`}>
-                            {cfg.label}
-                          </span>
-                          {slot.notes && <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">{slot.notes}</p>}
-                        </div>
+          <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-6">
+            {grouped.map(([date, daySlots], idx) => {
+              const { dayName, dayNum, month } = formatDate(date);
+              const isToday = date === today;
+
+              return (
+                <motion.div
+                  initial={{ opacity: 0, y: 20 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ delay: idx * 0.1 }}
+                  key={date}
+                  className={`bg-white dark:bg-[#0d1c32] rounded-[2.5rem] p-10 flex flex-col gap-8 transition-all border shadow-[0_20px_40px_-15px_rgba(4,19,41,0.04)] dark:shadow-none ${isToday ? 'border-[#E9C349]/30 dark:border-[#E9C349]/40 ring-4 ring-[#E9C349]/5' : 'border-transparent dark:border-white/5 hover:border-[#f2f4f6] dark:hover:border-white/10'
+                    }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-6">
+                      <div className={`w-16 h-16 rounded-2xl flex flex-col items-center justify-center font-black shadow-sm ${isToday ? 'bg-[#E9C349] text-[#041329]' : 'bg-[#f7f9fb] dark:bg-[#041329] text-[#041329] dark:text-white'
+                        }`}>
+                        <span className="text-[10px] leading-tight uppercase font-bold opacity-80">{month}</span>
+                        <span className="text-2xl leading-none">{dayNum}</span>
                       </div>
-                    );
-                  })}
-                </div>
-              </div>
-            ))}
+                      <div className="space-y-1">
+                        <span className="text-sm font-black text-[#041329] dark:text-white uppercase tracking-widest">{dayName}</span>
+                        {isToday && (
+                          <span className="block text-[10px] font-black text-[#00dce5] bg-[#00dce5]/10 px-2 py-0.5 rounded-md uppercase tracking-wider w-fit">Live Status</span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-4 border-t border-[#f2f4f6] dark:border-white/5 pt-6">
+                    {daySlots.map(slot => {
+                      const cfg = SHIFT_CONFIG[slot.shift as keyof typeof SHIFT_CONFIG] || SHIFT_CONFIG.morning;
+                      const Icon = cfg.icon;
+                      return (
+                        <div key={slot.id} className="group flex flex-col gap-4 p-5 bg-[#f7f9fb] dark:bg-[#041329] rounded-2xl border border-transparent dark:border-white/5 hover:border-slate-200 dark:hover:border-white/10 transition-all">
+                          <div className="flex items-center justify-between">
+                            <div className="flex items-center gap-4">
+                              <div className="w-10 h-10 rounded-xl flex items-center justify-center shadow-sm" style={{ backgroundColor: `${cfg.color}20`, color: cfg.color }}>
+                                <Icon size={20} strokeWidth={2.5} />
+                              </div>
+                              <span className="text-xs font-black text-[#041329] dark:text-white uppercase tracking-widest">{cfg.label}</span>
+                            </div>
+                          </div>
+                          {slot.notes && (
+                            <p className="text-xs font-medium text-[#76849f] dark:text-slate-400 border-t border-[#e2e8f0] dark:border-white/5 pt-4 leading-relaxed line-clamp-2">
+                              {slot.notes}
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </motion.div>
+              );
+            })}
           </div>
         )}
       </div>

@@ -4,215 +4,102 @@
 
 @layer base {
   :root {
-    --background: 222.2 84% 4.9%;
-    --foreground: 210 40% 98%;
-    --card: 220 26% 10%;
-    --card-foreground: 210 40% 98%;
-    --popover: 220 26% 10%;
-    --popover-foreground: 210 40% 98%;
-    --primary: 217 91% 60%;
-    --primary-foreground: 222.2 47.4% 11.2%;
-    --secondary: 217.2 32.6% 17.5%;
-    --secondary-foreground: 210 40% 98%;
-    --muted: 217.2 32.6% 17.5%;
-    --muted-foreground: 215 20.2% 65.1%;
-    --accent: 217.2 32.6% 17.5%;
-    --accent-foreground: 210 40% 98%;
-    --destructive: 0 62.8% 30.6%;
-    --destructive-foreground: 210 40% 98%;
-    --border: 217.2 32.6% 17.5%;
-    --input: 217.2 32.6% 17.5%;
-    --ring: 217 91% 60%;
-    --radius: 0.75rem;
-  }
+    /* Oslo Clinical Curator Suite: Dark Mode Base */
+    --background: #041329;
+    --foreground: #D6E3FF;
 
-  .dark {
-    --background: 222.2 84% 4.9%;
-    --foreground: 210 40% 98%;
-    --card: 220 26% 10%;
-    --card-foreground: 210 40% 98%;
-    --popover: 220 26% 10%;
-    --popover-foreground: 210 40% 98%;
-    --primary: 217 91% 60%;
-    --primary-foreground: 222.2 47.4% 11.2%;
-    --secondary: 217.2 32.6% 17.5%;
-    --secondary-foreground: 210 40% 98%;
-    --muted: 217.2 32.6% 17.5%;
-    --muted-foreground: 215 20.2% 65.1%;
-    --accent: 217.2 32.6% 17.5%;
-    --accent-foreground: 210 40% 98%;
-    --destructive: 0 62.8% 30.6%;
-    --destructive-foreground: 210 40% 98%;
-    --border: 217.2 32.6% 17.5%;
-    --input: 217.2 32.6% 17.5%;
-    --ring: 217 91% 60%;
+    --primary: #B9C7E4;
+    --primary-container: #0A192F;
+
+    /* Surgical Gold: The prestige accent */
+    --gold: #E9C349;
+    --gold-glow: rgba(233, 195, 73, 0.2);
+
+    /* Clinical Red: Alert metrics */
+    --red: #C41E3A;
+
+    /* Surface Layers (No-Line Principle) */
+    --surface: #041329;
+    --surface-low: #0D1C32;
+    --surface-high: #1C2A41;
+    --surface-highest: #27354C;
+    --surface-bright: #2C3951;
+
+    /* Effects */
+    --glass-bg: rgba(39, 53, 76, 0.6);
+    --glass-blur: 20px;
+    --shadow-hospital: 0 20px 40px rgba(1, 14, 36, 0.4);
+
+    --radius: 0px;
+    /* Surgical Precision Rule */
   }
 }
 
 @layer base {
-  * {
-    @apply border-border;
-  }
-
   html {
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
+    background-color: var(--background);
+    scroll-behavior: smooth;
   }
 
   body {
-    @apply bg-[#0a0e1a] text-slate-100;
-    font-feature-settings: "cv11", "ss01";
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: 'Manrope', 'Inter', sans-serif;
+    font-feature-settings: "cv11", "ss01", "ss03";
   }
 
-  /* Custom scrollbar */
+  /* Typography Authority - Editorial Precision */
+  h1,
+  h2,
+  h3,
+  h4 {
+    letter-spacing: -0.04em !important;
+    font-weight: 800;
+    color: var(--foreground);
+  }
+
+  /* Custom Hospital Shadows - UI Premium */
+  .shadow-hospital {
+    box-shadow: 0 40px 80px -20px rgba(10, 25, 47, 0.08);
+  }
+
+  .shadow-clinical {
+    box-shadow: 0 8px 30px -12px rgba(0, 0, 0, 0.04);
+  }
+
+  /* Custom scrollbar — vertical (global) */
   ::-webkit-scrollbar {
     width: 6px;
-    height: 6px;
   }
+
   ::-webkit-scrollbar-track {
     background: transparent;
   }
+
   ::-webkit-scrollbar-thumb {
-    @apply bg-white/10 rounded-full;
-  }
-  ::-webkit-scrollbar-thumb:hover {
-    @apply bg-white/20;
+    background-color: #e2e8f0;
+    border-radius: 10px;
   }
 
-  /* Selection */
-  ::selection {
-    @apply bg-blue-600/40 text-white;
+  /* Kanban horizontal scrollbar */
+  .kanban-scroll::-webkit-scrollbar {
+    height: 4px;
   }
 
-  /* Focus ring */
-  :focus-visible {
-    @apply outline-none ring-2 ring-blue-500 ring-offset-2 ring-offset-[#0a0e1a];
+  .kanban-scroll::-webkit-scrollbar-track {
+    background: rgba(255, 255, 255, 0.04);
+    border-radius: 99px;
   }
 
-  /* Date input dark mode */
-  input[type="date"]::-webkit-calendar-picker-indicator {
-    filter: invert(1) opacity(0.5);
-    cursor: pointer;
-  }
-}
-
-@layer components {
-  /* Card base */
-  .card {
-    @apply bg-[#111827] border border-white/[0.06] rounded-xl shadow-lg shadow-black/20;
+  .kanban-scroll::-webkit-scrollbar-thumb {
+    background: rgba(233, 195, 73, 0.35);
+    border-radius: 99px;
   }
 
-  /* Card hover */
-  .card-hover {
-    @apply card transition-all duration-200 hover:border-blue-500/30 hover:bg-[#131e32] cursor-pointer;
-  }
-
-  /* Stat card */
-  .stat-card {
-    @apply card p-5;
-  }
-
-  /* Primary button */
-  .btn-primary {
-    @apply inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-500 active:bg-blue-700 text-white text-sm font-medium rounded-lg transition-colors duration-150 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed;
-    min-height: 44px;
-  }
-
-  /* Secondary button */
-  .btn-secondary {
-    @apply inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-white/5 hover:bg-white/10 active:bg-white/[0.15] text-slate-200 text-sm font-medium rounded-lg border border-white/10 transition-colors duration-150 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed;
-    min-height: 44px;
-  }
-
-  /* Danger button */
-  .btn-danger {
-    @apply inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-red-600/80 hover:bg-red-600 active:bg-red-700 text-white text-sm font-medium rounded-lg transition-colors duration-150 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed;
-    min-height: 44px;
-  }
-
-  /* Ghost button */
-  .btn-ghost {
-    @apply inline-flex items-center justify-center gap-2 px-4 py-2.5 text-slate-400 hover:text-slate-200 hover:bg-white/5 text-sm font-medium rounded-lg transition-colors duration-150 cursor-pointer;
-    min-height: 44px;
-  }
-
-  /* Form input */
-  .form-input {
-    @apply w-full px-3.5 py-2.5 bg-[#0d1117] border border-white/10 rounded-lg text-slate-100 placeholder-slate-500 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500/50 transition-all duration-150;
-    min-height: 44px;
-  }
-
-  /* Form label */
-  .form-label {
-    @apply block text-sm font-medium text-slate-300 mb-1.5;
-  }
-
-  /* Badge */
-  .badge {
-    @apply inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium;
-  }
-  .badge-blue {
-    @apply badge bg-blue-500/15 text-blue-400 border border-blue-500/20;
-  }
-  .badge-green {
-    @apply badge bg-emerald-500/15 text-emerald-400 border border-emerald-500/20;
-  }
-  .badge-yellow {
-    @apply badge bg-amber-500/15 text-amber-400 border border-amber-500/20;
-  }
-  .badge-red {
-    @apply badge bg-red-500/15 text-red-400 border border-red-500/20;
-  }
-
-  /* Skeleton shimmer */
-  .skeleton {
-    @apply bg-white/5 rounded-lg animate-pulse;
-  }
-
-  /* Page header */
-  .page-header {
-    @apply flex items-start justify-between gap-4 mb-6;
-  }
-  .page-title {
-    @apply text-2xl font-bold text-white tracking-tight;
-  }
-  .page-subtitle {
-    @apply text-sm text-slate-400 mt-1;
-  }
-
-  /* Section */
-  .section-title {
-    @apply text-base font-semibold text-white;
-  }
-
-  /* Divider */
-  .divider {
-    @apply border-t border-white/[0.06] my-4;
-  }
-
-  /* Empty state */
-  .empty-state {
-    @apply flex flex-col items-center justify-center py-16 text-center;
-  }
-  .empty-state-icon {
-    @apply w-12 h-12 text-slate-600 mb-4;
-  }
-  .empty-state-title {
-    @apply text-base font-medium text-slate-300 mb-1;
-  }
-  .empty-state-text {
-    @apply text-sm text-slate-500 mb-6;
-  }
-
-  /* Alert variants */
-  .alert-error {
-    @apply flex items-start gap-3 p-4 bg-red-500/10 border border-red-500/20 rounded-lg text-red-400 text-sm;
-  }
-  .alert-success {
-    @apply flex items-start gap-3 p-4 bg-emerald-500/10 border border-emerald-500/20 rounded-lg text-emerald-400 text-sm;
-  }
-  .alert-info {
-    @apply flex items-start gap-3 p-4 bg-blue-500/10 border border-blue-500/20 rounded-lg text-blue-400 text-sm;
+  .kanban-scroll::-webkit-scrollbar-thumb:hover {
+    background: rgba(233, 195, 73, 0.6);
   }
 }

@@ -6,19 +6,20 @@ import { DashboardLayout } from '@/components/DashboardLayout';
 import { trackApi } from '@/lib/api';
 import { Track } from '@/types';
 
+import { Plus, Edit3, Trash2, BookOpen, ChevronRight, CheckCircle2, AlertCircle, Info, Settings, Play, RefreshCw } from 'lucide-react';
+
 function SkeletonTrack() {
   return (
-    <div className="card p-5 space-y-3">
-      <div className="flex items-start justify-between">
-        <div className="space-y-2 flex-1">
-          <div className="skeleton h-5 w-1/2" />
-          <div className="skeleton h-4 w-3/4" />
+    <div className="bg-[#0D1C32] p-8 border border-white/5 animate-pulse">
+      <div className="flex items-start justify-between mb-6">
+        <div className="space-y-3 flex-1">
+          <div className="h-4 bg-white/5 w-1/2" />
+          <div className="h-3 bg-white/5 w-3/4" />
         </div>
       </div>
-      <div className="flex gap-2 pt-2">
-        <div className="skeleton h-9 flex-1" />
-        <div className="skeleton h-9 w-20" />
-        <div className="skeleton h-9 w-20" />
+      <div className="flex gap-1">
+        <div className="h-10 bg-white/5 flex-1" />
+        <div className="h-10 bg-white/5 w-20" />
       </div>
     </div>
   );
@@ -44,7 +45,7 @@ export default function TrackManagementPage() {
       const data = await trackApi.getAll();
       setTracks(data.filter((t) => !t.deleted_at));
     } catch (err: any) {
-      setError(err.message || 'Erro ao carregar trilhas');
+      setError(err.message || 'Erro ao carregar registros');
     } finally {
       setIsLoading(false);
     }
@@ -72,10 +73,10 @@ export default function TrackManagementPage() {
     try {
       if (editingTrack) {
         await trackApi.update(editingTrack.id, formData);
-        setSuccessMsg('Trilha atualizada com sucesso');
+        setSuccessMsg('PROTOCOLO ATUALIZADO NO CORE');
       } else {
         await trackApi.create(formData);
-        setSuccessMsg('Trilha criada com sucesso');
+        setSuccessMsg('NOVO PROTOCOLO REGISTRADO');
       }
       setShowForm(false);
       setFormData({ title: '', description: '' });
@@ -83,7 +84,7 @@ export default function TrackManagementPage() {
       fetchTracks();
       setTimeout(() => setSuccessMsg(''), 3000);
     } catch (err: any) {
-      setError(err.message || 'Erro ao salvar trilha');
+      setError(err.message || 'Falha na gravação dos dados');
     } finally {
       setIsSubmitting(false);
     }
@@ -94,11 +95,11 @@ export default function TrackManagementPage() {
     try {
       await trackApi.delete(trackId);
       setDeleteConfirm(null);
-      setSuccessMsg('Trilha excluída');
+      setSuccessMsg('REGISTRO REMOVIDO');
       fetchTracks();
       setTimeout(() => setSuccessMsg(''), 3000);
     } catch (err: any) {
-      setError(err.message || 'Erro ao excluir trilha');
+      setError(err.message || 'Erro na exclusão do registro');
     }
   };
 
@@ -111,187 +112,188 @@ export default function TrackManagementPage() {
 
   return (
     <DashboardLayout requiredRole="manager">
-      <div className="space-y-6">
-        {/* Header */}
-        <div className="page-header">
+      <div className="max-w-7xl mx-auto space-y-10">
+
+        {/* Header: Tactical Registry */}
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-8 py-2">
           <div>
-            <h1 className="page-title">Gerenciar Trilhas</h1>
-            <p className="page-subtitle">Crie e organize trilhas de aprendizado</p>
+            <div className="flex items-center gap-3 mb-4">
+              <div className="w-1.5 h-6 bg-[#E9C349]" />
+              <span className="text-[10px] font-black text-white uppercase tracking-[0.4em]">Administrative Portal : Track Logistics</span>
+            </div>
+            <h1 className="text-4xl sm:text-5xl font-black text-white tracking-tighter uppercase mb-2">Gerenciar <span className="text-[#E9C349]">Aulas</span></h1>
+            <p className="text-[#D6E3FF]/40 text-sm font-bold uppercase tracking-widest leading-relaxed max-w-2xl">
+              Configuração e manutenção de trilhas clínicas. Defina os parâmetros de treinamento e organize a hierarquia de conhecimento Oslo.
+            </p>
           </div>
-          <button onClick={handleCreate} className="btn-primary flex-shrink-0">
-            <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
-            </svg>
-            Nova Trilha
+
+          <button
+            onClick={handleCreate}
+            className="flex items-center justify-center gap-3 px-8 py-4 bg-[#E9C349] text-[#041329] text-[10px] font-black uppercase tracking-widest hover:bg-[#F0D47A] transition-all transform hover:-translate-y-0.5 active:translate-y-0"
+          >
+            <Plus size={14} strokeWidth={3} />
+            Registrar Aula
           </button>
         </div>
 
-        {/* Success message */}
-        {successMsg && (
-          <div className="alert-success">
-            <svg className="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-            </svg>
-            <p>{successMsg}</p>
+        {/* Status Feedback */}
+        {(successMsg || error) && (
+          <div className="grid grid-cols-1 gap-1">
+            {successMsg && (
+              <div className="bg-[#00F5FF]/10 border-l-2 border-[#00F5FF] p-6 flex items-center gap-4">
+                <CheckCircle2 size={18} className="text-[#00F5FF]" />
+                <span className="text-[10px] font-black text-white uppercase tracking-widest">{successMsg}</span>
+              </div>
+            )}
+            {error && (
+              <div className="bg-[#C41E3A]/10 border-l-2 border-[#C41E3A] p-6 flex items-center gap-4">
+                <AlertCircle size={18} className="text-[#C41E3A]" />
+                <span className="text-[10px] font-black text-white uppercase tracking-widest">{error}</span>
+              </div>
+            )}
           </div>
         )}
 
-        {/* Error */}
-        {error && (
-          <div className="alert-error">
-            <svg className="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z" />
-            </svg>
-            <p>{error}</p>
-          </div>
-        )}
-
-        {/* Form */}
+        {/* Global Registry Form Overlay */}
         {showForm && (
-          <div className="card p-6">
-            <div className="flex items-center justify-between mb-5">
-              <h2 className="text-base font-semibold text-white">
-                {editingTrack ? 'Editar Trilha' : 'Nova Trilha'}
-              </h2>
-              <button onClick={handleCancel} className="text-slate-500 hover:text-slate-300 transition-colors" aria-label="Fechar">
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-                </svg>
+          <div className="bg-[#0D1C32] border border-white/5 p-10 space-y-8 relative overflow-hidden">
+            <div className="absolute top-0 left-0 w-1 h-full bg-[#E9C349]" />
+
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-4">
+                <div className="w-10 h-10 bg-[#041329] border border-white/10 flex items-center justify-center text-[#E9C349]">
+                  <Settings size={18} />
+                </div>
+                <h2 className="text-sm font-black text-white uppercase tracking-widest">
+                  {editingTrack ? 'Configuração de Registro' : 'Inicialização de Protocolo'}
+                </h2>
+              </div>
+              <button onClick={handleCancel} className="text-[#D6E3FF]/20 hover:text-white transition-colors">
+                <Plus size={20} className="rotate-45" />
               </button>
             </div>
 
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <div>
-                <label htmlFor="title" className="form-label">
-                  Título <span className="text-red-400">*</span>
-                </label>
-                <input
-                  id="title"
-                  type="text"
-                  value={formData.title}
-                  onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-                  className="form-input"
-                  placeholder="Nome da trilha"
-                  disabled={isSubmitting}
-                />
+            <form onSubmit={handleSubmit} className="grid grid-cols-1 md:grid-cols-2 gap-8">
+              <div className="space-y-6">
+                <div className="space-y-4">
+                  <label className="text-[9px] font-black text-[#D6E3FF]/30 uppercase tracking-[0.2em] block">Nomenclatura Técnica</label>
+                  <input
+                    type="text"
+                    value={formData.title}
+                    onChange={(e) => setFormData({ ...formData, title: e.target.value })}
+                    className="w-full bg-[#041329] border border-white/5 py-4 px-6 text-[10px] font-black text-white uppercase tracking-widest focus:ring-1 focus:ring-[#E9C349]/30 transition-all"
+                    placeholder="EX: PROTOCOLO DE URGÊNCIA NÍVEL 1"
+                    disabled={isSubmitting}
+                  />
+                </div>
               </div>
 
-              <div>
-                <label htmlFor="description" className="form-label">Descrição</label>
-                <textarea
-                  id="description"
-                  value={formData.description}
-                  onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                  rows={3}
-                  className="form-input resize-none"
-                  placeholder="Descrição da trilha (opcional)"
-                  disabled={isSubmitting}
-                />
-              </div>
+              <div className="space-y-6 text-right flex flex-col justify-between">
+                <div className="space-y-4 text-left">
+                  <label className="text-[9px] font-black text-[#D6E3FF]/30 uppercase tracking-[0.2em] block">Especificação Funcional</label>
+                  <textarea
+                    value={formData.description}
+                    onChange={(e) => setFormData({ ...formData, description: e.target.value })}
+                    rows={3}
+                    className="w-full bg-[#041329] border border-white/5 py-4 px-6 text-[10px] font-black text-white uppercase tracking-widest focus:ring-1 focus:ring-[#E9C349]/30 transition-all resize-none"
+                    placeholder="DETALHAMENTO TÉCNICO DOS OBJETIVOS..."
+                    disabled={isSubmitting}
+                  />
+                </div>
 
-              <div className="flex gap-3 pt-1">
-                <button type="submit" disabled={isSubmitting} className="btn-primary">
-                  {isSubmitting ? (
-                    <>
-                      <svg className="animate-spin w-4 h-4" fill="none" viewBox="0 0 24 24">
-                        <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                        <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                      </svg>
-                      Salvando...
-                    </>
-                  ) : editingTrack ? 'Salvar Alterações' : 'Criar Trilha'}
-                </button>
-                <button type="button" onClick={handleCancel} disabled={isSubmitting} className="btn-secondary">
-                  Cancelar
-                </button>
+                <div className="flex gap-4 justify-end pt-4">
+                  <button
+                    type="button"
+                    onClick={handleCancel}
+                    className="px-8 py-3 bg-[#1C2A41] text-white text-[9px] font-black uppercase tracking-widest hover:bg-[#253551] transition-all"
+                  >
+                    Abortar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSubmitting}
+                    className="px-10 py-3 bg-[#E9C349] text-[#041329] text-[9px] font-black uppercase tracking-widest hover:bg-[#F0D47A] transition-all flex items-center gap-3 disabled:opacity-50"
+                  >
+                    {isSubmitting && <RefreshCw size={12} className="animate-spin" />}
+                    {editingTrack ? 'Confirmar Updates' : 'Efetivar Registro'}
+                  </button>
+                </div>
               </div>
             </form>
           </div>
         )}
 
-        {/* Tracks list */}
+        {/* Tracks Master Grid */}
         {isLoading ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-1">
             {[1, 2, 3, 4].map((i) => <SkeletonTrack key={i} />)}
           </div>
         ) : tracks.length === 0 ? (
-          <div className="card">
-            <div className="empty-state">
-              <svg className="empty-state-icon" fill="none" stroke="currentColor" strokeWidth={1.5} viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" d="M12 6.042A8.967 8.967 0 006 3.75c-1.052 0-2.062.18-3 .512v14.25A8.987 8.987 0 016 18c2.305 0 4.408.867 6 2.292m0-14.25a8.966 8.966 0 016-2.292c1.052 0 2.062.18 3 .512v14.25A8.987 8.987 0 0118 18a8.967 8.967 0 00-6 2.292m0-14.25v14.25" />
-              </svg>
-              <p className="empty-state-title">Nenhuma trilha criada</p>
-              <p className="empty-state-text">Crie a primeira trilha de aprendizado do hospital</p>
-              <button onClick={handleCreate} className="btn-primary">
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
-                </svg>
-                Criar Primeira Trilha
-              </button>
+          <div className="bg-[#0D1C32] border border-white/5 p-24 text-center">
+            <div className="w-16 h-16 bg-[#041329] border border-white/10 flex items-center justify-center mx-auto mb-6">
+              <BookOpen size={30} className="text-[#E9C349]/20" />
             </div>
+            <h3 className="text-xs font-black text-white uppercase tracking-[0.4em] mb-4">Core Registry Empty</h3>
+            <p className="text-[10px] font-bold text-[#D6E3FF]/20 uppercase tracking-widest mb-10">Nenhum protocolo clínico registrado para gestão.</p>
+            <button onClick={handleCreate} className="px-10 py-3 bg-[#E9C349] text-[#041329] text-[9px] font-black uppercase tracking-widest hover:bg-[#F0D47A] transition-all">
+              Iniciar Registro Pioneiro
+            </button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-1">
             {tracks.map((track) => (
-              <div key={track.id} className="card p-5">
-                {/* Track info */}
-                <div className="flex items-start gap-3 mb-4">
-                  <div className="w-9 h-9 rounded-lg bg-blue-500/10 border border-blue-500/20 flex items-center justify-center flex-shrink-0">
-                    <svg className="w-4.5 h-4.5 text-blue-400" fill="none" stroke="currentColor" strokeWidth={1.75} viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M12 6.042A8.967 8.967 0 006 3.75c-1.052 0-2.062.18-3 .512v14.25A8.987 8.987 0 016 18c2.305 0 4.408.867 6 2.292m0-14.25a8.966 8.966 0 016-2.292c1.052 0 2.062.18 3 .512v14.25A8.987 8.987 0 0118 18a8.967 8.967 0 00-6 2.292m0-14.25v14.25" />
-                    </svg>
+              <div key={track.id} className="group bg-[#0D1C32] border border-white/5 p-8 flex flex-col hover:bg-[#1C2A41] transition-all">
+                <div className="flex items-start justify-between mb-8">
+                  <div className="flex items-center gap-6">
+                    <div className="w-12 h-12 bg-[#041329] border border-white/10 flex items-center justify-center text-[#E9C349] group-hover:scale-110 transition-transform duration-500">
+                      <BookOpen size={20} />
+                    </div>
+                    <div>
+                      <h3 className="text-lg font-black text-white uppercase tracking-tighter leading-tight group-hover:text-[#E9C349] transition-colors">{track.title}</h3>
+                      <div className="flex items-center gap-2 mt-1">
+                        <Play size={8} className="text-[#C41E3A]" />
+                        <span className="text-[9px] font-black text-[#D6E3FF]/30 uppercase tracking-widest">
+                          Registry Ref: OSL-TRK-{track.id.toString().slice(-4)}
+                        </span>
+                      </div>
+                    </div>
                   </div>
-                  <div className="flex-1 min-w-0">
-                    <h3 className="text-sm font-semibold text-white leading-snug">{track.title}</h3>
-                    {track.description && (
-                      <p className="text-xs text-slate-400 mt-1 line-clamp-2">{track.description}</p>
-                    )}
+
+                  <div className="px-4 py-2 bg-[#041329] border border-white/10 text-[9px] font-black text-white uppercase tracking-widest">
+                    {track.lesson_count || 0} {track.lesson_count === 1 ? 'Módulo' : 'Módulos'}
                   </div>
                 </div>
 
-                {/* Lesson count */}
-                <div className="flex items-center gap-1.5 text-xs text-slate-500 mb-4 pb-4 border-b border-white/[0.05]">
-                  <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M5.25 5.653c0-.856.917-1.398 1.667-.986l11.54 6.348a1.125 1.125 0 010 1.971l-11.54 6.347a1.125 1.125 0 01-1.667-.985V5.653z" />
-                  </svg>
-                  {track.lesson_count || 0} {track.lesson_count === 1 ? 'aula' : 'aulas'}
-                </div>
+                {track.description && (
+                  <p className="text-[10px] font-bold text-[#D6E3FF]/30 uppercase tracking-widest leading-relaxed line-clamp-2 mb-10">
+                    {track.description}
+                  </p>
+                )}
 
-                {/* Actions */}
-                <div className="flex gap-2">
+                <div className="grid grid-cols-3 gap-0.5 mt-auto">
                   <Link
                     href={`/manager/tracks/${track.id}/lessons`}
-                    className="btn-secondary flex-1 text-xs"
+                    className="flex items-center justify-center gap-3 py-4 bg-[#0A192F] text-[9px] font-black text-white uppercase tracking-widest hover:bg-[#15233D] border border-white/5 transition-all"
                   >
-                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M5.25 5.653c0-.856.917-1.398 1.667-.986l11.54 6.348a1.125 1.125 0 010 1.971l-11.54 6.347a1.125 1.125 0 01-1.667-.985V5.653z" />
-                    </svg>
-                    Aulas
+                    Conteúdo
+                    <ChevronRight size={12} className="text-[#E9C349]" />
                   </Link>
                   <button
                     onClick={() => handleEdit(track)}
-                    className="btn-primary text-xs px-3"
-                    aria-label={`Editar ${track.title}`}
+                    className="flex items-center justify-center gap-3 py-4 bg-[#0A192F] text-[9px] font-black text-white uppercase tracking-widest hover:bg-[#15233D] border border-white/5 transition-all"
                   >
-                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931zm0 0L19.5 7.125M18 14v4.75A2.25 2.25 0 0115.75 21H5.25A2.25 2.25 0 013 18.75V8.25A2.25 2.25 0 015.25 6H10" />
-                    </svg>
                     Editar
+                    <Edit3 size={12} className="text-[#00F5FF]" />
                   </button>
                   <button
                     onClick={() => handleDelete(track.id)}
-                    aria-label={deleteConfirm === track.id ? `Confirmar exclusão de ${track.title}` : `Excluir ${track.title}`}
-                    className={`text-xs px-3 rounded-lg border font-medium transition-colors flex items-center gap-1.5 ${
-                      deleteConfirm === track.id
-                        ? 'bg-red-600 hover:bg-red-500 text-white border-transparent'
-                        : 'bg-transparent hover:bg-red-500/10 text-slate-500 hover:text-red-400 border-white/10 hover:border-red-500/30'
-                    }`}
-                    style={{ minHeight: '44px' }}
+                    className={`flex items-center justify-center gap-3 py-4 text-[9px] font-black uppercase tracking-widest border border-white/5 transition-all ${deleteConfirm === track.id
+                      ? 'bg-[#C41E3A] text-white hover:bg-[#E62E4D]'
+                      : 'bg-[#0A192F] text-[#D6E3FF]/30 hover:text-[#C41E3A] hover:bg-[#15233D]'
+                      }`}
                   >
-                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" />
-                    </svg>
                     {deleteConfirm === track.id ? 'Confirmar' : 'Excluir'}
+                    <Trash2 size={12} className={deleteConfirm === track.id ? "text-white" : "text-[#C41E3A]/40"} />
                   </button>
                 </div>
               </div>

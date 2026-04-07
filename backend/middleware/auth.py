@@ -41,56 +41,70 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
         "/api/youtube",  # YouTube metadata endpoints (public)
     ]
     
+    def _cors_error(self, request: Request, status_code: int, detail: str) -> Response:
+        """Return an error response with CORS headers so the browser can read it."""
+        origin = request.headers.get("origin", "")
+        headers = {"content-type": "application/json"}
+        if origin:
+            headers["access-control-allow-origin"] = origin
+            headers["access-control-allow-credentials"] = "true"
+        return Response(
+            content=f'{{"detail":"{detail}"}}',
+            status_code=status_code,
+            headers=headers,
+        )
+
     async def dispatch(self, request: Request, call_next):
         """Process request and validate session if needed"""
+        try:
+            # Pass OPTIONS (CORS preflight) without auth check
+            if request.method == "OPTIONS":
+                return await call_next(request)
 
-        # Pass OPTIONS (CORS preflight) without auth check
-        if request.method == "OPTIONS":
-            return await call_next(request)
+            # Check if route is public
+            if self._is_public_route(request.url.path):
+                return await call_next(request)
 
-        # Check if route is public
-        if self._is_public_route(request.url.path):
-            return await call_next(request)
+            # 1. Try session cookie
+            session = session_manager.get_session(request)
 
-        # 1. Try session cookie
-        session = session_manager.get_session(request)
+            # 2. Fallback: validate Supabase JWT from Authorization header
+            if not session:
+                session = await self._get_session_from_bearer(request)
 
-        # 2. Fallback: validate Supabase JWT from Authorization header
-        #    (frontend sends this when authenticated directly via Supabase Auth)
-        if not session:
-            session = await self._get_session_from_bearer(request)
+            if not session:
+                logger.warning(f"Unauthorized access attempt to {request.url.path}")
+                return self._cors_error(request, status.HTTP_401_UNAUTHORIZED, "Not authenticated")
 
-        if not session:
-            logger.warning(f"Unauthorized access attempt to {request.url.path}")
-            return Response(
-                content='{"detail":"Not authenticated"}',
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                media_type="application/json"
-            )
+            # Inject into request.state so get_current_user / require_role can use it
+            request.state.session = session
 
-        # Inject into request.state so get_current_user / require_role can use it
-        request.state.session = session
+            # Check if session needs refresh (activity within last 5 minutes)
+            try:
+                last_activity = datetime.fromisoformat(session["last_activity"])
+                if datetime.utcnow() - last_activity > timedelta(minutes=5):
+                    request.state.refresh_session = True
+            except Exception:
+                pass
 
-        # Check if session needs refresh (activity within last 5 minutes)
-        last_activity = datetime.fromisoformat(session["last_activity"])
-        if datetime.utcnow() - last_activity > timedelta(minutes=5):
-            request.state.refresh_session = True
+            # Process request
+            response = await call_next(request)
 
-        # Process request
-        response = await call_next(request)
+            # Refresh session cookie if needed (no-op when session came from Bearer)
+            if hasattr(request.state, "refresh_session") and request.state.refresh_session:
+                session_manager.refresh_session(request, response)
 
-        # Refresh session cookie if needed (no-op when session came from Bearer)
-        if hasattr(request.state, "refresh_session") and request.state.refresh_session:
-            session_manager.refresh_session(request, response)
+            return response
 
-        return response
+        except Exception as e:
+            logger.error(f"Unhandled exception in SessionValidationMiddleware: {type(e).__name__}: {e}", exc_info=True)
+            return self._cors_error(request, status.HTTP_500_INTERNAL_SERVER_ERROR, "Internal server error")
 
     async def _get_session_from_bearer(self, request: Request) -> Optional[dict]:
         """Validate a Supabase JWT from the Authorization header.
 
-        Returns a session-compatible dict on success, None otherwise.
-        Runs the sync Supabase client in a thread pool with a 3-second timeout
-        to avoid blocking the event loop indefinitely if Supabase is slow.
+        Primary path: local JWT decode with python-jose (instant, no network).
+        Fallback: remote Supabase get_user() when JWT secret is not configured.
         """
         auth_header = request.headers.get("Authorization") or request.headers.get("authorization", "")
 
@@ -102,26 +116,79 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
             return None
 
         def _validate_sync() -> Optional[dict]:
-            db = Database.get_client()
-            user_response = db.auth.get_user(token)
-            if not user_response.user:
+            from core.config import settings
+
+            user_id: Optional[str] = None
+            user_email: str = ""
+
+            if settings.supabase_jwt_secret:
+                # Fast path: validate locally — no network round-trip
+                try:
+                    from jose import jwt as jose_jwt
+                    # Try with audience first, then without (Supabase versions differ)
+                    payload = None
+                    for opts in [
+                        {"audience": "authenticated"},
+                        {"options": {"verify_aud": False}},
+                    ]:
+                        try:
+                            payload = jose_jwt.decode(
+                                token,
+                                settings.supabase_jwt_secret,
+                                algorithms=["HS256"],
+                                **opts,
+                            )
+                            break
+                        except Exception:
+                            continue
+                    if payload is None:
+                        logger.warning("Local JWT decode failed with all options — check SUPABASE_JWT_SECRET in .env (Settings > API > JWT Secret in Supabase dashboard)")
+                        # Fall through to remote validation
+                    else:
+                        user_id = payload.get("sub")
+                        user_email = payload.get("email", "")
+                        if not user_id:
+                            return None
+                except Exception as e:
+                    logger.warning(f"Local JWT decode error: {type(e).__name__}: {e}")
+
+            if not user_id:
+                # Slow path: remote Supabase auth call (fallback when JWT secret wrong/missing)
+                try:
+                    db = Database.get_client()
+                    user_response = db.auth.get_user(token)
+                    if not user_response.user:
+                        logger.warning("Bearer validation: Supabase remote auth returned no user")
+                        return None
+                    user_id = str(user_response.user.id)
+                    user_email = user_response.user.email or ""
+                except Exception as e:
+                    logger.warning(f"Bearer token remote validation failed: {type(e).__name__}: {e}")
+                    return None
+
+            # Profile lookup (needed for hospital_id and role)
+            try:
+                db = Database.get_client()
+                profile_response = (
+                    db.table("profiles")
+                    .select("id, hospital_id, role")
+                    .eq("id", user_id)
+                    .is_("deleted_at", "null")
+                    .single()
+                    .execute()
+                )
+                if not profile_response.data:
+                    logger.warning(f"Bearer validation: no profile found for user {user_id}")
+                    return None
+                profile = profile_response.data
+            except Exception as e:
+                logger.warning(f"Bearer validation: profile lookup failed: {type(e).__name__}: {e}")
                 return None
-            user = user_response.user
-            profile_response = (
-                db.table("profiles")
-                .select("id, hospital_id, role")
-                .eq("id", str(user.id))
-                .is_("deleted_at", "null")
-                .single()
-                .execute()
-            )
-            if not profile_response.data:
-                return None
-            profile = profile_response.data
+
             now = datetime.utcnow().isoformat()
             return {
-                "user_id": str(user.id),
-                "email": user.email or "",
+                "user_id": user_id,
+                "email": user_email,
                 "hospital_id": str(profile["hospital_id"]),
                 "role": profile["role"],
                 "created_at": now,
@@ -130,14 +197,14 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
 
         try:
             return await asyncio.wait_for(
-                asyncio.get_event_loop().run_in_executor(None, _validate_sync),
-                timeout=3.0,
+                asyncio.get_running_loop().run_in_executor(None, _validate_sync),
+                timeout=10.0,
             )
         except asyncio.TimeoutError:
-            logger.warning("Bearer token validation timed out after 3s")
+            logger.warning("Bearer token validation timed out after 10s")
             return None
         except Exception as e:
-            logger.debug(f"Bearer token validation failed: {type(e).__name__}: {e}")
+            logger.warning(f"Bearer token validation error: {type(e).__name__}: {e}")
             return None
     
     def _is_public_route(self, path: str) -> bool:

@@ -13,6 +13,7 @@ export interface UserProfile {
   hospital_id: string;
   hospital_name?: string;
   is_focal_point?: boolean;
+  display_name?: string;
   created_at: string;
   updated_at: string;
 }
@@ -60,8 +61,16 @@ export interface LessonDetail extends Lesson {
 }
 
 // Schedule and Shift Types
-export type ShiftType = 'morning' | 'afternoon' | 'night';
+export type ShiftType = 'morning' | 'afternoon' | 'night' | string;
 export type ScheduleStatus = 'draft' | 'published';
+
+export interface CustomShift {
+  id: string;
+  label: string;
+  startTime: string;
+  endTime: string;
+  color: 'amber' | 'blue' | 'violet' | 'emerald' | 'rose' | 'cyan';
+}
 
 export interface ScheduleSlot {
   id: string;
@@ -142,6 +151,7 @@ export interface Doubt {
   status: DoubtStatus;
   answer?: string;
   answered_by?: string;
+  answered_by_name?: string;
   answered_at?: string;
   ai_summary?: string;
   created_at: string;
@@ -254,7 +264,7 @@ export interface OccupationalAlert {
   triggers: string[];
   is_acknowledged: boolean;
   created_at: string;
-  profiles?: { email: string };
+  profiles?: { full_name: string };
 }
 
 export interface MicroLearningTask {
@@ -265,7 +275,7 @@ export interface MicroLearningTask {
   status: 'pending' | 'passed' | 'failed';
   due_date: string;
   created_at: string;
-  profiles?: { email: string };
+  profiles?: { full_name: string };
   tracks?: { title: string };
 }
 
@@ -327,4 +337,22 @@ export interface CdssResponse {
   citations: CdssCitation[];
   confidence: CdssConfidence;
   sources_found: number;
+}
+
+// User Management Types
+export interface User {
+  id: string;
+  email: string;
+  full_name: string;
+  role: 'manager' | 'doctor';
+  is_focal_point: boolean;
+  hospital_id?: string;
+  created_at: string;
+  deleted_at?: string;
+}
+
+export interface CreateUserRequest {
+  email: string;
+  full_name: string;
+  role: 'manager' | 'doctor';
 }

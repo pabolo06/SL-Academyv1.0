@@ -10,7 +10,7 @@ afterAll(() => {
   console.error = originalConsoleError;
 });
 
-function ThrowError({ message = 'Erro de teste' }: { message?: string }) {
+function ThrowError({ message = 'Erro de teste' }: { message?: string }): never {
   throw new Error(message);
 }
 

@@ -25,9 +25,8 @@ sl-academy-platform/
 │   ├── components/       # Componentes React
 │   ├── lib/              # Utilitários
 │   └── types/            # TypeScript types
-├── supabase/             # Migrações do banco
-│   └── migrations/       # Arquivos SQL (5 migrações)
-└── docs/                 # Documentação técnica
+└── supabase/             # Migrações do banco
+    └── migrations/       # Arquivos SQL (15 migrações)
 ```
 
 ## 💻 Stack Tecnológico
@@ -49,7 +48,7 @@ sl-academy-platform/
 - **PostgreSQL**: via Supabase
 - **Row Level Security**: Isolamento multi-tenant
 - **Triggers**: Workflows automatizados
-- **5 Migrações**: Schema completo com índices de performance
+- **15 Migrações**: Schema completo com índices de performance
 
 ## 🎯 Funcionalidades Principais
 
@@ -85,14 +84,6 @@ sl-academy-platform/
 - Node.js 18+
 - Conta Supabase (gratuita)
 
-### Guias de Configuração
-
-Escolha o guia mais adequado para você:
-
-1. **[INICIO_RAPIDO.md](./INICIO_RAPIDO.md)** - 3 passos rápidos (15 minutos)
-2. **[COMO_RODAR_NA_WEB.md](./COMO_RODAR_NA_WEB.md)** - Guia completo passo a passo
-3. **[COMMANDS.md](./COMMANDS.md)** - Referência rápida de comandos
-
 ### Scripts Automatizados
 
 Use os scripts para iniciar rapidamente:
@@ -122,41 +113,6 @@ Os scripts automaticamente:
 - Senha: `Admin123!`
 
 ## 📚 Documentação
-
-### 📑 Índice Completo
-- [INDEX.md](./INDEX.md) - 📚 Índice completo de toda a documentação
-
-### Guias de Início
-- [GETTING_STARTED_DEV.md](./GETTING_STARTED_DEV.md) - 🚀 Guia para novos desenvolvedores
-- [INICIO_RAPIDO.md](./INICIO_RAPIDO.md) - Início rápido em 3 passos
-- [COMO_RODAR_NA_WEB.md](./COMO_RODAR_NA_WEB.md) - Guia completo passo a passo
-- [COMMANDS.md](./COMMANDS.md) - Referência de comandos
-- [COMANDOS_PRONTOS.md](./COMANDOS_PRONTOS.md) - Comandos para copiar e colar
-- [LOCALHOST_TESTING_GUIDE.md](./LOCALHOST_TESTING_GUIDE.md) - Guia de testes
-- [TESTING_CHECKLIST.md](./TESTING_CHECKLIST.md) - Checklist de testes
-
-### Relatórios do Projeto
-- [EXECUTIVE_SUMMARY.md](./EXECUTIVE_SUMMARY.md) - 📊 Resumo executivo para stakeholders
-- [FINAL_REPORT.md](./FINAL_REPORT.md) - 🎉 Relatório final do projeto
-- [ESTRUTURA_PROJETO.md](./ESTRUTURA_PROJETO.md) - Estrutura do projeto
-- [OTIMIZACOES_REALIZADAS.md](./OTIMIZACOES_REALIZADAS.md) - Otimizações realizadas
-
-### Documentação Técnica
-- [docs/API_DOCUMENTATION.md](./docs/API_DOCUMENTATION.md) - 📚 Documentação completa da API
-- [docs/DEPLOYMENT_GUIDE.md](./docs/DEPLOYMENT_GUIDE.md) - 🚀 Guia de deployment
-- [docs/USER_GUIDE.md](./docs/USER_GUIDE.md) - 📖 Guia do usuário
-- [docs/OPERATIONS_RUNBOOK.md](./docs/OPERATIONS_RUNBOOK.md) - 🔧 Runbook operacional
-- [docs/ENVIRONMENT_VARIABLES.md](./docs/ENVIRONMENT_VARIABLES.md) - Variáveis de ambiente
-- [docs/DATABASE_MIGRATIONS.md](./docs/DATABASE_MIGRATIONS.md) - Migrações do banco
-- [docs/SECURITY_AUDIT.md](./docs/SECURITY_AUDIT.md) - Auditoria de segurança
-- [docs/PERFORMANCE_TESTING.md](./docs/PERFORMANCE_TESTING.md) - Testes de performance
-- [docs/CI_CD_PIPELINE.md](./docs/CI_CD_PIPELINE.md) - Pipeline CI/CD
-- [docs/BACKUP_AND_RECOVERY.md](./docs/BACKUP_AND_RECOVERY.md) - Backup e recovery
-
-### Especificações do Projeto
-- [Requirements](./.kiro/specs/sl-academy-platform/requirements.md) - Requisitos
-- [Design](./.kiro/specs/sl-academy-platform/design.md) - Design e arquitetura
-- [Tasks](./.kiro/specs/sl-academy-platform/tasks.md) - Tarefas de implementação
 
 ### Documentação da API
 Após iniciar o backend, acesse:

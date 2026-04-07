@@ -89,7 +89,7 @@ export default function TermsOfServicePage() {
           <section>
             <h2 className="text-xl font-semibold text-white mb-3">9. Limitação de Responsabilidade</h2>
             <p>
-              A plataforma é fornecida "como está". Não nos responsabilizamos por:
+              A plataforma é fornecida &quot;como está&quot;. Não nos responsabilizamos por:
             </p>
             <ul className="list-disc list-inside space-y-1 ml-4 mt-2">
               <li>Decisões clínicas tomadas com base no conteúdo educacional</li>

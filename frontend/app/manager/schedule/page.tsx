@@ -1,224 +1,189 @@
 'use client';
 
 import React, { useState, useEffect, useCallback } from 'react';
-import { AlertCircle, Loader, CheckCircle } from 'lucide-react';
+import { motion, AnimatePresence } from 'framer-motion';
+import { CheckCircle2, AlertCircle, Send, RefreshCw } from 'lucide-react';
 import { DashboardLayout } from '@/components/DashboardLayout';
-import ScheduleWeekNav from '@/components/ScheduleWeekNav';
 import KanbanBoard from '@/components/KanbanBoard';
 import { Schedule, ScheduleSlot } from '@/types';
 import { scheduleApi } from '@/lib/api';
 
+function getMonday(date: Date): Date {
+  const d = new Date(date);
+  const day = d.getDay();
+  const diff = day === 0 ? -6 : 1 - day;
+  d.setDate(d.getDate() + diff);
+  d.setHours(0, 0, 0, 0);
+  return d;
+}
+
 export default function SchedulePage() {
   const [schedule, setSchedule] = useState<Schedule | null>(null);
-  const [weekStart, setWeekStart] = useState<Date>(() => {
-    const today = new Date();
-    const dayOfWeek = today.getDay(); // 0=Sun … 6=Sat
-    const daysToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
-    const monday = new Date(today);
-    monday.setDate(today.getDate() + daysToMonday);
-    monday.setHours(0, 0, 0, 0);
-    return monday;
-  });
+  const [weekStart, setWeekStart] = useState<Date>(() => getMonday(new Date()));
   const [isLoading, setIsLoading] = useState(false);
   const [isPublishing, setIsPublishing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [isDirty, setIsDirty] = useState(false);
+
+  const getWeekStr = (d: Date) => {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  };
 
   const loadSchedule = useCallback(async () => {
     setIsLoading(true);
     setError(null);
+    setIsDirty(false);
     try {
-      // Use local date parts to avoid UTC offset shifting the day
-      const y = weekStart.getFullYear();
-      const m = String(weekStart.getMonth() + 1).padStart(2, '0');
-      const d = String(weekStart.getDate()).padStart(2, '0');
-      const weekStartStr = `${y}-${m}-${d}`;
-
-      try {
-        // Network first
-        const data = await scheduleApi.getSchedule(weekStartStr);
-        setSchedule(data);
-
-        // Cache for offline use (SSR guard)
-        if (typeof window !== 'undefined') {
-          import('@/lib/offlineDb').then(({ cacheSchedule }) => {
-            cacheSchedule(weekStartStr, data).catch(() => { });
-          });
-        }
-      } catch (networkErr: any) {
-        // Fallback to IndexedDB cache when offline
-        if (typeof window !== 'undefined') {
-          const { getCachedSchedule } = await import('@/lib/offlineDb');
-          const cached = await getCachedSchedule(weekStartStr, 24 * 60 * 60 * 1000); // 24h cache for offline
-          if (cached) {
-            setSchedule(cached);
-            setError('Modo offline — dados em cache. Reconecte para atualizar.');
-            return;
-          }
-        }
-        throw networkErr;
-      }
+      const data = await scheduleApi.getSchedule(getWeekStr(weekStart));
+      setSchedule(data);
     } catch (err: any) {
-      const msg = err.message || 'Erro ao carregar escala';
-      setError(msg);
-      console.error('Erro ao carregar escala:', err);
+      setError(err.message || 'Erro ao carregar escala');
     } finally {
       setIsLoading(false);
     }
   }, [weekStart]);
 
-  useEffect(() => {
-    loadSchedule();
-  }, [loadSchedule]);
+  useEffect(() => { loadSchedule(); }, [loadSchedule]);
 
-  const handlePreviousWeek = () => {
-    setWeekStart((prev) => {
-      const newDate = new Date(prev);
-      newDate.setDate(newDate.getDate() - 7);
-      return newDate;
-    });
-  };
-
-  const handleNextWeek = () => {
-    setWeekStart((prev) => {
-      const newDate = new Date(prev);
-      newDate.setDate(newDate.getDate() + 7);
-      return newDate;
-    });
-  };
-
-  const handlePublishSchedule = async () => {
+  const handlePublish = async () => {
     if (!schedule || isPublishing) return;
-
-    setError(null);
-    setSuccessMessage(null);
     setIsPublishing(true);
-
+    setError(null);
     try {
       const updated = await scheduleApi.publishSchedule(schedule.id);
       setSchedule(updated);
-      setSuccessMessage('Escala publicada com sucesso! Os médicos já podem visualizar seus plantões.');
-      setTimeout(() => setSuccessMessage(null), 8000);
+      setIsDirty(false);
+      setSuccessMsg('Escala publicada. Médicos já podem visualizar os plantões.');
+      setTimeout(() => setSuccessMsg(null), 6000);
     } catch (err: any) {
-      const msg = err.message || 'Erro ao publicar escala';
-      setError(msg);
+      setError(err.message || 'Erro ao publicar escala');
     } finally {
       setIsPublishing(false);
     }
   };
 
-  const handleSlotAdded = (newSlot: ScheduleSlot) => {
-    setSchedule((prev) => {
-      if (!prev) return prev;
-      return {
-        ...prev,
-        schedule_slots: [...(prev.schedule_slots || []), newSlot],
-      };
-    });
+  const handleSlotAdded = (slot: ScheduleSlot) => {
+    setSchedule((prev) =>
+      prev ? { ...prev, schedule_slots: [...(prev.schedule_slots || []), slot] } : prev
+    );
+    setIsDirty(true);
   };
 
   const handleSlotRemoved = (slotId: string) => {
-    setSchedule((prev) => {
-      if (!prev) return prev;
-      return {
-        ...prev,
-        schedule_slots: (prev.schedule_slots || []).filter((s) => s.id !== slotId),
-      };
-    });
+    setSchedule((prev) =>
+      prev
+        ? { ...prev, schedule_slots: (prev.schedule_slots || []).filter((s) => s.id !== slotId) }
+        : prev
+    );
+    setIsDirty(true);
+  };
+
+  const handleSlotsChanged = (slots: ScheduleSlot[]) => {
+    setSchedule((prev) => (prev ? { ...prev, schedule_slots: slots } : prev));
   };
 
   return (
     <DashboardLayout requiredRole="manager">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
-        {/* Header */}
-        <div className="mb-6">
-          <h1 className="text-3xl font-bold text-gray-900 dark:text-white mb-2">Escala de Plantões</h1>
-          <p className="text-gray-600 dark:text-gray-400">
-            Organize os médicos plantonistas por dia e turno
-          </p>
+      <div className="max-w-[1400px] mx-auto space-y-6 pb-12">
+
+        {/* ── Header ─────────────────────────────────────────────────────── */}
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
+          <div>
+            <div className="flex items-center gap-3 mb-3">
+              <div className="w-1.5 h-5 bg-[#E9C349]" />
+              <span className="text-[9px] font-black text-white/30 uppercase tracking-[0.4em]">
+                Gestão Operacional : Plantões
+              </span>
+            </div>
+            <h1 className="text-4xl font-black text-white tracking-tighter uppercase">
+              Escala <span className="text-[#E9C349]">Operacional</span>
+            </h1>
+            <p className="text-[#D6E3FF]/30 text-sm font-bold uppercase tracking-widest mt-1">
+              Monte e publique a escala de plantões por turno e dia
+            </p>
+          </div>
+
+          <div className="flex items-center gap-3">
+            <button
+              onClick={loadSchedule}
+              disabled={isLoading}
+              className="flex items-center gap-2 px-5 py-3 bg-white/5 border border-white/10 rounded-xl text-[10px] font-black text-white uppercase tracking-widest hover:bg-white/10 transition-all disabled:opacity-40"
+            >
+              <RefreshCw size={13} className={isLoading ? 'animate-spin text-[#E9C349]' : ''} />
+              Atualizar
+            </button>
+
+            {schedule && (schedule.status === 'draft' || isDirty) && (
+              <button
+                onClick={handlePublish}
+                disabled={isPublishing || isLoading}
+                className="flex items-center gap-2 px-6 py-3 bg-[#E9C349] text-[#041329] rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-[#f0d47a] transition-all active:scale-[0.98] disabled:opacity-50"
+              >
+                <Send size={13} />
+                {isPublishing ? 'Publicando...' : isDirty ? 'Republicar Escala' : 'Publicar Escala'}
+              </button>
+            )}
+
+            {schedule?.status === 'published' && !isDirty && (
+              <div className="flex items-center gap-2 px-5 py-3 bg-[#00dce5]/10 border border-[#00dce5]/20 rounded-xl">
+                <CheckCircle2 size={13} className="text-[#00dce5]" />
+                <span className="text-[10px] font-black text-[#00dce5] uppercase tracking-widest">Publicada</span>
+              </div>
+            )}
+          </div>
         </div>
 
-        {/* Messages */}
-        {error && (
-          <div className="mb-6 p-4 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg flex gap-3">
-            <AlertCircle size={20} className="text-red-600 dark:text-red-400 flex-shrink-0 mt-0.5" />
-            <div className="flex-1">
-              <p className="font-semibold text-red-900 dark:text-red-300">Erro ao carregar escala</p>
-              <p className="text-red-800 dark:text-red-400 text-sm mt-0.5">{error}</p>
+        {/* ── Feedback banners ───────────────────────────────────────────── */}
+        <AnimatePresence>
+          {error && (
+            <motion.div
+              initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }}
+              className="flex items-center gap-3 px-6 py-4 bg-rose-500/10 border border-rose-500/20 rounded-2xl"
+            >
+              <AlertCircle size={16} className="text-rose-400 flex-shrink-0" />
+              <span className="text-[10px] font-black text-rose-400 uppercase tracking-widest flex-1">{error}</span>
               <button
-                onClick={loadSchedule}
-                className="mt-2 text-sm font-medium text-red-700 dark:text-red-300 underline hover:no-underline"
+                onClick={() => { setError(null); loadSchedule(); }}
+                className="text-[9px] font-black text-rose-400/60 hover:text-rose-400 uppercase tracking-widest transition-all"
               >
                 Tentar novamente
               </button>
-            </div>
-          </div>
-        )}
+            </motion.div>
+          )}
+          {successMsg && (
+            <motion.div
+              initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }}
+              className="flex items-center gap-3 px-6 py-4 bg-[#00dce5]/10 border border-[#00dce5]/20 rounded-2xl"
+            >
+              <CheckCircle2 size={16} className="text-[#00dce5] flex-shrink-0" />
+              <span className="text-[10px] font-black text-[#00dce5] uppercase tracking-widest">{successMsg}</span>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
-        {successMessage && (
-          <div className="mb-6 p-4 bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded-lg flex gap-3">
-            <CheckCircle size={20} className="text-green-600 dark:text-green-400 flex-shrink-0 mt-0.5" />
-            <div>
-              <p className="font-semibold text-green-900 dark:text-green-300">{successMessage}</p>
-            </div>
-          </div>
-        )}
-
-        {/* Navigation and Actions */}
-        <div className="mb-6">
-          <ScheduleWeekNav
+        {/* ── Kanban Board ───────────────────────────────────────────────── */}
+        {schedule ? (
+          <KanbanBoard
+            schedule={schedule}
+            onSlotAdded={handleSlotAdded}
+            onSlotRemoved={handleSlotRemoved}
+            onSlotsChanged={handleSlotsChanged}
             weekStart={weekStart}
-            onPreviousWeek={handlePreviousWeek}
-            onNextWeek={handleNextWeek}
+            onPreviousWeek={() => setWeekStart((prev) => { const d = new Date(prev); d.setDate(d.getDate() - 7); return d; })}
+            onNextWeek={() => setWeekStart((prev) => { const d = new Date(prev); d.setDate(d.getDate() + 7); return d; })}
             isLoading={isLoading}
           />
-        </div>
-
-        {/* Publish Button */}
-        {schedule && schedule.status === 'draft' && (
-          <div className="mb-6 flex justify-end">
-            <button
-              onClick={handlePublishSchedule}
-              disabled={isLoading || isPublishing}
-              className="px-6 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold rounded-lg transition-colors flex items-center gap-2"
-            >
-              {isPublishing ? (
-                <>
-                  <Loader size={16} className="animate-spin" />
-                  Publicando…
-                </>
-              ) : (
-                'Publicar Escala'
-              )}
-            </button>
+        ) : isLoading ? (
+          <div className="grid gap-3" style={{ gridTemplateColumns: '160px repeat(7, 1fr)' }}>
+            {Array.from({ length: 32 }).map((_, i) => (
+              <div key={i} className="h-10 rounded-xl bg-white/5 animate-pulse" />
+            ))}
           </div>
-        )}
-
-        {schedule && schedule.status === 'published' && (
-          <div className="mb-6 p-3 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg">
-            <p className="text-blue-900 dark:text-blue-300 text-sm font-semibold">
-              ✓ Esta escala foi publicada. Os médicos conseguem visualizar seus plantões.
-            </p>
-          </div>
-        )}
-
-        {/* Kanban Board */}
-        {schedule && (
-          <div className="bg-white dark:bg-gray-800 rounded-lg shadow">
-            <KanbanBoard
-              schedule={schedule}
-              onSlotAdded={handleSlotAdded}
-              onSlotRemoved={handleSlotRemoved}
-              isLoading={isLoading}
-            />
-          </div>
-        )}
-
-        {isLoading && !schedule && (
-          <div className="flex items-center justify-center py-12">
-            <Loader size={32} className="text-blue-500 animate-spin" />
-          </div>
-        )}
+        ) : null}
       </div>
     </DashboardLayout>
   );

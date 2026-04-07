@@ -14,7 +14,7 @@ import MobileDrawer from './MobileDrawer';
 import { useAuth } from '@/lib/hooks/useAuth';
 import {
   LayoutDashboard, BookOpen, Calendar, HelpCircle, Stethoscope,
-  Settings, MessageSquare, ArrowLeftRight, BarChart2, Activity,
+  Settings, MessageSquare, ArrowLeftRight, Activity,
   Rss, Users, LogOut,
 } from 'lucide-react';
 
@@ -28,27 +28,26 @@ export function DashboardLayout({ children, requiredRole }: DashboardLayoutProps
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const doctorItems = [
-    { icon: <LayoutDashboard size={18} />, label: 'Dashboard',        href: '/dashboard' },
-    { icon: <BookOpen size={18} />,        label: 'Trilhas',           href: '/tracks' },
-    { icon: <Calendar size={18} />,        label: 'Meus Plantões',     href: '/shifts' },
-    { icon: <HelpCircle size={18} />,      label: 'Minhas Dúvidas',    href: '/doubts' },
-    { icon: <Stethoscope size={18} />,     label: 'Suporte Clínico',   href: '/cdss' },
+    { icon: <LayoutDashboard size={18} />, label: 'Dashboard', href: '/dashboard' },
+    { icon: <BookOpen size={18} />, label: 'Trilhas', href: '/tracks' },
+    { icon: <Calendar size={18} />, label: 'Meus Plantões', href: '/shifts' },
+    { icon: <HelpCircle size={18} />, label: 'Minhas Dúvidas', href: '/doubts' },
+    { icon: <Stethoscope size={18} />, label: 'Suporte Clínico', href: '/cdss' },
     { divider: true },
-    { icon: <LogOut size={18} />,          label: 'Sair',              onClick: logout },
+    { icon: <LogOut size={18} />, label: 'Sair', onClick: logout },
   ];
 
   const managerItems = [
-    { icon: <LayoutDashboard size={18} />, label: 'Dashboard',             href: '/manager/dashboard' },
-    { icon: <Settings size={18} />,        label: 'Gerenciar Trilhas',      href: '/manager/tracks' },
-    { icon: <MessageSquare size={18} />,   label: 'Gerenciar Dúvidas',      href: '/manager/doubts' },
-    { icon: <Calendar size={18} />,        label: 'Escala de Plantões',     href: '/manager/schedule' },
-    { icon: <ArrowLeftRight size={18} />,  label: 'Rostering IA',           href: '/manager/rostering' },
-    { icon: <BarChart2 size={18} />,       label: 'Indicadores',            href: '/manager/indicators' },
-    { icon: <Activity size={18} />,        label: 'Saúde Ocupacional',      href: '/manager/occupational' },
-    { icon: <Rss size={18} />,             label: 'Monitor de Diretrizes',  href: '/manager/watcher' },
-    { icon: <Users size={18} />,           label: 'Utilizadores',           href: '/manager/users' },
+    { icon: <LayoutDashboard size={18} />, label: 'Dashboard', href: '/manager/dashboard' },
+    { icon: <Settings size={18} />, label: 'Gerenciar Trilhas', href: '/manager/tracks' },
+    { icon: <MessageSquare size={18} />, label: 'Gerenciar Dúvidas', href: '/manager/doubts' },
+    { icon: <Calendar size={18} />, label: 'Escala de Plantões', href: '/manager/schedule' },
+    { icon: <ArrowLeftRight size={18} />, label: 'Rostering IA', href: '/manager/rostering' },
+    { icon: <Activity size={18} />, label: 'Saúde Ocupacional', href: '/manager/occupational' },
+    { icon: <Rss size={18} />, label: 'Monitor de Diretrizes', href: '/manager/watcher' },
+    { icon: <Users size={18} />, label: 'Utilizadores', href: '/manager/users' },
     { divider: true },
-    { icon: <LogOut size={18} />,          label: 'Sair',                   onClick: logout },
+    { icon: <LogOut size={18} />, label: 'Sair', onClick: logout },
   ];
 
   const drawerItems = user?.role === 'doctor' ? doctorItems : managerItems;
@@ -56,7 +55,7 @@ export function DashboardLayout({ children, requiredRole }: DashboardLayoutProps
 
   return (
     <ProtectedRoute requiredRole={requiredRole}>
-      <div className="flex min-h-screen bg-[#0a0e1a]">
+      <div className="flex min-h-screen bg-[#f7f9fb] dark:bg-[#041329] text-[#041329] dark:text-white font-sans transition-colors duration-300">
         {/* Desktop Sidebar - hidden on mobile */}
         <div className="hidden md:flex md:flex-shrink-0">
           <Sidebar />

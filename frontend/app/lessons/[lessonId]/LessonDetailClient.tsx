@@ -12,8 +12,25 @@ import { LessonDetail, Question, TestAttemptAnswer, Doubt, Lesson } from '@/type
 import { useAuth } from '@/lib/hooks/useAuth';
 import { useRouter } from 'next/navigation';
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
+import { ArrowLeft, Clock, Play, ChevronRight, CheckCircle2, AlertCircle, HelpCircle, MessageSquare, Trophy, Lock, RefreshCw } from 'lucide-react';
+import { motion, AnimatePresence } from 'framer-motion';
 
 type WorkflowStep = 'pre-test' | 'video' | 'post-test' | 'completed';
+
+function SkeletonLesson() {
+    return (
+        <div className="space-y-8 mt-10">
+            <div className="h-16 bg-white dark:bg-[#0d1c32] rounded-3xl w-1/2 shadow-sm animate-pulse border border-transparent dark:border-white/5" />
+            <div className="aspect-video bg-white dark:bg-[#0d1c32] rounded-3xl shadow-sm animate-pulse border border-transparent dark:border-white/5" />
+        </div>
+    );
+}
+
+const formatDuration = (seconds: number) => {
+    const mins = Math.floor(seconds / 60);
+    const secs = seconds % 60;
+    return `${mins}:${secs.toString().padStart(2, '0')}`;
+};
 
 export default function LessonDetailClient() {
     const params = useParams();
@@ -36,7 +53,6 @@ export default function LessonDetailClient() {
     useEffect(() => {
         if (!lessonId) return;
         const load = async () => {
-            // Wait for Supabase session before fetching
             if (isSupabaseConfigured()) {
                 await supabase.auth.getSession();
             }
@@ -68,7 +84,7 @@ export default function LessonDetailClient() {
             if (retryCount === 0 && err.message === 'Failed to fetch') {
                 setTimeout(() => loadLessonData(1), 2000);
             } else {
-                setError(err.message || 'Erro ao carregar aula');
+                setError(err.message || 'Falha crítica na inicialização da aula');
                 setLoading(false);
             }
         }
@@ -78,7 +94,7 @@ export default function LessonDetailClient() {
         try {
             const data = await doubtApi.getAll(undefined, lessonId);
             setDoubts(data);
-        } catch {}
+        } catch { }
     };
 
     const handlePreTestSubmit = async (answers: TestAttemptAnswer[]) => {
@@ -104,260 +120,354 @@ export default function LessonDetailClient() {
 
     return (
         <DashboardLayout>
-            <div className="max-w-4xl mx-auto space-y-0">
+            <div className="max-w-7xl mx-auto pb-24">
                 {error && (
-                    <div className="alert-error mb-4">
-                        <svg className="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z" />
-                        </svg>
-                        <div>
-                            <p>{error}</p>
-                            <button onClick={() => loadLessonData()} className="mt-1 text-red-300 hover:text-red-200 underline text-xs">Tentar novamente</button>
+                    <motion.div
+                        initial={{ opacity: 0, y: -10 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        className="bg-[#ba1a1a]/5 border border-[#ba1a1a]/20 p-6 rounded-[2rem] flex items-center gap-6 shadow-sm mb-10"
+                    >
+                        <div className="w-12 h-12 bg-white dark:bg-[#041329] rounded-2xl flex items-center justify-center shadow-sm">
+                            <AlertCircle size={24} className="text-[#ba1a1a]" />
                         </div>
-                    </div>
+                        <div className="flex-1">
+                            <span className="text-sm font-black text-[#041329] dark:text-white uppercase tracking-wider block">{error}</span>
+                            <button onClick={() => loadLessonData()} className="mt-2 text-[#ba1a1a] hover:text-[#041329] dark:hover:text-white uppercase text-[10px] font-black tracking-widest underline transition-colors">Tentar Novamente</button>
+                        </div>
+                    </motion.div>
                 )}
 
                 {loading ? (
-                    <div className="space-y-4">
-                        <div className="skeleton h-7 w-2/3 rounded-lg" />
-                        <div className="skeleton h-4 w-1/2 rounded" />
-                        <div className="skeleton rounded-xl w-full" style={{ aspectRatio: '16/9' }} />
-                    </div>
+                    <SkeletonLesson />
                 ) : lesson ? (
-                    <>
-                        {/* Lesson title + track navigation */}
-                        <div className="mb-4">
-                            {/* Back to track */}
-                            <button
-                                onClick={() => router.back()}
-                                className="inline-flex items-center gap-1.5 text-xs text-slate-500 hover:text-slate-300 transition-colors mb-3"
-                            >
-                                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                                    <path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" />
-                                </svg>
-                                Voltar para a trilha
-                            </button>
-                            <h1 className="text-xl font-bold text-slate-100">{lesson.title}</h1>
-                            {lesson.description && (
-                                <p className="text-sm text-slate-400 mt-1">{lesson.description}</p>
-                            )}
-                        </div>
-
-                        {/* Step indicator */}
-                        <div className="flex items-center gap-1 mb-5">
-                            {[
-                                { key: 'pre-test', label: 'Pré-teste', show: preTestQuestions.length > 0 },
-                                { key: 'video', label: 'Vídeo', show: true },
-                                { key: 'post-test', label: 'Pós-teste', show: postTestQuestions.length > 0 },
-                                { key: 'completed', label: 'Concluído', show: true },
-                            ].filter(s => s.show).map((step, idx, arr) => {
-                                const steps = arr.map(s => s.key);
-                                const stepIdx = steps.indexOf(step.key);
-                                const currentIdx = steps.indexOf(currentStep);
-                                const isDone = stepIdx < currentIdx;
-                                const isCurrent = step.key === currentStep;
-                                return (
-                                    <div key={step.key} className="flex items-center">
-                                        <div className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-all ${
-                                            isCurrent ? 'bg-blue-600 text-white' :
-                                            isDone ? 'bg-emerald-600/20 text-emerald-400' :
-                                            'bg-white/5 text-slate-500'
-                                        }`}>
-                                            {isDone && (
-                                                <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24">
-                                                    <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 12.75l6 6 9-13.5" />
-                                                </svg>
-                                            )}
-                                            {step.label}
-                                        </div>
-                                        {idx < arr.length - 1 && (
-                                            <div className={`w-5 h-px mx-1 ${isDone ? 'bg-emerald-600/40' : 'bg-white/10'}`} />
-                                        )}
+                    <motion.div
+                        initial={{ opacity: 0, y: 20 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        className="space-y-12"
+                    >
+                        {/* Header: Tactical Breadcrumb */}
+                        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-10">
+                            <div className="space-y-6 max-w-3xl">
+                                <button
+                                    onClick={() => router.back()}
+                                    className="group flex items-center gap-4 text-xs font-black text-[#76849f] dark:text-slate-400 uppercase tracking-widest hover:text-[#041329] dark:hover:text-white transition-all"
+                                >
+                                    <div className="w-10 h-10 rounded-xl bg-white dark:bg-[#0d1c32] shadow-[0_10px_20px_-10px_rgba(4,19,41,0.06)] border border-transparent dark:border-white/5 flex items-center justify-center group-hover:border-[#00dce5]/30 transition-all">
+                                        <ArrowLeft size={16} className="group-hover:-translate-x-1 transition-transform" />
                                     </div>
-                                );
-                            })}
+                                    Operação Principal
+                                </button>
+                                <h1 className="text-5xl sm:text-6xl md:text-7xl font-black text-[#041329] dark:text-white tracking-tighter leading-[0.95]">
+                                    {lesson.title}
+                                </h1>
+                                {lesson.description && (
+                                    <p className="text-[#44474d] dark:text-slate-300 text-lg font-medium leading-relaxed">
+                                        {lesson.description}
+                                    </p>
+                                )}
+                            </div>
+
+                            {/* Sequential Status */}
+                            <div className="bg-white dark:bg-[#0d1c32] rounded-3xl p-3 shadow-[0_10px_30px_-10px_rgba(4,19,41,0.06)] dark:shadow-none border border-transparent dark:border-white/5 flex items-center overflow-x-auto hide-scrollbar w-full lg:w-auto">
+                                {[
+                                    { key: 'pre-test', label: 'Avaliação Inicial', show: preTestQuestions.length > 0 },
+                                    { key: 'video', label: 'Unidade Clínica', show: true },
+                                    { key: 'post-test', label: 'Verificação Final', show: postTestQuestions.length > 0 },
+                                    { key: 'completed', label: 'Concluído', show: true },
+                                ].filter(s => s.show).map((step, idx, arr) => {
+                                    const steps = arr.map(s => s.key);
+                                    const stepIdx = steps.indexOf(step.key);
+                                    const currentIdx = steps.indexOf(currentStep);
+                                    const isDone = stepIdx < currentIdx;
+                                    const isCurrent = step.key === currentStep;
+
+                                    return (
+                                        <div key={step.key} className="flex items-center">
+                                            <div className={`px-5 py-3 rounded-2xl text-[10px] font-black uppercase tracking-widest transition-all whitespace-nowrap ${isCurrent ? 'bg-[#00dce5] text-[#041329] shadow-md' :
+                                                    isDone ? 'bg-[#00dce5]/10 text-[#00dce5]' :
+                                                        'bg-transparent text-[#76849f] dark:text-slate-500'
+                                                }`}>
+                                                {step.label}
+                                            </div>
+                                            {idx < arr.length - 1 && (
+                                                <div className="w-6 flex items-center justify-center">
+                                                    <ChevronRight size={14} className="text-[#e2e8f0] dark:text-white/10" />
+                                                </div>
+                                            )}
+                                        </div>
+                                    );
+                                })}
+                            </div>
                         </div>
 
-                        {/* PRE-TEST */}
-                        {currentStep === 'pre-test' && (
-                            <div className="card p-6 space-y-4">
-                                <div>
-                                    <h2 className="section-title">Pré-teste</h2>
-                                    <p className="text-sm text-slate-400 mt-1">Responda antes de assistir ao vídeo</p>
-                                </div>
-                                <TestForm questions={preTestQuestions} onSubmit={handlePreTestSubmit} testType="pre" />
-                            </div>
-                        )}
+                        <div className="grid grid-cols-1 lg:grid-cols-4 gap-10">
+                            {/* Main Context Area */}
+                            <div className="lg:col-span-3 space-y-10">
 
-                        {/* VIDEO — full-width cinema feel */}
-                        {currentStep === 'video' && (
-                            <div className="space-y-3">
-                                {/* Video container */}
-                                <div className="rounded-xl overflow-hidden bg-black border border-white/[0.06] shadow-2xl shadow-black/40">
-                                    <VideoPlayer
-                                        lessonId={lessonId}
-                                        videoUrl={lesson.video_url}
-                                        onComplete={handleVideoComplete}
-                                    />
-                                </div>
-
-                                {/* Navigation between lessons */}
-                                {trackLessons.length > 1 && (
-                                    <div className="flex items-center justify-between gap-3">
-                                        <button
-                                            onClick={() => prevLesson && router.push(`./${prevLesson.id}`)}
-                                            disabled={!prevLesson}
-                                            className="flex items-center gap-2 px-4 py-2.5 rounded-lg border border-white/10 text-slate-400 hover:text-slate-200 hover:bg-white/5 disabled:opacity-30 disabled:cursor-not-allowed transition-colors text-sm"
+                                <AnimatePresence mode="wait">
+                                    {/* PRE-TEST TACTICAL */}
+                                    {currentStep === 'pre-test' && (
+                                        <motion.div
+                                            key="pre"
+                                            initial={{ opacity: 0, scale: 0.98 }}
+                                            animate={{ opacity: 1, scale: 1 }}
+                                            exit={{ opacity: 0, scale: 0.98 }}
+                                            className="bg-white dark:bg-[#0d1c32] rounded-[3rem] shadow-[0_20px_40px_-15px_rgba(4,19,41,0.04)] dark:shadow-none border border-transparent dark:border-white/5 p-12 lg:p-16 space-y-10"
                                         >
-                                            <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                                                <path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" />
-                                            </svg>
-                                            Aula anterior
-                                        </button>
+                                            <div className="flex items-center gap-5 border-b border-[#f2f4f6] dark:border-white/5 pb-8">
+                                                <div className="w-14 h-14 bg-[#f7f9fb] dark:bg-[#041329] rounded-2xl flex items-center justify-center shadow-inner">
+                                                    <HelpCircle size={24} strokeWidth={2.5} className="text-[#E9C349]" />
+                                                </div>
+                                                <h2 className="text-xl font-black text-[#041329] dark:text-white tracking-tighter">Protocolo de Pré-Avaliação</h2>
+                                            </div>
+                                            <TestForm questions={preTestQuestions} onSubmit={handlePreTestSubmit} testType="pre" />
+                                        </motion.div>
+                                    )}
 
-                                        {/* Lesson pills */}
-                                        <div className="flex items-center gap-1.5 overflow-x-auto">
-                                            {trackLessons.map((tl, idx) => (
+                                    {/* CINEMATIC VIDEO */}
+                                    {currentStep === 'video' && (
+                                        <motion.div
+                                            key="vid"
+                                            initial={{ opacity: 0, scale: 0.98 }}
+                                            animate={{ opacity: 1, scale: 1 }}
+                                            exit={{ opacity: 0, scale: 0.98 }}
+                                            className="space-y-6"
+                                        >
+                                            <div className="bg-[#041329] dark:bg-black rounded-[3rem] shadow-[0_30px_60px_-15px_rgba(4,19,41,0.3)] dark:shadow-2xl border border-[#041329] dark:border-white/5 overflow-hidden relative group">
+                                                <VideoPlayer
+                                                    lessonId={lessonId}
+                                                    videoUrl={lesson.video_url}
+                                                    onComplete={handleVideoComplete}
+                                                />
+                                                <div className="absolute top-6 right-6 pointer-events-none">
+                                                    <div className="flex items-center gap-3 bg-black/40 backdrop-blur-md px-4 py-2 rounded-full border border-white/10">
+                                                        <div className="w-2 h-2 rounded-full bg-[#E9C349] animate-pulse shadow-[0_0_8px_#E9C349]" />
+                                                        <span className="text-[10px] font-black text-white uppercase tracking-widest pt-0.5">Oslo Live Stream</span>
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            {/* Unit Meta */}
+                                            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between px-4 gap-4">
+                                                <div className="flex flex-wrap items-center gap-4">
+                                                    <div className="flex items-center gap-3 bg-white dark:bg-[#0d1c32] rounded-xl px-4 py-2 shadow-sm border border-transparent dark:border-white/5 text-[11px] font-bold text-[#041329] dark:text-white uppercase tracking-widest">
+                                                        <Clock size={16} className="text-[#00dce5]" />
+                                                        Duração: {formatDuration(lesson.duration_seconds)}
+                                                    </div>
+                                                    {preTestScore !== null && (
+                                                        <div className="flex items-center gap-3 bg-white dark:bg-[#0d1c32] rounded-xl px-4 py-2 shadow-sm border border-transparent dark:border-white/5 text-[11px] font-bold text-[#041329] dark:text-white uppercase tracking-widest">
+                                                            <CheckCircle2 size={16} className="text-[#E9C349]" />
+                                                            Baseline: {preTestScore.toFixed(0)}%
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            </div>
+                                        </motion.div>
+                                    )}
+
+                                    {/* POST-TEST TACTICAL */}
+                                    {currentStep === 'post-test' && (
+                                        <motion.div
+                                            key="post"
+                                            initial={{ opacity: 0, scale: 0.98 }}
+                                            animate={{ opacity: 1, scale: 1 }}
+                                            exit={{ opacity: 0, scale: 0.98 }}
+                                            className="bg-white dark:bg-[#0d1c32] rounded-[3rem] shadow-[0_20px_40px_-15px_rgba(4,19,41,0.04)] dark:shadow-none border border-transparent dark:border-white/5 p-12 lg:p-16 space-y-10"
+                                        >
+                                            <div className="flex items-center gap-5 border-b border-[#f2f4f6] dark:border-white/5 pb-8">
+                                                <div className="w-14 h-14 bg-[#f7f9fb] dark:bg-[#041329] rounded-2xl flex items-center justify-center shadow-inner">
+                                                    <Trophy size={24} strokeWidth={2.5} className="text-[#E9C349]" />
+                                                </div>
+                                                <h2 className="text-xl font-black text-[#041329] dark:text-white tracking-tighter">Verificação de Competência Final</h2>
+                                            </div>
+                                            <TestForm questions={postTestQuestions} onSubmit={handlePostTestSubmit} testType="post" />
+                                        </motion.div>
+                                    )}
+
+                                    {/* COMPLETION REPORT */}
+                                    {currentStep === 'completed' && (
+                                        <motion.div
+                                            key="comp"
+                                            initial={{ opacity: 0, scale: 0.98 }}
+                                            animate={{ opacity: 1, scale: 1 }}
+                                            className="bg-white dark:bg-[#0d1c32] rounded-[3rem] shadow-[0_30px_60px_-15px_rgba(4,19,41,0.05)] dark:shadow-none border border-transparent dark:border-white/5 p-12 lg:p-20 text-center space-y-12 relative overflow-hidden"
+                                        >
+                                            <div className="absolute top-0 right-0 w-[400px] h-[400px] bg-gradient-to-bl from-[#E9C349]/10 to-transparent dark:from-[#E9C349]/5 rounded-bl-full pointer-events-none" />
+
+                                            <div className="space-y-6 relative z-10">
+                                                <div className="w-24 h-24 bg-[#f7f9fb] dark:bg-[#041329] rounded-3xl flex items-center justify-center mx-auto mb-8 shadow-inner border border-white/50 dark:border-transparent">
+                                                    <CheckCircle2 size={48} strokeWidth={2} className="text-[#E9C349]" />
+                                                </div>
+                                                <h2 className="text-4xl md:text-5xl font-black text-[#041329] dark:text-white tracking-tighter">Módulo Operacionalizado</h2>
+                                                <p className="text-xs font-black text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-widest bg-[#f7f9fb] dark:bg-[#041329] inline-block px-4 py-2 rounded-full border border-[#e2e8f0] dark:border-white/5">Protocolo Concluído com Êxito</p>
+                                            </div>
+
+                                            <div className="grid grid-cols-1 md:grid-cols-3 gap-6 relative z-10">
+                                                {[
+                                                    { label: 'Baseline', value: preTestScore },
+                                                    { label: 'Final Spec', value: postTestScore },
+                                                    { label: 'Delta Ops', value: improvement, prefix: improvement !== null && improvement >= 0 ? '+' : '' },
+                                                ].map(({ label, value, prefix = '' }) => (
+                                                    <div key={label} className="bg-[#f7f9fb] dark:bg-[#041329] rounded-[2rem] border border-[#e2e8f0] dark:border-white/5 p-8 flex flex-col items-center justify-center gap-3">
+                                                        <span className={`text-5xl font-black tracking-tighter leading-none ${label === 'Delta Ops' && improvement !== null
+                                                                ? improvement >= 0 ? 'text-[#00dce5]' : 'text-[#ba1a1a]'
+                                                                : 'text-[#041329] dark:text-white'
+                                                            }`}>
+                                                            {value !== null && value !== undefined ? `${prefix}${value.toFixed(0)}` : '--'}<span className="text-2xl text-[#76849f]">%</span>
+                                                        </span>
+                                                        <span className="text-[10px] font-black text-[#76849f] dark:text-slate-400 uppercase tracking-widest">{label}</span>
+                                                    </div>
+                                                ))}
+                                            </div>
+
+                                            <div className="flex flex-col sm:flex-row gap-4 relative z-10 pt-4">
+                                                <button
+                                                    onClick={() => router.push('/tracks')}
+                                                    className="flex-[2] py-5 bg-white dark:bg-[#041329] border border-[#e2e8f0] dark:border-white/10 text-[#041329] dark:text-white rounded-2xl text-xs font-black uppercase tracking-widest hover:bg-[#f7f9fb] dark:hover:bg-[#0a192f] transition-all shadow-sm"
+                                                >
+                                                    Portal de Trilhas
+                                                </button>
+                                                {nextLesson && (
+                                                    <button
+                                                        onClick={() => router.push(`./${nextLesson.id}`)}
+                                                        className="flex-[3] py-5 bg-[#00dce5] text-[#041329] rounded-2xl text-xs font-black uppercase tracking-widest shadow-[0_10px_20px_-10px_rgba(0,220,229,0.4)] hover:shadow-none hover:bg-[#0cc2c9] transition-all flex items-center justify-center gap-4"
+                                                    >
+                                                        Avançar para Próximo Alvo
+                                                        <ChevronRight size={18} strokeWidth={2.5} />
+                                                    </button>
+                                                )}
+                                            </div>
+                                        </motion.div>
+                                    )}
+                                </AnimatePresence>
+
+                                {/* CLINICAL DOUBTS SECTION */}
+                                <motion.div
+                                    initial={{ opacity: 0, y: 20 }}
+                                    animate={{ opacity: 1, y: 0 }}
+                                    transition={{ delay: 0.2 }}
+                                    className="bg-white dark:bg-[#0d1c32] rounded-[3rem] shadow-[0_20px_40px_-15px_rgba(4,19,41,0.04)] dark:shadow-none border border-transparent dark:border-white/5 p-8 lg:p-12 space-y-8"
+                                >
+                                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-6 border-b border-[#f2f4f6] dark:border-white/5 pb-6">
+                                        <div className="flex items-center gap-4">
+                                            <div className="w-12 h-12 bg-[#f7f9fb] dark:bg-[#041329] rounded-xl flex items-center justify-center text-[#E9C349] shadow-inner">
+                                                <MessageSquare size={20} strokeWidth={2.5} />
+                                            </div>
+                                            <div>
+                                                <h2 className="text-lg font-black text-[#041329] dark:text-white tracking-tighter">Suporte Tático à Decisão</h2>
+                                                <p className="text-[10px] font-bold text-[#76849f] dark:text-slate-400 uppercase tracking-widest mt-1">Intercorrências Ativas</p>
+                                            </div>
+                                        </div>
+                                        <button
+                                            onClick={() => setShowDoubtForm(!showDoubtForm)}
+                                            className={`px-8 py-3 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all border ${showDoubtForm
+                                                    ? 'bg-[#f7f9fb] dark:bg-[#041329] text-[#ba1a1a] border-[#ba1a1a]/20 hover:bg-[#ba1a1a]/10'
+                                                    : 'bg-white dark:bg-[#0d1c32] text-[#041329] dark:text-white border-[#e2e8f0] dark:border-white/10 hover:border-[#00dce5]/50 shadow-sm'
+                                                }`}
+                                        >
+                                            {showDoubtForm ? 'Cancelar Chamado' : 'Abrir Chamado'}
+                                        </button>
+                                    </div>
+
+                                    <AnimatePresence>
+                                        {showDoubtForm && (
+                                            <motion.div
+                                                initial={{ opacity: 0, height: 0 }}
+                                                animate={{ opacity: 1, height: 'auto' }}
+                                                exit={{ opacity: 0, height: 0 }}
+                                                className="overflow-hidden"
+                                            >
+                                                <div className="bg-[#f7f9fb] dark:bg-[#041329] rounded-[2rem] border border-[#e2e8f0] dark:border-white/5 p-8">
+                                                    <DoubtForm lessonId={lessonId} onSuccess={() => { setShowDoubtForm(false); loadDoubts(); }} />
+                                                </div>
+                                            </motion.div>
+                                        )}
+                                    </AnimatePresence>
+
+                                    {doubts.length === 0 ? (
+                                        <div className="py-16 text-center">
+                                            <div className="w-16 h-16 bg-[#f7f9fb] dark:bg-[#041329] rounded-3xl border border-[#e2e8f0] dark:border-transparent flex items-center justify-center mx-auto mb-6 shadow-inner">
+                                                <MessageSquare size={24} strokeWidth={2} className="text-[#76849f] dark:text-slate-500" />
+                                            </div>
+                                            <p className="text-xs font-bold text-[#76849f] dark:text-slate-400 uppercase tracking-widest">Sem intercorrências registradas para esta unidade.</p>
+                                        </div>
+                                    ) : (
+                                        <div className="grid grid-cols-1 gap-6">
+                                            {doubts.map((doubt) => (
+                                                <DoubtCard key={doubt.id} doubt={doubt} onUpdate={loadDoubts} />
+                                            ))}
+                                        </div>
+                                    )}
+                                </motion.div>
+                            </div>
+
+                            {/* Sidebar: Navigation & Ops Status */}
+                            <div className="lg:col-span-1 space-y-6">
+                                <motion.div
+                                    initial={{ opacity: 0, x: 20 }}
+                                    animate={{ opacity: 1, x: 0 }}
+                                    className="bg-white dark:bg-[#0d1c32] rounded-[3rem] shadow-[0_20px_40px_-15px_rgba(4,19,41,0.04)] dark:shadow-none border border-transparent dark:border-white/5 p-8 border-t-8 border-t-[#00dce5]"
+                                >
+                                    <h3 className="text-xs font-black text-[#041329] dark:text-white uppercase tracking-widest mb-8">Ordem de Missão</h3>
+
+                                    <div className="space-y-3">
+                                        {trackLessons.map((tl, idx) => {
+                                            const isActive = tl.id === lessonId;
+                                            return (
                                                 <button
                                                     key={tl.id}
                                                     onClick={() => { if (tl.id !== lessonId) router.push(`./${tl.id}`); }}
-                                                    className={`flex-shrink-0 w-8 h-8 rounded-full text-xs font-semibold transition-all ${
-                                                        tl.id === lessonId
-                                                            ? 'bg-blue-600 text-white shadow-lg shadow-blue-500/20'
-                                                            : 'bg-white/5 text-slate-500 border border-white/10 hover:bg-white/10'
-                                                    }`}
+                                                    className={`w-full flex items-center gap-4 text-left group p-3 rounded-2xl transition-all ${isActive
+                                                            ? 'bg-[#f7f9fb] dark:bg-[#041329] shadow-inner'
+                                                            : 'hover:bg-slate-50 dark:hover:bg-[#041329]/50'
+                                                        }`}
                                                 >
-                                                    {idx + 1}
+                                                    <div className={`w-10 h-10 flex-shrink-0 rounded-xl flex items-center justify-center font-black transition-all ${isActive
+                                                            ? 'bg-[#00dce5] text-[#041329] shadow-sm'
+                                                            : 'bg-white dark:bg-[#0d1c32] border border-[#e2e8f0] dark:border-white/5 text-[#76849f] dark:text-slate-400 group-hover:border-[#00dce5]/30'
+                                                        }`}>
+                                                        {(idx + 1).toString().padStart(2, '0')}
+                                                    </div>
+                                                    <span className={`text-xs font-bold leading-tight line-clamp-2 transition-colors ${isActive
+                                                            ? 'text-[#041329] dark:text-white'
+                                                            : 'text-[#76849f] dark:text-slate-400 group-hover:text-[#041329] dark:group-hover:text-white'
+                                                        }`}>
+                                                        {tl.title}
+                                                    </span>
                                                 </button>
-                                            ))}
-                                        </div>
-
-                                        <button
-                                            onClick={() => nextLesson && router.push(`./${nextLesson.id}`)}
-                                            disabled={!nextLesson}
-                                            className="flex items-center gap-2 px-4 py-2.5 rounded-lg border border-white/10 text-slate-400 hover:text-slate-200 hover:bg-white/5 disabled:opacity-30 disabled:cursor-not-allowed transition-colors text-sm"
-                                        >
-                                            Próxima aula
-                                            <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                                                <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
-                                            </svg>
-                                        </button>
+                                            );
+                                        })}
                                     </div>
-                                )}
+                                </motion.div>
 
-                                {preTestScore !== null && (
-                                    <div className="flex items-center gap-2 text-xs text-slate-500 px-1">
-                                        <span className="badge-blue">Pré-teste: {preTestScore.toFixed(0)}%</span>
-                                        <span>Assista ao vídeo completo para continuar</span>
-                                    </div>
-                                )}
-                            </div>
-                        )}
-
-                        {/* POST-TEST */}
-                        {currentStep === 'post-test' && (
-                            <div className="card p-6 space-y-4">
-                                <div>
-                                    <h2 className="section-title">Pós-teste</h2>
-                                    <p className="text-sm text-slate-400 mt-1">Avalie o seu aprendizado após o vídeo</p>
-                                </div>
-                                <TestForm questions={postTestQuestions} onSubmit={handlePostTestSubmit} testType="post" />
-                            </div>
-                        )}
-
-                        {/* COMPLETED */}
-                        {currentStep === 'completed' && (
-                            <div className="card p-6 space-y-6">
-                                <div className="flex items-center gap-3">
-                                    <div className="w-10 h-10 bg-emerald-500/15 border border-emerald-500/30 rounded-full flex items-center justify-center">
-                                        <svg className="w-5 h-5 text-emerald-400" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                                            <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 12.75l6 6 9-13.5" />
-                                        </svg>
-                                    </div>
-                                    <div>
-                                        <h2 className="section-title">Aula Concluída!</h2>
-                                        <p className="text-xs text-slate-500">Parabéns pelo seu progresso</p>
-                                    </div>
-                                </div>
-
-                                <div className="grid grid-cols-3 gap-3">
-                                    {[
-                                        { label: 'Pré-teste', value: preTestScore },
-                                        { label: 'Pós-teste', value: postTestScore },
-                                        { label: 'Melhoria', value: improvement, prefix: improvement !== null && improvement >= 0 ? '+' : '' },
-                                    ].map(({ label, value, prefix = '' }) => (
-                                        <div key={label} className="card p-4 text-center">
-                                            <p className={`text-2xl font-bold tabular-nums ${
-                                                label === 'Melhoria' && improvement !== null
-                                                    ? improvement >= 0 ? 'text-emerald-400' : 'text-red-400'
-                                                    : 'text-slate-100'
-                                            }`}>
-                                                {value !== null && value !== undefined ? `${prefix}${value.toFixed(0)}%` : '—'}
-                                            </p>
-                                            <p className="text-xs text-slate-500 mt-0.5">{label}</p>
-                                        </div>
-                                    ))}
-                                </div>
-
-                                <div className="flex gap-3">
+                                {/* Sequential Actions */}
+                                <motion.div
+                                    initial={{ opacity: 0, y: 20 }}
+                                    animate={{ opacity: 1, y: 0 }}
+                                    transition={{ delay: 0.3 }}
+                                    className="flex flex-col gap-3"
+                                >
+                                    <button
+                                        onClick={() => prevLesson && router.push(`./${prevLesson.id}`)}
+                                        disabled={!prevLesson}
+                                        className="w-full py-5 bg-white dark:bg-[#0d1c32] rounded-2xl shadow-sm border border-transparent dark:border-white/5 text-[10px] font-black text-[#76849f] dark:text-slate-400 uppercase tracking-widest hover:text-[#041329] dark:hover:text-white disabled:opacity-30 disabled:hover:text-[#76849f] transition-all flex items-center justify-center gap-3"
+                                    >
+                                        <ArrowLeft size={16} />
+                                        Missão Anterior
+                                    </button>
                                     {nextLesson && (
                                         <button
                                             onClick={() => router.push(`./${nextLesson.id}`)}
-                                            className="btn-primary flex-1 justify-center"
+                                            className="w-full py-5 bg-[#041329] dark:bg-white text-white dark:text-[#041329] rounded-2xl shadow-lg border border-transparent text-[10px] font-black uppercase tracking-widest hover:bg-[#00dce5] transition-colors flex items-center justify-center gap-3 group"
                                         >
-                                            Próxima Aula
-                                            <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                                                <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
-                                            </svg>
+                                            Próxima Unidade
+                                            <ChevronRight size={16} className="group-hover:translate-x-1 transition-transform" />
                                         </button>
                                     )}
-                                    <button
-                                        onClick={() => router.push('/tracks')}
-                                        className={nextLesson ? 'btn-secondary' : 'btn-primary flex-1 justify-center'}
-                                    >
-                                        Voltar para Trilhas
-                                    </button>
-                                </div>
+                                </motion.div>
                             </div>
-                        )}
-
-                        {/* DOUBTS */}
-                        <div className="card p-6 space-y-4 mt-5">
-                            <div className="flex items-center justify-between">
-                                <h2 className="section-title">Dúvidas desta aula</h2>
-                                <button
-                                    onClick={() => setShowDoubtForm(!showDoubtForm)}
-                                    className={showDoubtForm ? 'btn-secondary' : 'btn-primary'}
-                                >
-                                    {showDoubtForm ? 'Cancelar' : 'Nova Dúvida'}
-                                </button>
-                            </div>
-
-                            {showDoubtForm && (
-                                <div className="p-4 bg-[#0d1117] rounded-lg border border-white/8">
-                                    <DoubtForm lessonId={lessonId} onSuccess={() => { setShowDoubtForm(false); loadDoubts(); }} />
-                                </div>
-                            )}
-
-                            {doubts.length === 0 ? (
-                                <div className="empty-state py-8">
-                                    <svg className="w-8 h-8 text-slate-600 mb-2" fill="none" stroke="currentColor" strokeWidth={1.5} viewBox="0 0 24 24">
-                                        <path strokeLinecap="round" strokeLinejoin="round" d="M9.879 7.519c1.171-1.025 3.071-1.025 4.242 0 1.172 1.025 1.172 2.687 0 3.712-.203.179-.43.326-.67.442-.745.361-1.45.999-1.45 1.827v.75M21 12a9 9 0 11-18 0 9 9 0 0118 0zm-9 5.25h.008v.008H12v-.008z" />
-                                    </svg>
-                                    <p className="empty-state-title text-sm">Nenhuma dúvida ainda</p>
-                                    <button onClick={() => setShowDoubtForm(true)} className="btn-primary mt-2">
-                                        Fazer Primeira Pergunta
-                                    </button>
-                                </div>
-                            ) : (
-                                <div className="space-y-3">
-                                    {doubts.map((doubt) => (
-                                        <DoubtCard key={doubt.id} doubt={doubt} onUpdate={loadDoubts} />
-                                    ))}
-                                </div>
-                            )}
                         </div>
-                    </>
+                    </motion.div>
                 ) : null}
             </div>
         </DashboardLayout>

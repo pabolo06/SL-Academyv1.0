@@ -1,8 +1,9 @@
 import type { Metadata, Viewport } from "next"
-import { Inter } from "next/font/google"
+import { Outfit, Space_Mono } from "next/font/google"
 import "./globals.css"
 
-const inter = Inter({ subsets: ["latin"] })
+const geist = Outfit({ subsets: ["latin"], variable: "--font-geist" })
+const geistMono = Space_Mono({ weight: ["400", "700"], subsets: ["latin"], variable: "--font-geist-mono" })
 
 // Disable static prerendering for pages that use dynamic data and auth context
 export const dynamic = 'force-dynamic';
@@ -27,8 +28,12 @@ export default function RootLayout({
   children: React.ReactNode
 }) {
   return (
-    <html lang="pt-BR" className="dark">
-      <body className={inter.className}>{children}</body>
+    <html lang="pt-BR" className={`${geist.variable} ${geistMono.variable}`}>
+      <head>
+        {/* Apply saved theme before first paint to prevent flash */}
+        <script dangerouslySetInnerHTML={{ __html: `(function(){try{var t=localStorage.getItem('oslo-theme')||'dark';if(t==='dark')document.documentElement.classList.add('dark');}catch(e){}})();` }} />
+      </head>
+      <body className="font-sans">{children}</body>
     </html>
   )
 }

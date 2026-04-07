@@ -1,59 +1,46 @@
-/**
- * SL Academy Platform - User Management Page (Future Feature)
- * Placeholder for user management functionality
- */
-
 'use client';
 
+import { useState } from 'react';
+import { motion } from 'framer-motion';
 import { DashboardLayout } from '@/components/DashboardLayout';
+import { UserCard } from '@/components/Users/UserCard';
+import { UsersTable } from '@/components/Users/UsersTable';
 
 export default function UserManagementPage() {
+  const [refreshKey, setRefreshKey] = useState(0);
+
   return (
     <DashboardLayout requiredRole="manager">
-      <div className="max-w-6xl mx-auto space-y-6">
-        <div>
-          <h1 className="text-3xl font-bold text-white">Gerenciar Usuários</h1>
-          <p className="text-gray-400 mt-1">Gerencie médicos e pontos focais do hospital</p>
-        </div>
+      <div className="max-w-7xl mx-auto space-y-8 pb-24">
+        {/* Header */}
+        <motion.div
+          initial={{ opacity: 0, y: -20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.5 }}
+          className="space-y-4"
+        >
+          <div className="flex items-center gap-3 mb-4">
+            <div className="w-1.5 h-6 bg-[#00dce5] rounded-full shadow-[0_0_10px_rgba(0,220,229,0.5)]" />
+            <span className="text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-widest">
+              Gestão de Recursos Humanos
+            </span>
+          </div>
+          <h1 className="text-4xl md:text-5xl font-black text-[#041329] dark:text-white tracking-tighter">
+            Gerenciar <span className="text-[#00dce5]">Utilizadores.</span>
+          </h1>
+          <p className="text-base font-semibold text-[#76849f] dark:text-[#b9c7e4] mt-2">
+            Gerencie médicos e gestores do hospital de forma centralizada
+          </p>
+        </motion.div>
 
-        <div className="bg-blue-900/20 border border-blue-700/50 rounded-lg p-8 text-center">
-          <svg className="mx-auto h-16 w-16 text-blue-400 mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z" />
-          </svg>
-          <h2 className="text-xl font-semibold text-white mb-2">Funcionalidade em Desenvolvimento</h2>
-          <p className="text-gray-300 mb-6">
-            O gerenciamento de usuários estará disponível em breve. Esta funcionalidade permitirá:
-          </p>
-          <ul className="text-left max-w-md mx-auto space-y-2 text-gray-300 mb-6">
-            <li className="flex items-start gap-2">
-              <svg className="w-5 h-5 text-blue-400 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-              </svg>
-              <span>Criar e gerenciar contas de médicos</span>
-            </li>
-            <li className="flex items-start gap-2">
-              <svg className="w-5 h-5 text-blue-400 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-              </svg>
-              <span>Designar pontos focais para trilhas específicas</span>
-            </li>
-            <li className="flex items-start gap-2">
-              <svg className="w-5 h-5 text-blue-400 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-              </svg>
-              <span>Visualizar histórico de atividades dos usuários</span>
-            </li>
-            <li className="flex items-start gap-2">
-              <svg className="w-5 h-5 text-blue-400 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-              </svg>
-              <span>Gerenciar permissões e acessos</span>
-            </li>
-          </ul>
-          <p className="text-sm text-gray-400">
-            Por enquanto, os usuários são gerenciados através do sistema de autenticação do Supabase.
-          </p>
-        </div>
+        {/* Stats */}
+        <UserCard refreshKey={refreshKey} />
+
+        {/* Table */}
+        <UsersTable
+          refreshKey={refreshKey}
+          onRefresh={() => setRefreshKey(k => k + 1)}
+        />
       </div>
     </DashboardLayout>
   );

@@ -36,8 +36,9 @@ export async function getCurrentUser(): Promise<UserProfile | null> {
     }
 
     return null;
-  } catch (error) {
-    if (process.env.NODE_ENV !== 'production') {
+  } catch (error: any) {
+    // AbortError happens in React Strict Mode (double-mount lock conflict) — not a real error
+    if (error?.name !== 'AbortError' && process.env.NODE_ENV !== 'production') {
       console.error('Error fetching current user:', error);
     }
     return null;

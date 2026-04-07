@@ -5,7 +5,9 @@ import Link from 'next/link';
 import { DashboardLayout } from '@/components/DashboardLayout';
 import { useAuth } from '@/lib/hooks/useAuth';
 import { scheduleApi, lessonApi, testAttemptApi } from '@/lib/api';
-import { ScheduleSlot } from '@/types';
+import { ScheduleSlot, TestAttempt } from '@/types';
+import { motion } from 'framer-motion';
+import { User, Activity, Star, BookOpen, MessageSquare, Calendar, ChevronRight, Clock, MapPin } from 'lucide-react';
 
 interface ProgressData {
   completed: number;
@@ -34,14 +36,14 @@ export default function DashboardPage() {
       try {
         const lessons = await lessonApi.getAll();
         const attemptResults = await Promise.all(
-          lessons.map(l => testAttemptApi.getByLesson(l.id).catch(() => [] as import('@/types').TestAttempt[]))
+          lessons.map(l => testAttemptApi.getByLesson(l.id).catch(() => [] as TestAttempt[]))
         );
         const completed = attemptResults.filter(attempts =>
           attempts.some(a => a.type === 'post')
         ).length;
         setProgress({ completed, total: lessons.length });
       } catch {
-        // silently fail — progress widget is non-critical
+        // silently fail
       }
     };
     fetchProgress();
@@ -53,199 +55,202 @@ export default function DashboardPage() {
 
   return (
     <DashboardLayout>
-      <div className="space-y-6">
-        {/* Welcome banner */}
-        <div className="relative overflow-hidden rounded-xl bg-gradient-to-br from-blue-600/20 via-blue-700/10 to-indigo-900/20 border border-blue-500/20 p-6">
-          <div className="absolute top-0 right-0 w-48 h-48 bg-blue-600/10 rounded-full blur-3xl" />
-          <div className="relative">
-            <p className="text-sm text-blue-400 font-medium mb-1">Bem-vindo de volta</p>
-            <h2 className="text-2xl font-bold text-white mb-1">
-              {user?.email?.split('@')[0] || 'Usuário'}
-            </h2>
-            <p className="text-slate-400 text-sm">
-              {user?.hospital_name || 'SL Academy'} · {user?.role === 'manager' ? 'Gestor' : 'Médico'}
-            </p>
-          </div>
-        </div>
+      <div className="max-w-7xl mx-auto space-y-12 pb-24">
 
-        {/* Info cards */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div className="card p-5">
-            <div className="flex items-center gap-3 mb-3">
-              <div className="w-9 h-9 rounded-lg bg-blue-500/10 border border-blue-500/20 flex items-center justify-center">
-                <svg className="w-4.5 h-4.5 text-blue-400" fill="none" stroke="currentColor" strokeWidth={1.75} viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z" />
-                </svg>
-              </div>
-              <span className="text-sm font-medium text-slate-300">Perfil</span>
-            </div>
-            <p className="text-sm text-slate-400 truncate">{user?.email}</p>
-            <p className="text-xs text-slate-500 mt-1 capitalize">
-              {user?.role === 'manager' ? 'Gestor' : 'Médico'}
-            </p>
-          </div>
+        {/* Welcome: Tactical Brand Panel */}
+        <motion.div
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="relative bg-white dark:bg-[#0d1c32] rounded-[3rem] overflow-hidden shadow-[0_20px_40px_-15px_rgba(4,19,41,0.04)] dark:shadow-none border border-transparent dark:border-white/5"
+        >
+          {/* Abstract BG effect */}
+          <div className="absolute top-0 right-0 w-[500px] h-[500px] bg-gradient-to-bl from-[#00dce5]/10 to-transparent dark:from-[#00dce5]/5 rounded-bl-full pointer-events-none" />
+          <div className="absolute bottom-0 left-0 w-[300px] h-[300px] bg-gradient-to-tr from-[#E9C349]/10 to-transparent dark:from-[#E9C349]/5 rounded-tr-full pointer-events-none" />
 
-          <div className="card p-5">
-            <div className="flex items-center gap-3 mb-3">
-              <div className="w-9 h-9 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center">
-                <svg className="w-4.5 h-4.5 text-emerald-400" fill="none" stroke="currentColor" strokeWidth={1.75} viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M3.75 21h16.5M4.5 3h15M5.25 3v18m13.5-18v18M9 6.75h1.5m-1.5 3h1.5m-1.5 3h1.5m3-6H15m-1.5 3H15m-1.5 3H15M9 21v-3.375c0-.621.504-1.125 1.125-1.125h3.75c.621 0 1.125.504 1.125 1.125V21" />
-                </svg>
+          <div className="relative z-10 p-10 md:p-16 flex flex-col md:flex-row md:items-center justify-between gap-12">
+            <div className="max-w-2xl">
+              <div className="flex items-center gap-3 mb-6">
+                <div className="w-1.5 h-6 bg-[#00dce5] rounded-full shadow-[0_0_10px_rgba(0,220,229,0.5)]" />
+                <span className="text-xs font-bold text-[#76849f] dark:text-slate-400 uppercase tracking-widest">Acesso Autenticado</span>
               </div>
-              <span className="text-sm font-medium text-slate-300">Hospital</span>
+              <h2 className="text-5xl md:text-6xl font-black text-[#041329] dark:text-white mb-6 tracking-tighter">
+                Doutor, <span className="text-[#00dce5] leading-none block sm:inline">{user?.email?.split('@')[0]}</span>
+              </h2>
+              <p className="text-[#44474d] dark:text-slate-300 text-lg font-medium leading-relaxed">
+                Bem-vindo à plataforma de suporte cirúrgico <span className="font-bold text-[#041329] dark:text-white">{user?.hospital_name || 'Oslo Infrastructure'}</span>.<br /> Todas as suas diretrizes globais foram sincronizadas.
+              </p>
             </div>
-            <p className="text-sm text-slate-400">{user?.hospital_name || 'Não vinculado'}</p>
-            <p className="text-xs text-emerald-400 mt-1 flex items-center gap-1">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block" />
-              Ativo
-            </p>
-          </div>
 
-          <div className="card p-5">
-            <div className="flex items-center gap-3 mb-3">
-              <div className="w-9 h-9 rounded-lg bg-amber-500/10 border border-amber-500/20 flex items-center justify-center">
-                <svg className="w-4.5 h-4.5 text-amber-400" fill="none" stroke="currentColor" strokeWidth={1.75} viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M11.48 3.499a.562.562 0 011.04 0l2.125 5.111a.563.563 0 00.475.345l5.518.442c.499.04.701.663.321.988l-4.204 3.602a.563.563 0 00-.182.557l1.285 5.385a.562.562 0 01-.84.61l-4.725-2.885a.563.563 0 00-.586 0L6.982 20.54a.562.562 0 01-.84-.61l1.285-5.386a.562.562 0 00-.182-.557l-4.204-3.602a.563.563 0 01.321-.988l5.518-.442a.563.563 0 00.475-.345L11.48 3.5z" />
-                </svg>
-              </div>
-              <span className="text-sm font-medium text-slate-300">Progresso</span>
-            </div>
-            {pct !== null ? (
-              <>
-                <div className="flex items-baseline justify-between mb-1.5">
-                  <p className="text-lg font-bold text-white tabular-nums">{pct}%</p>
-                  <p className="text-xs text-slate-500">{progress!.completed}/{progress!.total} aulas</p>
+            <div className="flex gap-4">
+              <div className="bg-[#f7f9fb] dark:bg-[#041329] rounded-3xl p-6 min-w-[140px] border border-transparent dark:border-white/5 shadow-sm">
+                <p className="text-[10px] font-black text-[#76849f] dark:text-slate-400 uppercase tracking-widest mb-2">Conclusão</p>
+                <div className="flex items-end gap-1">
+                  <p className="text-4xl font-black text-[#041329] dark:text-white leading-none">{pct || 0}</p>
+                  <span className="text-[#00dce5] font-bold text-xl leading-none">%</span>
                 </div>
-                <div className="w-full h-1.5 bg-white/[0.06] rounded-full overflow-hidden">
+              </div>
+              <div className="bg-[#041329] dark:bg-[#00dce5]/10 rounded-3xl p-6 min-w-[140px] shadow-sm dark:border dark:border-[#00dce5]/20">
+                <p className="text-[10px] font-black text-white/50 dark:text-[#00dce5]/70 uppercase tracking-widest mb-2">Status RMS</p>
+                <p className="text-xl font-black text-[#E9C349] dark:text-[#00dce5] leading-tight">Standby <br />On-call</p>
+              </div>
+            </div>
+          </div>
+        </motion.div>
+
+        {/* Tactical Grid: Core Analytics */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+
+          {/* Profile Card */}
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.1 }}
+            className="bg-white dark:bg-[#0d1c32] rounded-[2rem] p-8 shadow-[0_20px_40px_-15px_rgba(4,19,41,0.04)] dark:shadow-none border border-transparent dark:border-white/5 group hover:border-[#f2f4f6] dark:hover:border-[#00dce5]/30 transition-all"
+          >
+            <div className="flex items-center justify-between mb-8">
+              <div className="w-14 h-14 bg-[#f7f9fb] dark:bg-[#041329] rounded-2xl flex items-center justify-center group-hover:scale-110 transition-transform">
+                <User size={24} strokeWidth={2.5} className="text-[#041329] dark:text-white" />
+              </div>
+            </div>
+            <p className="text-[11px] font-black text-[#76849f] dark:text-slate-400 uppercase tracking-widest mb-2">Identidade Médica</p>
+            <h3 className="text-lg font-black text-[#041329] dark:text-white truncate mb-1">{user?.email}</h3>
+            <p className="text-xs font-bold text-[#E9C349] uppercase tracking-wider">{user?.role === 'manager' ? 'Supervisão' : 'Corpo Clínico'}</p>
+          </motion.div>
+
+          {/* Hospital Card */}
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.2 }}
+            className="bg-white dark:bg-[#0d1c32] rounded-[2rem] p-8 shadow-[0_20px_40px_-15px_rgba(4,19,41,0.04)] dark:shadow-none border border-transparent dark:border-white/5 group hover:border-[#f2f4f6] dark:hover:border-[#00dce5]/30 transition-all"
+          >
+            <div className="flex items-center justify-between mb-8">
+              <div className="w-14 h-14 bg-[#f7f9fb] dark:bg-[#041329] rounded-2xl flex items-center justify-center group-hover:scale-110 transition-transform">
+                <MapPin size={24} strokeWidth={2.5} className="text-[#041329] dark:text-white" />
+              </div>
+              <div className="bg-[#00dce5]/10 text-[#00dce5] px-3 py-1 rounded-full text-xs font-bold flex items-center gap-1.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#00dce5] animate-pulse" /> Live
+              </div>
+            </div>
+            <p className="text-[11px] font-black text-[#76849f] dark:text-slate-400 uppercase tracking-widest mb-2">Centro Hospitalar</p>
+            <h3 className="text-lg font-black text-[#041329] dark:text-white truncate mb-1">{user?.hospital_name || 'Global HQ'}</h3>
+            <p className="text-xs font-bold text-[#00dce5] uppercase tracking-wider">Secure Node T4</p>
+          </motion.div>
+
+          {/* Progress Card */}
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.3 }}
+            className="bg-[#041329] rounded-[2rem] p-8 shadow-[0_20px_40px_-15px_rgba(4,19,41,0.2)] dark:shadow-none border border-[#041329] dark:border-white/10 group relative overflow-hidden"
+          >
+            <div className="absolute top-0 right-0 w-32 h-32 bg-white/5 rounded-bl-full pointer-events-none" />
+            <div className="flex items-center justify-between mb-8 relative z-10">
+              <div className="w-14 h-14 bg-white/10 rounded-2xl flex items-center justify-center group-hover:scale-110 transition-transform backdrop-blur-sm">
+                <Star size={24} strokeWidth={2.5} className="text-[#E9C349]" />
+              </div>
+            </div>
+            <p className="text-[11px] font-black text-[#b9c7e4] uppercase tracking-widest mb-4 relative z-10">Conhecimento Clínico</p>
+
+            {pct !== null ? (
+              <div className="space-y-4 relative z-10">
+                <div className="flex items-end justify-between">
+                  <h3 className="text-3xl font-black text-white tracking-tighter leading-none">{progress?.completed}<span className="text-[#76849f] text-xl">/{progress?.total}</span></h3>
+                  <span className="text-[10px] font-bold text-[#E9C349] uppercase">Módulos</span>
+                </div>
+                <div className="w-full h-2 bg-white/10 rounded-full overflow-hidden">
                   <div
-                    className="h-full bg-amber-400 rounded-full transition-all duration-700"
+                    className="h-full bg-[#E9C349] transition-all duration-1000 ease-out rounded-full"
                     style={{ width: `${pct}%` }}
                   />
                 </div>
-              </>
+              </div>
             ) : (
-              <>
-                <p className="text-sm text-slate-400">Carregando...</p>
-                <div className="w-full h-1.5 bg-white/[0.06] rounded-full mt-1.5">
-                  <div className="h-full w-0 bg-amber-400 rounded-full" />
+              <div className="w-full h-2 bg-white/10 rounded-full overflow-hidden relative z-10 mt-6">
+                <div className="h-full w-1/3 bg-white/20 animate-pulse rounded-full" />
+              </div>
+            )}
+          </motion.div>
+        </div>
+
+        {/* Section: Dual Columns */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+
+          <div className="space-y-6">
+            <h3 className="text-sm font-black text-[#041329] dark:text-white uppercase tracking-[0.2em] ml-2">Protocolos de Estudo</h3>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <Link href="/tracks" className="group bg-white dark:bg-[#0d1c32] rounded-[2rem] p-8 shadow-[0_10px_20px_-10px_rgba(4,19,41,0.02)] border border-transparent dark:border-white/5 hover:border-[#f2f4f6] dark:hover:border-[#00dce5]/30 transition-all flex flex-col justify-between h-56">
+                <div className="w-12 h-12 bg-[#f7f9fb] dark:bg-[#041329] rounded-xl flex items-center justify-center group-hover:scale-110 transition-transform">
+                  <BookOpen size={20} strokeWidth={2.5} className="text-[#041329] dark:text-[#00dce5]" />
                 </div>
-              </>
-            )}
+                <div>
+                  <h4 className="text-lg font-black text-[#041329] dark:text-white mb-2">Trilhas Clínicas</h4>
+                  <p className="text-xs font-semibold text-[#76849f] dark:text-slate-400">Ver todas as diretrizes disponíveis</p>
+                </div>
+              </Link>
+
+              <Link href="/doubts" className="group bg-white dark:bg-[#0d1c32] rounded-[2rem] p-8 shadow-[0_10px_20px_-10px_rgba(4,19,41,0.02)] border border-transparent dark:border-white/5 hover:border-[#f2f4f6] dark:hover:border-[#E9C349]/30 transition-all flex flex-col justify-between h-56">
+                <div className="w-12 h-12 bg-[#f7f9fb] dark:bg-[#041329] rounded-xl flex items-center justify-center group-hover:scale-110 transition-transform">
+                  <MessageSquare size={20} strokeWidth={2.5} className="text-[#041329] dark:text-[#E9C349]" />
+                </div>
+                <div>
+                  <h4 className="text-lg font-black text-[#041329] dark:text-white mb-2">Casos & Dúvidas</h4>
+                  <p className="text-xs font-semibold text-[#76849f] dark:text-slate-400">Canal direto com coordenação</p>
+                </div>
+              </Link>
+            </div>
           </div>
-        </div>
 
-        {/* Quick actions */}
-        <div className="card p-5">
-          <h3 className="section-title mb-4">Acesso Rápido</h3>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Link
-              href="/tracks"
-              className="flex items-center gap-3 p-4 bg-white/[0.02] hover:bg-white/[0.05] border border-white/[0.06] hover:border-blue-500/20 rounded-lg transition-all group"
-            >
-              <div className="w-10 h-10 rounded-lg bg-blue-500/10 flex items-center justify-center flex-shrink-0 group-hover:bg-blue-500/20 transition-colors">
-                <svg className="w-5 h-5 text-blue-400" fill="none" stroke="currentColor" strokeWidth={1.75} viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 6.042A8.967 8.967 0 006 3.75c-1.052 0-2.062.18-3 .512v14.25A8.987 8.987 0 016 18c2.305 0 4.408.867 6 2.292m0-14.25a8.966 8.966 0 016-2.292c1.052 0 2.062.18 3 .512v14.25A8.987 8.987 0 0018 18a8.967 8.967 0 00-6 2.292m0-14.25v14.25" />
-                </svg>
-              </div>
-              <div>
-                <p className="text-sm font-medium text-slate-200">Trilhas de Aprendizado</p>
-                <p className="text-xs text-slate-500">Explore conteúdo disponível</p>
-              </div>
-              <svg className="w-4 h-4 text-slate-600 ml-auto group-hover:text-slate-400 transition-colors" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" d="M8.25 4.5l7.5 7.5-7.5 7.5" />
-              </svg>
-            </Link>
+          <div className="space-y-6">
+            <h3 className="text-sm font-black text-[#041329] dark:text-white uppercase tracking-[0.2em] ml-2">Radar de Plantão</h3>
 
-            <Link
-              href="/doubts"
-              className="flex items-center gap-3 p-4 bg-white/[0.02] hover:bg-white/[0.05] border border-white/[0.06] hover:border-blue-500/20 rounded-lg transition-all group"
-            >
-              <div className="w-10 h-10 rounded-lg bg-purple-500/10 flex items-center justify-center flex-shrink-0 group-hover:bg-purple-500/20 transition-colors">
-                <svg className="w-5 h-5 text-purple-400" fill="none" stroke="currentColor" strokeWidth={1.75} viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M9.879 7.519c1.171-1.025 3.071-1.025 4.242 0 1.172 1.025 1.172 2.687 0 3.712-.203.179-.43.326-.67.442-.745.361-1.45.999-1.45 1.827v.75M21 12a9 9 0 11-18 0 9 9 0 0118 0zm-9 5.25h.008v.008H12v-.008z" />
-                </svg>
-              </div>
-              <div>
-                <p className="text-sm font-medium text-slate-200">Minhas Dúvidas</p>
-                <p className="text-xs text-slate-500">Perguntas e respostas</p>
-              </div>
-              <svg className="w-4 h-4 text-slate-600 ml-auto group-hover:text-slate-400 transition-colors" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" d="M8.25 4.5l7.5 7.5-7.5 7.5" />
-              </svg>
-            </Link>
-          </div>
-        </div>
-
-        {/* Doctor Shifts */}
-        {user?.role === 'doctor' && (
-          <div className="card p-5">
-            <h3 className="section-title mb-4">Seus Plantões Esta Semana</h3>
-            {shiftsLoading ? (
-              <p className="text-slate-400 text-sm">Carregando...</p>
-            ) : shifts.length > 0 ? (
-              <div className="space-y-3">
-                {shifts.map((shift) => {
-                  const shiftColors: Record<string, string> = {
-                    morning: 'bg-amber-500/10 text-amber-400 border-amber-500/20',
-                    afternoon: 'bg-blue-500/10 text-blue-400 border-blue-500/20',
-                    night: 'bg-purple-500/10 text-purple-400 border-purple-500/20',
-                  };
-
-                  const shiftLabels: Record<string, string> = {
-                    morning: 'Manhã',
-                    afternoon: 'Tarde',
-                    night: 'Noite',
-                  };
-
-                  const date = new Date(shift.slot_date);
-                  const formattedDate = date.toLocaleDateString('pt-BR', {
-                    weekday: 'long',
-                    day: '2-digit',
-                    month: '2-digit',
-                  });
-
-                  return (
-                    <div
-                      key={shift.id}
-                      className="flex items-center justify-between p-3 bg-white/[0.02] border border-white/[0.06] rounded-lg hover:bg-white/[0.04] transition-colors"
-                    >
-                      <div className="flex items-center gap-3">
-                        <div className={`px-3 py-1 rounded-full text-xs font-semibold border ${shiftColors[shift.shift]}`}>
-                          {shiftLabels[shift.shift]}
-                        </div>
-                        <div>
-                          <p className="text-sm font-medium text-slate-200 capitalize">{formattedDate}</p>
-                        </div>
-                      </div>
-                      <p className="text-xs text-slate-500">{shift.slot_date}</p>
+            <div className="bg-white dark:bg-[#0d1c32] rounded-[2.5rem] p-8 shadow-[0_20px_40px_-15px_rgba(4,19,41,0.04)] dark:shadow-none border border-transparent dark:border-white/5 min-h-[224px] flex flex-col">
+              {user?.role === 'doctor' ? (
+                <div className="flex-1">
+                  {shiftsLoading ? (
+                    <div className="animate-pulse space-y-4">
+                      <div className="h-12 bg-[#f2f4f6] dark:bg-[#041329] rounded-xl" />
+                      <div className="h-12 bg-[#f2f4f6] dark:bg-[#041329] rounded-xl" />
                     </div>
-                  );
-                })}
-              </div>
-            ) : (
-              <p className="text-slate-400 text-sm">Nenhum plantão agendado para esta semana.</p>
-            )}
+                  ) : shifts.length > 0 ? (
+                    <div className="space-y-3">
+                      {shifts.slice(0, 3).map((shift) => (
+                        <div key={shift.id} className="flex items-center justify-between p-4 bg-[#f7f9fb] dark:bg-[#041329] rounded-2xl group hover:bg-[#00dce5]/5 dark:hover:bg-[#00dce5]/10 transition-colors">
+                          <div className="flex items-center gap-4">
+                            <div className="w-10 h-10 bg-white dark:bg-[#0d1c32] rounded-xl flex items-center justify-center shadow-sm">
+                              <Calendar size={18} className="text-[#041329] dark:text-white" />
+                            </div>
+                            <div>
+                              <p className="text-sm font-black text-[#041329] dark:text-white capitalize">{new Date(shift.slot_date).toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: 'short' })}</p>
+                              <p className="text-[10px] font-bold text-[#E9C349] uppercase tracking-wider">{shift.shift}</p>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="h-full flex flex-col items-center justify-center text-center">
+                      <div className="w-16 h-16 bg-[#f7f9fb] dark:bg-[#041329] rounded-3xl flex items-center justify-center mb-4">
+                        <Clock size={24} className="text-[#76849f] dark:text-slate-500" />
+                      </div>
+                      <p className="text-sm font-black text-[#041329] dark:text-white mb-1">Nenhum plantão próximo</p>
+                      <p className="text-xs text-[#76849f] dark:text-slate-400">Sua escala atual está livre.</p>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="h-full flex flex-col items-center justify-center text-center opacity-50">
+                  <div className="w-16 h-16 bg-[#f7f9fb] dark:bg-[#041329] rounded-3xl flex items-center justify-center mb-4">
+                    <Clock size={24} className="text-[#041329] dark:text-slate-400" />
+                  </div>
+                  <p className="text-sm font-black text-[#041329] dark:text-white mb-1">Acesso Restrito</p>
+                  <p className="text-xs text-[#76849f] dark:text-slate-400">Disponível apenas no perfil médico.</p>
+                </div>
+              )}
+            </div>
           </div>
-        )}
 
-        {/* Tips */}
-        <div className="card p-5">
-          <h3 className="section-title mb-3">Próximos Passos</h3>
-          <ul className="space-y-2.5">
-            {[
-              'Explore as trilhas de aprendizado disponíveis',
-              'Complete os testes de avaliação pré e pós-aula',
-              'Envie suas dúvidas para os gestores do hospital',
-              ...(user?.role === 'manager'
-                ? ['Gerencie trilhas e conteúdos no painel gerencial', 'Acompanhe os indicadores hospitalares']
-                : []),
-            ].map((tip) => (
-              <li key={tip} className="flex items-center gap-2.5 text-sm text-slate-400">
-                <div className="w-1.5 h-1.5 rounded-full bg-blue-500 flex-shrink-0" />
-                {tip}
-              </li>
-            ))}
-          </ul>
         </div>
       </div>
     </DashboardLayout>

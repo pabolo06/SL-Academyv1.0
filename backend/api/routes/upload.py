@@ -15,7 +15,6 @@ from core.database import get_db
 from core.config import settings
 from supabase import Client
 import logging
-import pandas as pd
 from io import BytesIO
 
 logger = logging.getLogger(__name__)
@@ -164,6 +163,7 @@ async def upload_spreadsheet(
         
         # Parse spreadsheet based on type
         try:
+            import pandas as pd
             if mime_type == "text/csv":
                 df = pd.read_csv(BytesIO(file_content))
             else:  # Excel files

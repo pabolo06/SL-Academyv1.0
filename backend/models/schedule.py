@@ -55,7 +55,7 @@ class ScheduleResponse(ScheduleBase):
     created_by: Optional[UUID] = None
     created_at: datetime
     updated_at: datetime
-    slots: List[ScheduleSlotResponse] = Field(default_factory=list)
+    schedule_slots: List[ScheduleSlotResponse] = Field(default_factory=list)
 
     class Config:
         from_attributes = True

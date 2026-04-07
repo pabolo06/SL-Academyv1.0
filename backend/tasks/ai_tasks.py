@@ -211,3 +211,141 @@ def rostering_chat_task(
     except Exception as exc:
         logger.error(f"Celery task rostering_chat failed: {exc}")
         raise self.retry(exc=exc)
+
+
+@celery_app.task(
+    bind=True,
+    name="tasks.recommend_lessons",
+    max_retries=2,
+    default_retry_delay=10,
+    acks_late=True,
+    time_limit=30,
+    soft_time_limit=25,
+)
+def recommend_lessons_task(
+    self,
+    lesson_id: str,
+    pre_test_score: float,
+    post_test_score: float,
+    lesson_title: str,
+    available_lessons: list,
+) -> dict:
+    """
+    Generate AI-powered lesson recommendations in the background.
+
+    Args:
+        lesson_id:          UUID of the current lesson.
+        pre_test_score:     Pre-test score (0-100).
+        post_test_score:    Post-test score (0-100).
+        lesson_title:       Title of the current lesson.
+        available_lessons:  List of available lessons to recommend from.
+
+    Returns:
+        {"recommendations": [{"lesson_id": str, "lesson_title": str, "reason": str}]}
+    """
+    try:
+        logger.info(f"Celery task: generating recommendations for lesson {lesson_id}")
+        self.update_state(
+            state="PROCESSING",
+            meta={"lesson_id": lesson_id, "message": "Generating recommendations…"},
+        )
+
+        from services.ai_service import ai_service
+
+        recommendations = _run_async(
+            ai_service.generate_recommendations(
+                pre_test_score=pre_test_score,
+                post_test_score=post_test_score,
+                lesson_title=lesson_title,
+                available_lessons=available_lessons,
+            )
+        )
+
+        # Enrich recommendations with lesson titles
+        recommendation_items = []
+        for rec in recommendations:
+            lesson_data = next(
+                (l for l in available_lessons if l["id"] == rec["lesson_id"]),
+                None,
+            )
+            if lesson_data:
+                recommendation_items.append({
+                    "lesson_id": rec["lesson_id"],
+                    "lesson_title": lesson_data["title"],
+                    "reason": rec.get("reason", "Recommended based on your performance."),
+                })
+
+        logger.info(
+            f"Celery task: generated {len(recommendation_items)} recommendations for lesson {lesson_id}"
+        )
+        return {"recommendations": recommendation_items}
+
+    except Exception as exc:
+        logger.error(f"Celery task recommend_lessons failed: {exc}")
+        # Graceful fallback: return top 3 lessons
+        fallback_recommendations = [
+            {
+                "lesson_id": l["id"],
+                "lesson_title": l.get("title", "Lesson"),
+                "reason": "This lesson covers related topics that may help reinforce your understanding.",
+            }
+            for l in (available_lessons or [])[:3]
+        ]
+        logger.info(f"Celery task recommend_lessons: using fallback with {len(fallback_recommendations)} items")
+        return {"recommendations": fallback_recommendations}
+
+
+@celery_app.task(
+    bind=True,
+    name="tasks.assistant_chat",
+    max_retries=2,
+    default_retry_delay=10,
+    acks_late=True,
+    time_limit=60,
+    soft_time_limit=50,
+)
+def assistant_chat_task(
+    self,
+    messages: list,
+    role: str,
+    hospital_context: str | None = None,
+) -> dict:
+    """
+    Generate AI assistant response in the background (role-specific context).
+
+    Args:
+        messages:           Chat history [{"role": ..., "content": ...}].
+        role:               User role ('doctor' or 'manager').
+        hospital_context:   Optional hospital/domain context.
+
+    Returns:
+        {"response": str, "role": str}
+    """
+    try:
+        logger.info(f"Celery task: assistant chat for role={role}")
+        self.update_state(
+            state="PROCESSING",
+            meta={"role": role, "message": "Generating response…"},
+        )
+
+        from services.ai_service import ai_service
+
+        response_text = _run_async(
+            ai_service.generate_assistant_response(
+                messages=messages,
+                role=role,
+                hospital_context=hospital_context,
+            )
+        )
+
+        logger.info(f"Celery task: assistant response generated for role={role}")
+        return {"response": response_text, "role": role}
+
+    except Exception as exc:
+        logger.error(f"Celery task assistant_chat failed: {exc}")
+        # Graceful fallback
+        fallback_response = (
+            "I'm unable to process your request at the moment. Please try again later."
+        )
+        logger.info("Celery task assistant_chat: using fallback response")
+        return {"response": fallback_response, "role": role}

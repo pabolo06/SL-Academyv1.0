@@ -11,12 +11,20 @@ from typing import List, Tuple
 import mimetypes
 
 # Try to import magic, but provide fallback for Windows
+import sys
+MAGIC_AVAILABLE = False
 try:
-    import magic
-    MAGIC_AVAILABLE = True
+    # Skip magic on Windows due to segfault issues with python-magic binary
+    if sys.platform != "win32":
+        import magic
+        MAGIC_AVAILABLE = True
 except (ImportError, OSError):
     MAGIC_AVAILABLE = False
-    print("Warning: python-magic not available, using fallback MIME detection")
+
+if not MAGIC_AVAILABLE:
+    # print to stderr to avoid polluting stdout
+    import sys as _sys
+    print("Info: python-magic not available or disabled on Windows, using fallback MIME detection", file=_sys.stderr)
 
 
 class FileValidator:

@@ -1,6 +1,6 @@
 """
 SL Academy Platform - Admin Routes
-Handles administrative operations like purging deleted records
+Handles administrative operations like purging deleted records and user management
 """
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -9,10 +9,27 @@ from middleware.auth import require_role
 from utils.purge_deleted import purge_service
 from core.database import get_db
 from core.cache import get_cache_stats
+from core.config import settings
 from supabase import Client
+from pydantic import BaseModel
+from typing import Optional
+from datetime import datetime, timezone
+import httpx
 import logging
 
 logger = logging.getLogger(__name__)
+
+
+class InviteUserRequest(BaseModel):
+    email: str
+    full_name: str
+    role: str  # 'manager' | 'doctor'
+
+
+class UpdateUserRequest(BaseModel):
+    full_name: Optional[str] = None
+    role: Optional[str] = None
+    is_focal_point: Optional[bool] = None
 
 router = APIRouter()
 
@@ -84,15 +101,124 @@ async def get_cache_statistics(
     Useful for monitoring cache performance and health.
     """
     try:
-        stats = get_cache_stats()
+        stats = await get_cache_stats()
         
         logger.info(f"Cache stats requested by {current_user['email']}")
         
         return stats
-    
+
     except Exception as e:
         logger.error(f"Error getting cache stats: {str(e)}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="An error occurred while fetching cache statistics"
         )
+
+
+# ─── User Management ──────────────────────────────────────────────────────────
+
+@router.post("/users/invite", status_code=status.HTTP_201_CREATED)
+async def invite_user(
+    request: InviteUserRequest,
+    current_user: dict = Depends(require_role("manager")),
+    db: Client = Depends(get_db)
+):
+    """Invite a new user to the hospital (manager only)"""
+    hospital_id = current_user["hospital_id"]
+
+    if request.role not in ("manager", "doctor"):
+        raise HTTPException(status_code=400, detail="Invalid role. Must be 'manager' or 'doctor'")
+
+    try:
+        # Use Supabase Admin HTTP API to invite user by email
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.post(
+                f"{settings.supabase_url}/auth/v1/admin/users",
+                headers={
+                    "apikey": settings.supabase_service_key,
+                    "Authorization": f"Bearer {settings.supabase_service_key}",
+                    "Content-Type": "application/json",
+                },
+                json={"email": request.email, "invite": True},
+            )
+
+        if resp.status_code not in (200, 201):
+            detail = resp.json()
+            raise HTTPException(status_code=400, detail=detail.get("msg", "Failed to invite user"))
+
+        auth_user = resp.json()
+        user_id = auth_user["id"]
+
+        # Create profile (upsert in case trigger already created one)
+        db.from_("profiles").upsert(
+            {
+                "id": user_id,
+                "hospital_id": hospital_id,
+                "full_name": request.full_name,
+                "role": request.role,
+                "is_focal_point": False,
+            },
+            on_conflict="id",
+        ).execute()
+
+        logger.info(f"User {request.email} invited by {current_user['email']}")
+        return {"status": "invited", "user_id": user_id, "email": request.email}
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error inviting user: {e}")
+        raise HTTPException(status_code=500, detail="Error inviting user")
+
+
+@router.patch("/users/{user_id}", status_code=status.HTTP_200_OK)
+async def update_user(
+    user_id: str,
+    request: UpdateUserRequest,
+    current_user: dict = Depends(require_role("manager")),
+    db: Client = Depends(get_db)
+):
+    """Update a user profile (manager only, same hospital)"""
+    hospital_id = current_user["hospital_id"]
+
+    check = db.from_("profiles").select("hospital_id").eq("id", user_id).is_("deleted_at", "null").maybe_single().execute()
+    if not check.data or check.data["hospital_id"] != hospital_id:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    updates: dict = {}
+    if request.full_name is not None:
+        updates["full_name"] = request.full_name
+    if request.role is not None:
+        if request.role not in ("manager", "doctor"):
+            raise HTTPException(status_code=400, detail="Invalid role")
+        updates["role"] = request.role
+    if request.is_focal_point is not None:
+        updates["is_focal_point"] = request.is_focal_point
+
+    if not updates:
+        raise HTTPException(status_code=400, detail="No updates provided")
+
+    db.from_("profiles").update(updates).eq("id", user_id).execute()
+    logger.info(f"User {user_id} updated by {current_user['email']}: {updates}")
+    return {"status": "updated", "user_id": user_id}
+
+
+@router.delete("/users/{user_id}", status_code=status.HTTP_200_OK)
+async def delete_user(
+    user_id: str,
+    current_user: dict = Depends(require_role("manager")),
+    db: Client = Depends(get_db)
+):
+    """Soft-delete a user (manager only, same hospital, cannot delete self)"""
+    hospital_id = current_user["hospital_id"]
+
+    if user_id == current_user["user_id"]:
+        raise HTTPException(status_code=400, detail="Cannot delete your own account")
+
+    check = db.from_("profiles").select("hospital_id").eq("id", user_id).is_("deleted_at", "null").maybe_single().execute()
+    if not check.data or check.data["hospital_id"] != hospital_id:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    db.from_("profiles").update({"deleted_at": datetime.now(timezone.utc).isoformat()}).eq("id", user_id).execute()
+    logger.info(f"User {user_id} soft-deleted by {current_user['email']}")
+    return {"status": "deleted", "user_id": user_id}

@@ -35,7 +35,7 @@ async def list_burnout_alerts(
         db.table("burnout_alerts")
         .select(
             "id, doctor_id, risk_level, triggers, is_acknowledged, created_at, "
-            "profiles(email)"
+            "profiles(full_name)"
         )
         .eq("hospital_id", hospital_id)
         .eq("is_acknowledged", acknowledged)
@@ -129,7 +129,7 @@ async def list_micro_learning_tasks(
         db.table("micro_learning_tasks")
         .select(
             "id, doctor_id, track_id, status, due_date, created_at, "
-            "profiles(email), tracks(title)"
+            "profiles(full_name), tracks(title)"
         )
         .eq("hospital_id", hospital_id)
         .eq("status", task_status)

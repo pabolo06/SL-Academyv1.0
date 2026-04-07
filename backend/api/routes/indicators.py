@@ -83,7 +83,7 @@ async def import_indicators(
         
         # Invalidate indicators cache
         if result.success_count > 0:
-            invalidate_cache("indicators:get_indicators:*")
+            await invalidate_cache("indicators:get_indicators:*")
             
         return result
         
@@ -118,7 +118,7 @@ async def delete_indicator(
             )
         
         # Invalidate indicators cache
-        invalidate_cache("indicators:get_indicators:*")
+        await invalidate_cache("indicators:get_indicators:*")
         
         return None
         

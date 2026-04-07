@@ -175,11 +175,18 @@ async def answer_doubt(
                 detail="Doubt not found"
             )
         
+        # Fetch manager's full name
+        profile_resp = db.table("profiles").select("full_name").eq(
+            "id", current_user["user_id"]
+        ).single().execute()
+        answered_by_name = profile_resp.data.get("full_name", current_user.get("email", "")) if profile_resp.data else current_user.get("email", "")
+
         # Update doubt with answer
         response = db.table("doubts").update({
             "answer": doubt_update.answer,
             "status": DoubtStatus.ANSWERED.value,
             "answered_by": current_user["user_id"],
+            "answered_by_name": answered_by_name,
             "answered_at": datetime.utcnow().isoformat()
         }).eq("id", str(doubt_id)).is_("deleted_at", "null").execute()
         

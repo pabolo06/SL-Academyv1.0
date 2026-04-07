@@ -1,8 +1,23 @@
 'use client';
 
-import { useState, Suspense } from 'react';
+import { useState, useEffect, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
+import Link from 'next/link';
 import { z } from 'zod';
+import { motion, AnimatePresence } from 'framer-motion';
+import {
+  Stethoscope,
+  ShieldCheck,
+  ArrowRight,
+  Lock,
+  Mail,
+  User,
+  Eye,
+  EyeOff,
+  ChevronRight,
+  Activity,
+  CheckCircle2
+} from 'lucide-react';
 
 const loginSchema = z.object({
   email: z.string().email('Email inválido'),
@@ -134,312 +149,251 @@ function LoginPageContent() {
   };
 
   return (
-    <div className="min-h-screen flex bg-[#0a0e1a]">
-      {/* Left panel — brand */}
-      <div className="hidden lg:flex lg:w-1/2 flex-col justify-between p-12 bg-gradient-to-br from-blue-700 via-blue-800 to-indigo-900 relative overflow-hidden">
-        {/* Background pattern */}
-        <div
-          className="absolute inset-0 opacity-[0.07]"
-          style={{
-            backgroundImage:
-              'linear-gradient(rgba(255,255,255,0.5) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.5) 1px, transparent 1px)',
-            backgroundSize: '48px 48px',
-          }}
-        />
-        <div className="absolute bottom-0 left-0 w-96 h-96 bg-indigo-500/20 rounded-full blur-3xl" />
+    <div className="min-h-screen flex bg-[#041329] selection:bg-[#E9C349]/30">
+      {/* ── Left Panel: Clinical Brand Presence ────────────────────── */}
+      <div className="hidden lg:flex lg:w-[45%] flex-col justify-between p-20 bg-[#0A192F] relative overflow-hidden border-r border-white/5">
+        {/* Background Depth */}
+        <div className="absolute top-0 right-0 w-[500px] h-[500px] bg-[#E9C349]/5 rounded-full blur-[140px] -z-0" />
+        <div className="absolute -bottom-40 -left-40 w-80 h-80 bg-[#C41E3A]/5 rounded-full blur-[100px] -z-0" />
 
-        <div className="relative">
-          <div className="w-12 h-12 rounded-xl bg-white/20 backdrop-blur flex items-center justify-center mb-8">
-            <span className="text-white font-bold text-xl">S</span>
+        <div className="relative z-10">
+          <div className="flex items-center gap-3 mb-24">
+            <div className="w-12 h-12 bg-[#041329] flex items-center justify-center border border-white/10">
+              <Stethoscope className="text-[#E9C349]" size={26} />
+            </div>
+            <span className="text-3xl font-black text-white tracking-widest">OSLO</span>
           </div>
-          <h2 className="text-3xl font-bold text-white leading-tight">
-            SL Academy<br />Platform
+
+          <h2 className="text-5xl font-black text-white leading-[1.1] tracking-tighter mb-8">
+            Autoridade <br /> em Educação <br /> <span className="text-[#E9C349]">Standalone.</span>
           </h2>
-          <p className="text-blue-200 mt-3 text-sm leading-relaxed max-w-xs">
-            Educação médica corporativa com trilhas de aprendizado, avaliações e indicadores hospitalares.
+          <p className="text-xl text-[#D6E3FF]/40 font-semibold max-w-sm leading-relaxed mb-20">
+            A plataforma definitiva para instituições que exigem precisão absoluta e resiliência clínica.
           </p>
+
+          <div className="space-y-8">
+            {[
+              { icon: ShieldCheck, title: "Compliance SHA-512", color: "text-[#C41E3A]" },
+              { icon: Activity, title: "Biometria Cognitiva", color: "text-[#E9C349]" },
+              { icon: CheckCircle2, title: "SLA Tier 4", color: "text-white" }
+            ].map((item, idx) => (
+              <div key={idx} className="flex items-center gap-4 group">
+                <div className={`w-10 h-10 flex items-center justify-center bg-white/5 ${item.color}`}>
+                  <item.icon size={20} strokeWidth={1.5} />
+                </div>
+                <span className="text-[11px] font-black uppercase tracking-[0.2em] text-[#D6E3FF]/60 group-hover:text-white transition-colors">{item.title}</span>
+              </div>
+            ))}
+          </div>
         </div>
 
-        <div className="relative space-y-4">
-          {[
-            'Trilhas de conteúdo personalizadas por hospital',
-            'Avaliações pré e pós-aula com relatórios',
-            'Indicadores e métricas em tempo real',
-          ].map((feature) => (
-            <div key={feature} className="flex items-center gap-3">
-              <div className="w-5 h-5 rounded-full bg-white/20 flex items-center justify-center flex-shrink-0">
-                <svg className="w-3 h-3 text-white" fill="currentColor" viewBox="0 0 24 24">
-                  <path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z" />
-                </svg>
-              </div>
-              <p className="text-blue-100 text-sm">{feature}</p>
-            </div>
-          ))}
+        <div className="relative z-10 pt-20 border-t border-white/5">
+          <p className="text-[9px] font-black text-[#D6E3FF]/20 uppercase tracking-[0.5em]">Global Hospital Infrastructure © 2026</p>
         </div>
       </div>
 
-      {/* Right panel — form */}
-      <div className="flex-1 flex flex-col items-center justify-center px-6 py-12">
-        <div className="w-full max-w-sm">
-          {/* Mobile logo */}
-          <div className="flex justify-center mb-8 lg:hidden">
-            <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-blue-500 to-blue-700 flex items-center justify-center shadow-lg shadow-blue-500/20">
-              <span className="text-white font-bold text-xl">S</span>
-            </div>
+      {/* ── Right Panel: The Surgical Form ─────────────────────────── */}
+      <div className="flex-1 flex flex-col items-center justify-center px-6 lg:px-20 relative p-12 bg-[#041329]">
+        <div className="w-full max-w-md">
+          {/* Mobile Logo Only */}
+          <div className="flex justify-center mb-16 lg:hidden">
+            <Stethoscope className="text-[#E9C349]" size={40} />
           </div>
 
-          <div className="mb-6">
-            <h1 className="text-2xl font-bold text-white">
-              {isManager ? 'Acesso do Gestor' : 'Acesso do Médico'}
+          <div className="mb-12">
+            <h1 className="text-3xl font-black text-white tracking-tighter uppercase mb-3">
+              {isManager ? 'Acesso Administrativo' : 'Portal do Médico'}
             </h1>
-            <p className="text-slate-400 text-sm mt-1">
-              {tab === 'login' ? 'Entre na sua conta para continuar' : 'Crie sua conta para começar'}
+            <div className="h-1 w-12 bg-[#E9C349] mb-6" />
+            <p className="text-[#D6E3FF]/40 font-bold uppercase tracking-widest text-[10px]">
+              {tab === 'login' ? 'Insira suas credenciais de acesso' : 'Inicie seu registro institucional'}
             </p>
           </div>
 
-          {/* Tabs */}
-          <div className="flex bg-white/5 rounded-lg p-1 mb-6 border border-white/[0.06]">
+          {/* Form Tabs: Clean & Minimal */}
+          <div className="flex gap-10 mb-12 border-b border-white/5">
             <button
-              type="button"
-              onClick={() => { setTab('login'); setApiError(''); setSuccessMsg(''); setShowPassword(false); setShowConfirmPassword(false); }}
-              className={`flex-1 py-2 text-sm font-medium rounded-md transition-all ${
-                tab === 'login'
-                  ? 'bg-blue-600 text-white shadow-sm'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
+              onClick={() => { setTab('login'); setApiError(''); setSuccessMsg(''); }}
+              className={`pb-4 text-[11px] font-black uppercase tracking-[0.2em] transition-all border-b-2 ${tab === 'login' ? 'border-[#E9C349] text-white' : 'border-transparent text-[#D6E3FF]/20 hover:text-[#D6E3FF]/50'
+                }`}
             >
-              Entrar
+              Sign In
             </button>
             <button
-              type="button"
-              onClick={() => { setTab('register'); setApiError(''); setSuccessMsg(''); setShowPassword(false); setShowConfirmPassword(false); }}
-              className={`flex-1 py-2 text-sm font-medium rounded-md transition-all ${
-                tab === 'register'
-                  ? 'bg-blue-600 text-white shadow-sm'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
+              onClick={() => { setTab('register'); setApiError(''); setSuccessMsg(''); }}
+              className={`pb-4 text-[11px] font-black uppercase tracking-[0.2em] transition-all border-b-2 ${tab === 'register' ? 'border-[#E9C349] text-white' : 'border-transparent text-[#D6E3FF]/20 hover:text-[#D6E3FF]/50'
+                }`}
             >
-              Cadastrar
+              Create Identity
             </button>
           </div>
 
-          {/* Alerts */}
-          {apiError && (
-            <div className="mb-4 flex items-start gap-2.5 p-3.5 bg-red-500/10 border border-red-500/20 rounded-lg">
-              <svg className="w-4 h-4 text-red-400 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z" />
-              </svg>
-              <p className="text-xs text-red-400">{apiError}</p>
-            </div>
-          )}
-          {successMsg && (
-            <div className="mb-4 flex items-start gap-2.5 p-3.5 bg-emerald-500/10 border border-emerald-500/20 rounded-lg">
-              <svg className="w-4 h-4 text-emerald-400 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-              </svg>
-              <p className="text-xs text-emerald-400">{successMsg}</p>
-            </div>
-          )}
-
-          {/* Login Form */}
-          {tab === 'login' && (
-            <form className="space-y-4" onSubmit={handleLogin}>
-              <div>
-                <label className="form-label" htmlFor="login-email">Email</label>
-                <input
-                  id="login-email"
-                  type="email"
-                  required
-                  autoComplete="email"
-                  value={loginData.email}
-                  onChange={(e) => setLoginData({ ...loginData, email: e.target.value })}
-                  className="form-input"
-                  placeholder="seu@email.com"
-                />
-                <FieldError msg={loginErrors.email} />
-              </div>
-
-              <div>
-                <label className="form-label" htmlFor="login-password">Senha</label>
-                <div className="relative">
-                  <input
-                    id="login-password"
-                    type={showPassword ? 'text' : 'password'}
-                    required
-                    autoComplete="current-password"
-                    value={loginData.password}
-                    onChange={(e) => setLoginData({ ...loginData, password: e.target.value })}
-                    className="form-input pr-10"
-                    placeholder="••••••••"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 transition-colors"
-                  >
-                    <EyeIcon open={showPassword} />
-                  </button>
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={tab}
+              initial={{ opacity: 0, x: 10 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: -10 }}
+              transition={{ duration: 0.2 }}
+            >
+              {/* Alerts */}
+              {apiError && (
+                <div className="mb-8 p-5 bg-[#C41E3A]/10 border-l-4 border-[#C41E3A] flex gap-4 items-center">
+                  <Lock className="text-[#C41E3A]" size={16} />
+                  <p className="text-xs font-bold text-[#D6E3FF]">{apiError}</p>
                 </div>
-                <FieldError msg={loginErrors.password} />
-              </div>
-
-              <button
-                type="submit"
-                disabled={isLoading}
-                className="btn-primary w-full"
-              >
-                {isLoading ? (
-                  <>
-                    <svg className="animate-spin w-4 h-4" fill="none" viewBox="0 0 24 24">
-                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                    </svg>
-                    Entrando...
-                  </>
-                ) : 'Entrar'}
-              </button>
-            </form>
-          )}
-
-          {/* Register Form */}
-          {tab === 'register' && (
-            <form className="space-y-4" onSubmit={handleRegister}>
-              <div>
-                <label className="form-label" htmlFor="reg-name">Nome completo</label>
-                <input
-                  id="reg-name"
-                  type="text"
-                  required
-                  autoComplete="name"
-                  value={regData.name}
-                  onChange={(e) => setRegData({ ...regData, name: e.target.value })}
-                  className="form-input"
-                  placeholder="Dr. João Silva"
-                />
-                <FieldError msg={regErrors.name} />
-              </div>
-
-              <div>
-                <label className="form-label" htmlFor="reg-email">Email</label>
-                <input
-                  id="reg-email"
-                  type="email"
-                  required
-                  autoComplete="email"
-                  value={regData.email}
-                  onChange={(e) => setRegData({ ...regData, email: e.target.value })}
-                  className="form-input"
-                  placeholder="seu@email.com"
-                />
-                <FieldError msg={regErrors.email} />
-              </div>
-
-              <div>
-                <label className="form-label" htmlFor="reg-password">Senha</label>
-                <div className="relative">
-                  <input
-                    id="reg-password"
-                    type={showPassword ? 'text' : 'password'}
-                    required
-                    autoComplete="new-password"
-                    value={regData.password}
-                    onChange={(e) => setRegData({ ...regData, password: e.target.value })}
-                    className="form-input pr-10"
-                    placeholder="Mínimo 8 caracteres"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 transition-colors"
-                  >
-                    <EyeIcon open={showPassword} />
-                  </button>
+              )}
+              {successMsg && (
+                <div className="mb-8 p-5 bg-[#E9C349]/10 border-l-4 border-[#E9C349] flex gap-4 items-center">
+                  <CheckCircle2 className="text-[#E9C349]" size={16} />
+                  <p className="text-xs font-bold text-[#D6E3FF]">{successMsg}</p>
                 </div>
-                <FieldError msg={regErrors.password} />
-              </div>
+              )}
 
-              <div>
-                <label className="form-label" htmlFor="reg-confirm">Confirmar senha</label>
-                <div className="relative">
-                  <input
-                    id="reg-confirm"
-                    type={showConfirmPassword ? 'text' : 'password'}
-                    required
-                    autoComplete="new-password"
-                    value={regData.confirmPassword}
-                    onChange={(e) => setRegData({ ...regData, confirmPassword: e.target.value })}
-                    className="form-input pr-10"
-                    placeholder="••••••••"
-                  />
+              {tab === 'login' ? (
+                <form className="space-y-8" onSubmit={handleLogin}>
+                  <div className="space-y-3">
+                    <label className="text-[10px] font-black uppercase tracking-widest text-[#D6E3FF]/40 ml-1">Institucional Email</label>
+                    <div className="relative group">
+                      <Mail className="absolute left-5 top-1/2 -translate-y-1/2 text-[#D6E3FF]/20 group-focus-within:text-[#E9C349] transition-colors" size={18} />
+                      <input
+                        type="email"
+                        required
+                        value={loginData.email}
+                        onChange={(e) => setLoginData({ ...loginData, email: e.target.value })}
+                        className="w-full bg-[#0D1C32] border-none py-5 pl-14 pr-6 text-white font-medium focus:ring-1 focus:ring-[#E9C349]/30 transition-all placeholder:text-[#D6E3FF]/10 text-sm"
+                        placeholder="john.doe@hospital.com"
+                      />
+                    </div>
+                    <FieldError msg={loginErrors.email} />
+                  </div>
+
+                  <div className="space-y-3">
+                    <label className="text-[10px] font-black uppercase tracking-widest text-[#D6E3FF]/40 ml-1">Clave de Seguridad</label>
+                    <div className="relative group">
+                      <Lock className="absolute left-5 top-1/2 -translate-y-1/2 text-[#D6E3FF]/20 group-focus-within:text-[#E9C349] transition-colors" size={18} />
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        value={loginData.password}
+                        onChange={(e) => setLoginData({ ...loginData, password: e.target.value })}
+                        className="w-full bg-[#0D1C32] border-none py-5 pl-14 pr-14 text-white font-medium focus:ring-1 focus:ring-[#E9C349]/30 transition-all placeholder:text-[#D6E3FF]/10 text-sm"
+                        placeholder="••••••••"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword(!showPassword)}
+                        className="absolute right-5 top-1/2 -translate-y-1/2 text-[#D6E3FF]/20 hover:text-[#E9C349]"
+                      >
+                        {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                      </button>
+                    </div>
+                    <FieldError msg={loginErrors.password} />
+                  </div>
+
                   <button
-                    type="button"
-                    onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                    aria-label={showConfirmPassword ? 'Ocultar senha' : 'Mostrar senha'}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 transition-colors"
+                    type="submit"
+                    disabled={isLoading}
+                    className="w-full py-6 bg-[#E9C349] text-[#041329] font-black uppercase tracking-[0.3em] text-xs shadow-2xl hover:brightness-110 active:scale-[0.98] transition-all disabled:opacity-50 flex items-center justify-center gap-3"
                   >
-                    <EyeIcon open={showConfirmPassword} />
+                    {isLoading ? 'Verifying...' : 'Authenticate'}
+                    {!isLoading && <ArrowRight size={16} />}
                   </button>
-                </div>
-                <FieldError msg={regErrors.confirmPassword} />
-              </div>
+                </form>
+              ) : (
+                <form className="space-y-6" onSubmit={handleRegister}>
+                  <div className="space-y-2">
+                    <label className="text-[10px] font-black uppercase tracking-widest text-[#D6E3FF]/40 ml-1">Full Name</label>
+                    <div className="relative group">
+                      <User className="absolute left-5 top-1/2 -translate-y-1/2 text-[#D6E3FF]/20 group-focus-within:text-[#E9C349] transition-colors" size={18} />
+                      <input
+                        type="text"
+                        required
+                        value={regData.name}
+                        onChange={(e) => setRegData({ ...regData, name: e.target.value })}
+                        className="w-full bg-[#0D1C32] border-none py-4 pl-14 pr-6 text-white font-medium focus:ring-1 focus:ring-[#E9C349]/30 transition-all placeholder:text-[#D6E3FF]/10 text-sm"
+                        placeholder="Dr. João Silva"
+                      />
+                    </div>
+                    <FieldError msg={regErrors.name} />
+                  </div>
 
-              <div className="flex items-start gap-2.5">
-                <input
-                  id="regTerms"
-                  type="checkbox"
-                  checked={regData.acceptTerms}
-                  onChange={(e) => setRegData({ ...regData, acceptTerms: e.target.checked })}
-                  className="mt-0.5 h-4 w-4 rounded border-white/10 bg-white/5 text-blue-600 focus:ring-blue-500 focus:ring-offset-0 cursor-pointer"
-                />
-                <label htmlFor="regTerms" className="text-xs text-slate-400 leading-relaxed cursor-pointer">
-                  Eu aceito os{' '}
-                  <a href="/terms" target="_blank" className="text-blue-400 hover:text-blue-300 underline">Termos de Serviço</a>
-                  {' '}e a{' '}
-                  <a href="/privacy" target="_blank" className="text-blue-400 hover:text-blue-300 underline">Política de Privacidade</a>
-                </label>
-              </div>
-              <FieldError msg={regErrors.acceptTerms} />
+                  <div className="space-y-2">
+                    <label className="text-[10px] font-black uppercase tracking-widest text-[#D6E3FF]/40 ml-1">Email</label>
+                    <div className="relative group">
+                      <Mail className="absolute left-5 top-1/2 -translate-y-1/2 text-[#D6E3FF]/20 group-focus-within:text-[#E9C349] transition-colors" size={18} />
+                      <input
+                        type="email"
+                        required
+                        value={regData.email}
+                        onChange={(e) => setRegData({ ...regData, email: e.target.value })}
+                        className="w-full bg-[#0D1C32] border-none py-4 pl-14 pr-6 text-white font-medium focus:ring-1 focus:ring-[#E9C349]/30 transition-all placeholder:text-[#D6E3FF]/10 text-sm"
+                        placeholder="email@institucional.com"
+                      />
+                    </div>
+                    <FieldError msg={regErrors.email} />
+                  </div>
 
-              <button
-                type="submit"
-                disabled={isLoading}
-                className="btn-primary w-full"
-              >
-                {isLoading ? (
-                  <>
-                    <svg className="animate-spin w-4 h-4" fill="none" viewBox="0 0 24 24">
-                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                    </svg>
-                    Cadastrando...
-                  </>
-                ) : 'Criar conta'}
-              </button>
-            </form>
-          )}
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="space-y-2">
+                      <label className="text-[10px] font-black uppercase tracking-widest text-[#D6E3FF]/40">Password</label>
+                      <input
+                        type="password"
+                        required
+                        value={regData.password}
+                        onChange={(e) => setRegData({ ...regData, password: e.target.value })}
+                        className="w-full bg-[#0D1C32] border-none py-4 px-6 text-white font-medium focus:ring-1 focus:ring-[#E9C349]/30 transition-all text-sm"
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <label className="text-[10px] font-black uppercase tracking-widest text-[#D6E3FF]/40">Confirm</label>
+                      <input
+                        type="password"
+                        required
+                        value={regData.confirmPassword}
+                        onChange={(e) => setRegData({ ...regData, confirmPassword: e.target.value })}
+                        className="w-full bg-[#0D1C32] border-none py-4 px-6 text-white font-medium focus:ring-1 focus:ring-[#E9C349]/30 transition-all text-sm"
+                      />
+                    </div>
+                  </div>
 
-          {/* Role switch */}
-          <p className="mt-6 text-center text-xs text-slate-500">
-            {isManager ? (
-              <button
-                type="button"
-                onClick={() => router.push('/login?role=doctor')}
-                className="text-slate-400 hover:text-blue-400 transition-colors"
-              >
-                Acessar como Médico →
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => router.push('/login?role=manager')}
-                className="text-slate-400 hover:text-blue-400 transition-colors"
-              >
-                Acessar como Gestor →
-              </button>
-            )}
-          </p>
+                  <div className="flex items-start gap-3 py-2">
+                    <input
+                      type="checkbox"
+                      checked={regData.acceptTerms}
+                      onChange={(e) => setRegData({ ...regData, acceptTerms: e.target.checked })}
+                      className="mt-1 h-4 w-4 bg-white/5 border-white/10 text-[#E9C349] focus:ring-0 focus:ring-offset-0 transition-all"
+                    />
+                    <label className="text-[10px] font-bold text-[#D6E3FF]/30 leading-normal uppercase tracking-tighter">
+                      Acuerdo de confidencialidad y términos de uso hospitalar.
+                    </label>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={isLoading}
+                    className="w-full py-6 bg-[#E9C349] text-[#041329] font-black uppercase tracking-[0.3em] text-xs shadow-2xl hover:brightness-110 active:scale-[0.98] transition-all disabled:opacity-50"
+                  >
+                    {isLoading ? 'Registrando...' : 'Register Professional'}
+                  </button>
+                </form>
+              )}
+            </motion.div>
+          </AnimatePresence>
+
+          <div className="mt-16 pt-12 border-t border-white/5 flex flex-col gap-6">
+            <button
+              onClick={() => router.push(isManager ? '/login?role=doctor' : '/login?role=manager')}
+              className="text-[11px] font-black text-[#D6E3FF]/30 uppercase tracking-[0.4em] hover:text-[#E9C349] transition-all flex items-center gap-4 group"
+            >
+              <div className="w-1 h-1 bg-[#E9C349] group-hover:w-4 transition-all" />
+              {isManager ? 'Switch to Medical Access' : 'Switch to Management Access'}
+            </button>
+
+            <Link href="/" className="text-[10px] font-black text-[#D6E3FF]/10 hover:text-white transition-all">
+              ← Back to Operational Center
+            </Link>
+          </div>
         </div>
       </div>
     </div>
@@ -450,8 +404,8 @@ export default function LoginPage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen flex items-center justify-center bg-[#0a0e1a]">
-          <div className="w-8 h-8 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
+        <div className="min-h-screen flex items-center justify-center bg-[#041329]">
+          <div className="w-8 h-8 border-2 border-[#E9C349] border-t-transparent rounded-full animate-spin" />
         </div>
       }
     >

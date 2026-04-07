@@ -132,7 +132,7 @@ async def create_track(
             )
         
         # Invalidate tracks cache for this hospital
-        invalidate_cache(f"tracks:get_tracks:*")
+        await invalidate_cache(f"tracks:get_tracks:*")
         
         logger.info(f"Track created: {response.data[0]['id']} by {current_user['email']}")
         
@@ -185,9 +185,9 @@ async def update_track(
             )
         
         # Invalidate tracks and lessons cache
-        invalidate_cache(f"tracks:get_tracks:*")
-        invalidate_cache(f"lessons:get_track_lessons:*{track_id}*")
-        
+        await invalidate_cache(f"tracks:get_tracks:*")
+        await invalidate_cache(f"lessons:get_track_lessons:*{track_id}*")
+
         logger.info(f"Track updated: {track_id} by {current_user['email']}")
         
         # Add lesson count (default to 0 for update response)
@@ -232,9 +232,9 @@ async def delete_track(
             )
         
         # Invalidate tracks and lessons cache
-        invalidate_cache(f"tracks:get_tracks:*")
-        invalidate_cache(f"lessons:get_track_lessons:*{track_id}*")
-        
+        await invalidate_cache(f"tracks:get_tracks:*")
+        await invalidate_cache(f"lessons:get_track_lessons:*{track_id}*")
+
         logger.info(f"Track soft deleted: {track_id} by {current_user['email']}")
         
         return None

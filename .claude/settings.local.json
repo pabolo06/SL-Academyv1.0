@@ -1,7 +1,9 @@
 {
   "permissions": {
     "allow": [
-      "Bash(railway login:*)"
+      "Bash(railway login:*)",
+      "mcp__railway__list-services",
+      "mcp__railway__list-variables"
     ]
   }
 }

@@ -1,250 +1,768 @@
 'use client';
 
-import React, { useState, useCallback, useRef } from 'react';
-import { DragDropContext, Droppable, DropResult } from '@hello-pangea/dnd';
-import { AlertCircle, Loader } from 'lucide-react';
-import DoctorCard from './DoctorCard';
-import { Schedule, ScheduleSlot, ScheduleSlotCreate, ShiftType } from '@/types';
+import React, { useState, useCallback, useRef, useEffect, memo } from 'react';
+import {
+  DndContext,
+  DragOverlay,
+  PointerSensor,
+  useSensor,
+  useSensors,
+  useDroppable,
+  useDraggable,
+  DragStartEvent,
+  DragEndEvent,
+  DragOverEvent,
+} from '@dnd-kit/core';
+import { motion, AnimatePresence } from 'framer-motion';
+import {
+  Plus,
+  X,
+  Clock,
+  UserPlus,
+  GripVertical,
+  CheckCircle2,
+  AlertCircle,
+  Pencil,
+  Trash2,
+  ChevronLeft,
+  ChevronRight,
+} from 'lucide-react';
+import { Schedule, ScheduleSlot, ScheduleSlotCreate, CustomShift } from '@/types';
 import { scheduleApi } from '@/lib/api';
 
+// ── Default shifts ─────────────────────────────────────────────────────────────
+const DEFAULT_SHIFTS: CustomShift[] = [
+  { id: 'morning',   label: 'Manhã',  startTime: '06:00', endTime: '14:00', color: 'amber'  },
+  { id: 'afternoon', label: 'Tarde',  startTime: '14:00', endTime: '22:00', color: 'blue'   },
+  { id: 'night',     label: 'Noite',  startTime: '22:00', endTime: '06:00', color: 'violet' },
+];
+
+const SHIFT_COLORS: Record<string, { bg: string; border: string; badge: string; dot: string }> = {
+  amber:   { bg: 'bg-[#E9C349]/10', border: 'border-[#E9C349]/30', badge: 'bg-[#E9C349]/20 text-[#E9C349]',   dot: 'bg-[#E9C349]'   },
+  blue:    { bg: 'bg-[#00dce5]/10', border: 'border-[#00dce5]/30', badge: 'bg-[#00dce5]/20 text-[#00dce5]',   dot: 'bg-[#00dce5]'   },
+  violet:  { bg: 'bg-violet-500/10', border: 'border-violet-500/30', badge: 'bg-violet-500/20 text-violet-400', dot: 'bg-violet-400'  },
+  emerald: { bg: 'bg-emerald-500/10', border: 'border-emerald-500/30', badge: 'bg-emerald-500/20 text-emerald-400', dot: 'bg-emerald-400' },
+  rose:    { bg: 'bg-rose-500/10', border: 'border-rose-500/30', badge: 'bg-rose-500/20 text-rose-400',       dot: 'bg-rose-400'    },
+  cyan:    { bg: 'bg-cyan-500/10', border: 'border-cyan-500/30', badge: 'bg-cyan-500/20 text-cyan-400',       dot: 'bg-cyan-400'    },
+};
+
+// ── Doctor pill (draggable from sidebar) ───────────────────────────────────────
+const DoctorPill = memo(({ doctor }: { doctor: { id: string; full_name: string } }) => {
+  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
+    id: `sidebar::${doctor.id}`,
+    data: { type: 'sidebar', doctorId: doctor.id, doctorName: doctor.full_name },
+  });
+  const initials = doctor.full_name.split(' ').slice(0, 2).map((n: string) => n[0]).join('').toUpperCase();
+  return (
+    <div
+      ref={setNodeRef}
+      {...listeners}
+      {...attributes}
+      className={`flex items-center gap-3 px-4 py-3 rounded-xl border border-white/5 bg-white/5 cursor-grab active:cursor-grabbing select-none transition-all ${isDragging ? 'opacity-30' : 'hover:bg-white/10 hover:border-white/15'}`}
+    >
+      <div className="w-7 h-7 rounded-full bg-[#E9C349]/20 border border-[#E9C349]/30 flex items-center justify-center text-[9px] font-black text-[#E9C349] flex-shrink-0">
+        {initials}
+      </div>
+      <span className="text-[11px] font-bold text-white truncate flex-1">{doctor.full_name}</span>
+      <GripVertical size={12} className="text-white/20 flex-shrink-0" />
+    </div>
+  );
+});
+DoctorPill.displayName = 'DoctorPill';
+
+// ── Slot card (draggable from cell) ────────────────────────────────────────────
+const SlotCard = memo(({
+  slot, doctorName, shiftColor, onRemove, isPublished,
+}: {
+  slot: ScheduleSlot;
+  doctorName: string;
+  shiftColor: typeof SHIFT_COLORS[string];
+  onRemove: (id: string) => void;
+  isPublished?: boolean;
+}) => {
+  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
+    id: `slot::${slot.id}`,
+    data: { type: 'slot', slotId: slot.id, doctorId: slot.doctor_id, doctorName },
+  });
+  const initials = doctorName.split(' ').slice(0, 2).map((n: string) => n[0]).join('').toUpperCase();
+  return (
+    <motion.div
+      ref={setNodeRef}
+      layout
+      initial={{ opacity: 0, scale: 0.92 }}
+      animate={{ opacity: isDragging ? 0.3 : 1, scale: 1 }}
+      exit={{ opacity: 0, scale: 0.92 }}
+      className={`flex items-center gap-2 px-3 py-2 rounded-lg border ${shiftColor.bg} ${shiftColor.border} group cursor-grab active:cursor-grabbing select-none relative`}
+      {...listeners}
+      {...attributes}
+    >
+      {isPublished && (
+        <div className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-[#00dce5] border border-[#0a1628]" title="Publicado" />
+      )}
+      <div className={`w-5 h-5 rounded-full ${shiftColor.badge} flex items-center justify-center text-[8px] font-black flex-shrink-0`}>
+        {initials}
+      </div>
+      <span className="text-[10px] font-bold text-white truncate flex-1">{doctorName}</span>
+      <button
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => { e.stopPropagation(); onRemove(slot.id); }}
+        className="opacity-0 group-hover:opacity-100 transition-opacity text-white/40 hover:text-rose-400 flex-shrink-0"
+      >
+        <X size={10} />
+      </button>
+    </motion.div>
+  );
+});
+SlotCard.displayName = 'SlotCard';
+
+// ── Droppable cell ─────────────────────────────────────────────────────────────
+const DropCell = memo(({
+  cellId, slots, doctors, shift, onRemove, isOver, isPublished,
+}: {
+  cellId: string;
+  slots: ScheduleSlot[];
+  doctors: { id: string; full_name: string }[];
+  shift: CustomShift;
+  onRemove: (id: string) => void;
+  isOver: boolean;
+  isPublished?: boolean;
+}) => {
+  const { setNodeRef } = useDroppable({ id: cellId });
+  const color = SHIFT_COLORS[shift.color];
+  const isEmpty = slots.length === 0;
+  return (
+    <div
+      ref={setNodeRef}
+      className={`min-h-[88px] p-2 rounded-xl border transition-all duration-150 space-y-1.5 ${
+        isOver
+          ? `${color.bg} ${color.border} border-dashed`
+          : isEmpty
+            ? 'border-white/[0.04] hover:border-white/10 hover:bg-white/[0.02]'
+            : 'border-transparent hover:border-white/5 hover:bg-white/[0.02]'
+      }`}
+    >
+      <AnimatePresence>
+        {slots.map((slot) => {
+          const doctor = doctors.find((d) => d.id === slot.doctor_id);
+          return (
+            <SlotCard
+              key={slot.id}
+              slot={slot}
+              doctorName={doctor?.full_name || slot.doctor_email || 'Dr.'}
+              shiftColor={color}
+              onRemove={onRemove}
+              isPublished={isPublished}
+            />
+          );
+        })}
+      </AnimatePresence>
+      {isEmpty && (
+        <div className={`flex items-center justify-center h-10 rounded-lg transition-all duration-150 ${
+          isOver
+            ? `border border-dashed ${color.border} ${color.badge.split(' ')[1]} text-[9px] font-black uppercase tracking-widest`
+            : 'text-[8px] text-white/10 font-bold uppercase tracking-widest'
+        }`}>
+          {isOver ? 'Soltar aqui' : '+ Soltar médico'}
+        </div>
+      )}
+    </div>
+  );
+});
+DropCell.displayName = 'DropCell';
+
+// ── Shift config modal ─────────────────────────────────────────────────────────
+function ShiftModal({
+  shift,
+  onSave,
+  onClose,
+}: {
+  shift?: CustomShift;
+  onSave: (s: CustomShift) => void;
+  onClose: () => void;
+}) {
+  const [label, setLabel] = useState(shift?.label ?? '');
+  const [startTime, setStartTime] = useState(shift?.startTime ?? '00:00');
+  const [endTime, setEndTime] = useState(shift?.endTime ?? '08:00');
+  const [color, setColor] = useState<CustomShift['color']>(shift?.color ?? 'emerald');
+
+  const colors: CustomShift['color'][] = ['amber', 'blue', 'violet', 'emerald', 'rose', 'cyan'];
+
+  return (
+    <motion.div
+      initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+      onClick={onClose}
+    >
+      <motion.div
+        initial={{ scale: 0.94, y: 10 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.94, y: 10 }}
+        transition={{ type: 'spring', stiffness: 300, damping: 28 }}
+        className="bg-[#0d1c32] border border-white/10 rounded-2xl p-8 w-full max-w-sm shadow-2xl space-y-6"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div>
+          <p className="text-[9px] font-black text-white/30 uppercase tracking-[0.3em] mb-1">
+            {shift ? 'Editar Turno' : 'Novo Turno'}
+          </p>
+          <h3 className="text-xl font-black text-white tracking-tight">Configurar Turno</h3>
+        </div>
+
+        <div className="space-y-4">
+          <div>
+            <label className="text-[9px] font-black text-white/40 uppercase tracking-widest block mb-1.5">Nome</label>
+            <input
+              value={label}
+              onChange={(e) => setLabel(e.target.value)}
+              className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-xl text-sm font-bold text-white placeholder:text-white/20 focus:outline-none focus:border-[#E9C349]/50"
+              placeholder="Ex: Plantão Extra"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="text-[9px] font-black text-white/40 uppercase tracking-widest block mb-1.5">Início</label>
+              <input
+                type="time"
+                value={startTime}
+                onChange={(e) => setStartTime(e.target.value)}
+                className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-xl text-sm font-bold text-white focus:outline-none focus:border-[#E9C349]/50"
+              />
+            </div>
+            <div>
+              <label className="text-[9px] font-black text-white/40 uppercase tracking-widest block mb-1.5">Fim</label>
+              <input
+                type="time"
+                value={endTime}
+                onChange={(e) => setEndTime(e.target.value)}
+                className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-xl text-sm font-bold text-white focus:outline-none focus:border-[#E9C349]/50"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="text-[9px] font-black text-white/40 uppercase tracking-widest block mb-2">Cor</label>
+            <div className="flex gap-2">
+              {colors.map((c) => (
+                <button
+                  key={c}
+                  onClick={() => setColor(c)}
+                  className={`w-7 h-7 rounded-full transition-all ${SHIFT_COLORS[c].dot} ${color === c ? 'ring-2 ring-white ring-offset-2 ring-offset-[#0d1c32] scale-110' : 'opacity-50 hover:opacity-80'}`}
+                />
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex gap-3">
+          <button
+            onClick={onClose}
+            className="flex-1 px-4 py-3 bg-white/5 border border-white/10 rounded-xl text-[10px] font-black text-white uppercase tracking-widest hover:bg-white/10 transition-all"
+          >
+            Cancelar
+          </button>
+          <button
+            onClick={() => {
+              if (!label.trim()) return;
+              onSave({
+                id: shift?.id ?? `custom-${Date.now()}`,
+                label: label.trim(),
+                startTime,
+                endTime,
+                color,
+              });
+            }}
+            className="flex-[2] px-4 py-3 bg-[#E9C349] text-[#041329] rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-[#f0d47a] transition-all active:scale-[0.98]"
+          >
+            Salvar
+          </button>
+        </div>
+      </motion.div>
+    </motion.div>
+  );
+}
+
+// ── Main KanbanBoard ───────────────────────────────────────────────────────────
 interface KanbanBoardProps {
   schedule: Schedule;
   onSlotRemoved: (slotId: string) => void;
   onSlotAdded: (slot: ScheduleSlot) => void;
-  /** Called with the full updated slots array after an optimistic change */
   onSlotsChanged?: (slots: ScheduleSlot[]) => void;
+  weekStart: Date;
+  onPreviousWeek: () => void;
+  onNextWeek: () => void;
   isLoading?: boolean;
 }
-
-type DayOfWeek = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 
 export default function KanbanBoard({
   schedule,
   onSlotRemoved,
   onSlotAdded,
   onSlotsChanged,
+  weekStart,
+  onPreviousWeek,
+  onNextWeek,
   isLoading,
 }: KanbanBoardProps) {
-  const [isAddingSlot, setIsAddingSlot] = useState(false);
+  const [shifts, setShifts] = useState<CustomShift[]>(DEFAULT_SHIFTS);
+  const [doctors, setDoctors] = useState<{ id: string; full_name: string }[]>([]);
+  const [doctorSearch, setDoctorSearch] = useState('');
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [overId, setOverId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false); // ref-based lock to block concurrent drags
+  // Authoritative slots mirror — updated synchronously so duplicate checks
+  // never read a stale prop between busyRef release and React re-render
+  const slotsRef = useRef<ScheduleSlot[]>(schedule.schedule_slots || []);
+  const [shiftModal, setShiftModal] = useState<{ open: boolean; editing?: CustomShift }>({ open: false });
+  const slotSnapshot = useRef<ScheduleSlot[] | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
+  const [scrollProgress, setScrollProgress] = useState(0);
 
-  // Ref to hold the pre-drag snapshot for rollback
-  const slotSnapshotRef = useRef<ScheduleSlot[] | null>(null);
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
 
-  const weekStart = new Date(schedule.week_start);
-  const shifts: ShiftType[] = ['morning', 'afternoon', 'night'];
-  const shiftLabels: Record<ShiftType, string> = {
-    morning: 'Manhã (06:00 - 14:00)',
-    afternoon: 'Tarde (14:00 - 22:00)',
-    night: 'Noite (22:00 - 06:00)',
-  };
+  // Keep slotsRef in sync with incoming schedule prop
+  useEffect(() => {
+    slotsRef.current = schedule.schedule_slots || [];
+  }, [schedule.schedule_slots]);
 
-  const days = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sab', 'Dom'];
+  // Fetch doctors on mount
+  useEffect(() => {
+    scheduleApi.getDoctors().then(setDoctors).catch(() => {});
+  }, []);
+
+  // Track horizontal scroll state
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const update = () => {
+      const { scrollLeft, scrollWidth, clientWidth } = el;
+      const maxScroll = scrollWidth - clientWidth;
+      setCanScrollLeft(scrollLeft > 4);
+      setCanScrollRight(scrollLeft < maxScroll - 4);
+      setScrollProgress(maxScroll > 0 ? scrollLeft / maxScroll : 0);
+    };
+    update();
+    el.addEventListener('scroll', update, { passive: true });
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => { el.removeEventListener('scroll', update); ro.disconnect(); };
+  }, []);
+
+  // Derive days from weekStart
   const dayDates: Date[] = Array.from({ length: 7 }, (_, i) => {
-    const date = new Date(weekStart);
-    date.setDate(date.getDate() + i);
-    return date;
+    const d = new Date(weekStart);
+    d.setDate(d.getDate() + i);
+    return d;
   });
+  const dayLabels = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
 
-  // Group slots by day and shift
-  const getSlotsByDayShift = (dayOfWeek: DayOfWeek, shift: ShiftType): ScheduleSlot[] => {
-    const date = dayDates[dayOfWeek];
-    const dateStr = date.toISOString().split('T')[0];
-    return (schedule.schedule_slots || []).filter(
-      (slot) => slot.slot_date === dateStr && slot.shift === shift
-    );
+  const getDateStr = (d: Date) => {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
   };
 
-  // ── Rollback helper ────────────────────────────────────────────────────────
+  const getSlotsFor = useCallback((dateStr: string, shiftId: string) =>
+    (schedule.schedule_slots || []).filter(
+      (s) => s.slot_date === dateStr && s.shift === shiftId
+    ), [schedule.schedule_slots]);
+
   const rollback = useCallback(() => {
-    if (slotSnapshotRef.current && onSlotsChanged) {
-      onSlotsChanged(slotSnapshotRef.current);
+    if (slotSnapshot.current) {
+      slotsRef.current = slotSnapshot.current;
+      if (onSlotsChanged) onSlotsChanged(slotSnapshot.current);
     }
-    slotSnapshotRef.current = null;
+    slotSnapshot.current = null;
   }, [onSlotsChanged]);
 
-  // ── Optimistic drag handler ────────────────────────────────────────────────
-  const handleDragEnd = async (result: DropResult) => {
-    const { source, destination, draggableId } = result;
-
-    if (!destination) return;
-    if (source.droppableId === destination.droppableId && source.index === destination.index) return;
-
-    setError(null);
-    setIsAddingSlot(true);
-
-    // Parse destination: format is "day-shift" (e.g., "0-morning")
-    const [dayStr, shift] = destination.droppableId.split('-');
-    const dayOfWeek = parseInt(dayStr) as DayOfWeek;
-    const date = dayDates[dayOfWeek];
-    const dateStr = date.toISOString().split('T')[0];
-
-    // ── 1. Snapshot current state for rollback ────────────────────────────
-    const currentSlots = [...(schedule.schedule_slots || [])];
-    slotSnapshotRef.current = currentSlots;
-
-    // ── 2. Optimistic update — immediately update UI ─────────────────────
-    let optimisticSlots = [...currentSlots];
-
-    // Remove from old position (if not from sidebar)
-    if (source.droppableId !== 'sidebar') {
-      optimisticSlots = optimisticSlots.filter((s) => s.id !== draggableId);
+  const handleRemoveSlot = async (slotId: string) => {
+    try {
+      setError(null);
+      await scheduleApi.removeSlot(slotId);
+      onSlotRemoved(slotId);
+    } catch (err: any) {
+      setError(err.message || 'Erro ao remover médico');
     }
+  };
 
-    // Add to new position (temporary ID until backend confirms)
+  // ── Drag handlers ──────────────────────────────────────────────────────────
+  const handleDragStart = (e: DragStartEvent) => {
+    setActiveId(String(e.active.id));
+  };
+
+  const handleDragOver = (e: DragOverEvent) => {
+    setOverId(e.over ? String(e.over.id) : null);
+  };
+
+  const handleDragEnd = async (e: DragEndEvent) => {
+    setActiveId(null);
+    setOverId(null);
+
+    if (!e.over) return;
+
+    // Block concurrent API calls — ref-based to avoid stale closure
+    if (busyRef.current) return;
+
+    const cellId = String(e.over.id); // "dateStr::shiftId"
+    const [dateStr, shiftId] = cellId.split('::');
+    if (!dateStr || !shiftId) return;
+
+    const activeData = e.active.data.current as any;
+    const doctorId: string = activeData?.doctorId;
+    const doctorName: string = activeData?.doctorName || '';
+    const isSidebar = activeData?.type === 'sidebar';
+    const existingSlotId: string | undefined = activeData?.slotId;
+
+    if (!doctorId) return;
+
+    // Use slotsRef (not the prop) — always reflects current state synchronously
+    const alreadyScheduled = slotsRef.current.some(
+      (s) => s.doctor_id === doctorId && s.slot_date === dateStr && s.shift === shiftId
+        && s.id !== existingSlotId
+    );
+    if (alreadyScheduled) return;
+
+    busyRef.current = true;
+    setError(null);
+    setBusy(true);
+
+    const currentSlots = [...slotsRef.current];
+    slotSnapshot.current = currentSlots;
+
+    // Optimistic — update slotsRef immediately so the next drag sees the new state
+    let optimistic = [...currentSlots];
+    if (!isSidebar && existingSlotId) {
+      optimistic = optimistic.filter((s) => s.id !== existingSlotId);
+    }
     const tempSlot: ScheduleSlot = {
       id: `temp-${Date.now()}`,
       schedule_id: schedule.id,
-      doctor_id: draggableId,
-      doctor_email: '',
+      doctor_id: doctorId,
+      doctor_email: doctorName,
       slot_date: dateStr,
-      shift: shift as ShiftType,
+      shift: shiftId,
       created_at: new Date().toISOString(),
     };
-    optimisticSlots.push(tempSlot);
+    optimistic.push(tempSlot);
+    slotsRef.current = optimistic; // sync ref before any await
+    if (onSlotsChanged) onSlotsChanged(optimistic);
 
-    // Push optimistic state to parent
-    if (onSlotsChanged) {
-      onSlotsChanged(optimisticSlots);
-    }
-
-    // ── 3. Backend call — confirm or rollback ────────────────────────────
     try {
-      if (source.droppableId !== 'sidebar') {
-        const existingSlot = currentSlots.find((s) => s.id === draggableId);
-        if (existingSlot) {
-          await scheduleApi.removeSlot(existingSlot.id);
-          onSlotRemoved(existingSlot.id);
-        }
+      if (!isSidebar && existingSlotId) {
+        await scheduleApi.removeSlot(existingSlotId);
+        onSlotRemoved(existingSlotId);
       }
-
-      const slotData: ScheduleSlotCreate = {
-        doctor_id: draggableId,
+      const newSlot = await scheduleApi.addSlot(schedule.id, {
+        doctor_id: doctorId,
         slot_date: dateStr,
-        shift: shift as ShiftType,
+        shift: shiftId,
         notes: '',
-      };
-
-      const newSlot = await scheduleApi.addSlot(schedule.id, slotData);
+      } as ScheduleSlotCreate);
       onSlotAdded(newSlot);
-
-      // Replace temp slot with real slot from backend
-      if (onSlotsChanged) {
-        const finalSlots = optimisticSlots
-          .filter((s) => s.id !== tempSlot.id)
-          .concat(newSlot);
-        onSlotsChanged(finalSlots);
-      }
-
-      slotSnapshotRef.current = null; // success — discard snapshot
+      const final = optimistic.filter((s) => s.id !== tempSlot.id).concat(newSlot);
+      slotsRef.current = final; // replace temp with real slot
+      if (onSlotsChanged) onSlotsChanged(final);
+      slotSnapshot.current = null;
     } catch (err: any) {
-      // ── Rollback on error (e.g. 403 Forbidden) ─────────────────────────
-      const msg = err.message || 'Erro ao adicionar médico ao turno';
-      setError(msg);
-      console.error('Optimistic UI rollback:', err);
+      setError(err.message || 'Erro ao mover médico');
       rollback();
     } finally {
-      setIsAddingSlot(false);
+      busyRef.current = false;
+      setBusy(false);
     }
   };
 
-  if (isLoading) {
-    return (
-      <div className="flex items-center justify-center py-12">
-        <Loader size={32} className="text-blue-500 animate-spin" />
-      </div>
-    );
-  }
+  // Active drag ghost data
+  const activeData = activeId
+    ? (() => {
+        if (activeId.startsWith('sidebar::')) {
+          const doctorId = activeId.replace('sidebar::', '');
+          const doctor = doctors.find((d) => d.id === doctorId);
+          return { name: doctor?.full_name || 'Dr.', shiftId: null };
+        }
+        const slotId = activeId.replace('slot::', '');
+        const slot = (schedule.schedule_slots || []).find((s) => s.id === slotId);
+        const doctor = slot ? doctors.find((d) => d.id === slot.doctor_id) : null;
+        return { name: doctor?.full_name || slot?.doctor_email || 'Dr.', shiftId: slot?.shift };
+      })()
+    : null;
+
+  const filteredDoctors = doctors.filter((d) =>
+    d.full_name.toLowerCase().includes(doctorSearch.toLowerCase())
+  );
+
+  const weekEnd = new Date(weekStart);
+  weekEnd.setDate(weekEnd.getDate() + 6);
+  const fmtDate = (d: Date) =>
+    d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
 
   return (
-    <DragDropContext onDragEnd={handleDragEnd}>
-      {error && (
-        <div className="mb-4 p-4 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg flex gap-3">
-          <AlertCircle size={20} className="text-red-600 dark:text-red-400 flex-shrink-0 mt-0.5" />
-          <div>
-            <p className="font-semibold text-red-900 dark:text-red-300">Erro</p>
-            <p className="text-red-800 dark:text-red-400 text-sm">{error}</p>
+    <DndContext
+      sensors={sensors}
+      onDragStart={handleDragStart}
+      onDragOver={handleDragOver}
+      onDragEnd={handleDragEnd}
+    >
+      <div className="flex gap-6 min-h-0">
+
+        {/* ── Sidebar: doctors ─────────────────────────────────────────────── */}
+        <div className="w-56 flex-shrink-0 flex flex-col gap-4">
+
+          {/* Week nav */}
+          <div className="bg-[#0d1c32] border border-white/5 rounded-2xl p-4 space-y-3">
+            <p className="text-[9px] font-black text-white/30 uppercase tracking-[0.3em]">Período</p>
+            <div className="flex items-center justify-between gap-2">
+              <button
+                onClick={onPreviousWeek}
+                disabled={isLoading}
+                className="w-7 h-7 flex items-center justify-center rounded-lg bg-white/5 hover:bg-white/10 transition-all disabled:opacity-30 text-white"
+              >
+                <ChevronLeft size={14} />
+              </button>
+              <span className="text-[10px] font-black text-white text-center">
+                {fmtDate(weekStart)} — {fmtDate(weekEnd)}
+              </span>
+              <button
+                onClick={onNextWeek}
+                disabled={isLoading}
+                className="w-7 h-7 flex items-center justify-center rounded-lg bg-white/5 hover:bg-white/10 transition-all disabled:opacity-30 text-white"
+              >
+                <ChevronRight size={14} />
+              </button>
+            </div>
+          </div>
+
+          {/* Doctor pool */}
+          <div className="bg-[#0d1c32] border border-white/5 rounded-2xl p-4 flex flex-col gap-3 flex-1 min-h-0">
+            <div className="flex items-center justify-between">
+              <p className="text-[9px] font-black text-white/30 uppercase tracking-[0.3em]">Médicos</p>
+              <span className="text-[9px] font-black text-white/20">{doctors.length}</span>
+            </div>
+            <input
+              value={doctorSearch}
+              onChange={(e) => setDoctorSearch(e.target.value)}
+              placeholder="Buscar..."
+              className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-lg text-[11px] font-medium text-white placeholder:text-white/20 focus:outline-none focus:border-[#E9C349]/40"
+            />
+            <div className="space-y-1.5 overflow-y-auto flex-1">
+              {filteredDoctors.length === 0 ? (
+                <p className="text-[10px] text-white/20 text-center py-4">Nenhum médico encontrado</p>
+              ) : (
+                filteredDoctors.map((doctor) => (
+                  <DoctorPill key={doctor.id} doctor={doctor} />
+                ))
+              )}
+            </div>
+            <p className="text-[9px] text-white/20 text-center">Arraste para a escala</p>
           </div>
         </div>
-      )}
 
-      <div className="overflow-x-auto rounded-lg border border-gray-200 dark:border-gray-700">
-        <div className="grid gap-0 bg-white dark:bg-gray-800" style={{ gridTemplateColumns: 'auto repeat(7, 1fr)' }}>
-          {/* Header row - shifts */}
-          <div className="bg-gray-50 dark:bg-gray-750 border-r border-gray-200 dark:border-gray-700 p-3 font-semibold text-sm text-gray-600 dark:text-gray-400">
-            Turno
-          </div>
-          {dayDates.map((date, idx) => (
-            <div
-              key={idx}
-              className="bg-gray-50 dark:bg-gray-750 border-r border-gray-200 dark:border-gray-700 p-3 text-center font-semibold text-sm"
-            >
-              <div className="text-gray-900 dark:text-white">{days[idx]}</div>
-              <div className="text-xs text-gray-500 dark:text-gray-400">{date.getDate()}/{date.getMonth() + 1}</div>
+        {/* ── Main board ───────────────────────────────────────────────────── */}
+        <div className="flex-1 min-w-0 flex flex-col gap-4">
+
+          {/* Error banner */}
+          <AnimatePresence>
+            {error && (
+              <motion.div
+                initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }}
+                className="flex items-center gap-3 px-5 py-3 bg-rose-500/10 border border-rose-500/20 rounded-xl text-[10px] font-black text-rose-400 uppercase tracking-widest"
+              >
+                <AlertCircle size={14} />
+                {error}
+                <button onClick={() => setError(null)} className="ml-auto"><X size={12} /></button>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Busy indicator */}
+          {busy && (
+            <div className="flex items-center gap-2 text-[9px] font-black text-[#E9C349] uppercase tracking-widest">
+              <div className="w-1.5 h-1.5 rounded-full bg-[#E9C349] animate-pulse" />
+              Atualizando escala...
             </div>
-          ))}
+          )}
 
-          {/* Shift rows */}
-          {shifts.map((shift) => (
-            <React.Fragment key={shift}>
-              {/* Shift label */}
-              <div className="bg-white dark:bg-gray-800 border-r border-b border-gray-200 dark:border-gray-700 p-3 font-semibold text-sm text-gray-700 dark:text-gray-300 sticky left-0">
-                {shiftLabels[shift]}
+          {/* Shift config toolbar */}
+          <div className="flex items-center gap-2 flex-wrap">
+            {schedule.status === 'published' && (
+              <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#00dce5]/10 border border-[#00dce5]/20">
+                <CheckCircle2 size={10} className="text-[#00dce5]" />
+                <span className="text-[9px] font-black text-[#00dce5] uppercase tracking-widest">Publicada — edições são salvas automaticamente</span>
+              </div>
+            )}
+            {shifts.map((shift) => {
+              const c = SHIFT_COLORS[shift.color];
+              return (
+                <div key={shift.id} className={`flex items-center gap-2 px-3 py-1.5 rounded-lg border ${c.bg} ${c.border} group`}>
+                  <div className={`w-1.5 h-1.5 rounded-full ${c.dot}`} />
+                  <span className="text-[10px] font-black text-white">{shift.label}</span>
+                  <span className="text-[9px] text-white/30">{shift.startTime}–{shift.endTime}</span>
+                  <button
+                    onClick={() => setShiftModal({ open: true, editing: shift })}
+                    className="opacity-0 group-hover:opacity-100 transition-opacity text-white/30 hover:text-white ml-1"
+                  >
+                    <Pencil size={10} />
+                  </button>
+                  {shifts.length > 1 && (
+                    <button
+                      onClick={() => setShifts((s) => s.filter((x) => x.id !== shift.id))}
+                      className="opacity-0 group-hover:opacity-100 transition-opacity text-white/30 hover:text-rose-400"
+                    >
+                      <Trash2 size={10} />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+            <button
+              onClick={() => setShiftModal({ open: true })}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-dashed border-white/10 text-[10px] font-black text-white/30 hover:border-[#E9C349]/30 hover:text-[#E9C349] transition-all"
+            >
+              <Plus size={11} />
+              Turno
+            </button>
+          </div>
+
+          {/* Grid */}
+          {isLoading ? (
+            <div className="grid gap-3" style={{ gridTemplateColumns: `160px repeat(7, 180px)`, minWidth: '1420px' }}>
+              {Array.from({ length: (shifts.length + 1) * 8 }).map((_, i) => (
+                <div key={i} className="h-10 rounded-lg bg-white/5 animate-pulse" />
+              ))}
+            </div>
+          ) : (
+            <div className="relative">
+              {/* Left fade + arrow */}
+              {canScrollLeft && (
+                <div className="absolute left-0 top-0 bottom-6 z-10 flex items-center pointer-events-none">
+                  <div className="w-12 h-full bg-gradient-to-r from-[#041329] to-transparent" />
+                  <button
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={() => scrollRef.current?.scrollBy({ left: -200, behavior: 'smooth' })}
+                    className="absolute left-1 pointer-events-auto w-7 h-7 flex items-center justify-center rounded-lg bg-[#0d1c32] border border-white/10 text-white/60 hover:text-[#E9C349] hover:border-[#E9C349]/30 transition-all shadow-lg"
+                  >
+                    <ChevronLeft size={14} />
+                  </button>
+                </div>
+              )}
+
+              {/* Right fade + arrow */}
+              {canScrollRight && (
+                <div className="absolute right-0 top-0 bottom-6 z-10 flex items-center pointer-events-none">
+                  <div className="w-12 h-full bg-gradient-to-l from-[#041329] to-transparent" />
+                  <button
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={() => scrollRef.current?.scrollBy({ left: 200, behavior: 'smooth' })}
+                    className="absolute right-1 pointer-events-auto w-7 h-7 flex items-center justify-center rounded-lg bg-[#0d1c32] border border-white/10 text-white/60 hover:text-[#E9C349] hover:border-[#E9C349]/30 transition-all shadow-lg"
+                  >
+                    <ChevronRight size={14} />
+                  </button>
+                </div>
+              )}
+
+              <div ref={scrollRef} className="overflow-x-auto kanban-scroll pb-3">
+              <div
+                className="grid gap-px bg-white/5 rounded-2xl overflow-hidden border border-white/5"
+                style={{ gridTemplateColumns: `160px repeat(7, 180px)`, minWidth: '1420px' }}
+              >
+                {/* Header: turno label + days */}
+                <div className="bg-[#0d1c32] px-4 py-3 flex items-center">
+                  <span className="text-[9px] font-black text-white/20 uppercase tracking-widest">Turno</span>
+                </div>
+                {dayDates.map((date, i) => {
+                  const isToday = getDateStr(date) === getDateStr(new Date());
+                  return (
+                    <div key={i} className={`bg-[#0d1c32] px-3 py-3 text-center ${isToday ? 'bg-[#E9C349]/5' : ''}`}>
+                      <p className={`text-[9px] font-black uppercase tracking-widest ${isToday ? 'text-[#E9C349]' : 'text-white/30'}`}>{dayLabels[i]}</p>
+                      <p className={`text-sm font-black mt-0.5 ${isToday ? 'text-[#E9C349]' : 'text-white'}`}>{date.getDate()}</p>
+                      <p className="text-[8px] text-white/20">{date.toLocaleDateString('pt-BR', { month: 'short' })}</p>
+                    </div>
+                  );
+                })}
+
+                {/* Rows: one per shift */}
+                {shifts.map((shift) => {
+                  const c = SHIFT_COLORS[shift.color];
+                  return (
+                    <React.Fragment key={shift.id}>
+                      {/* Shift label */}
+                      <div className="bg-[#0a1628] px-4 py-3 flex flex-col justify-center gap-0.5">
+                        <div className="flex items-center gap-2">
+                          <div className={`w-1.5 h-1.5 rounded-full ${c.dot}`} />
+                          <span className="text-[10px] font-black text-white">{shift.label}</span>
+                        </div>
+                        <span className="text-[8px] text-white/20 ml-3.5">{shift.startTime} – {shift.endTime}</span>
+                      </div>
+
+                      {/* Cells */}
+                      {dayDates.map((date, dayIdx) => {
+                        const dateStr = getDateStr(date);
+                        const cellId = `${dateStr}::${shift.id}`;
+                        const slots = getSlotsFor(dateStr, shift.id);
+                        return (
+                          <div key={dayIdx} className="bg-[#0a1628] p-1.5">
+                            <DropCell
+                              cellId={cellId}
+                              slots={slots}
+                              doctors={doctors}
+                              shift={shift}
+                              onRemove={handleRemoveSlot}
+                              isOver={overId === cellId}
+                              isPublished={schedule.status === 'published'}
+                            />
+                          </div>
+                        );
+                      })}
+                    </React.Fragment>
+                  );
+                })}
+              </div>
               </div>
 
-              {/* Shift slots for each day */}
-              {dayDates.map((_, dayIdx) => {
-                const dayOfWeek = dayIdx as DayOfWeek;
-                const slots = getSlotsByDayShift(dayOfWeek, shift);
-                const droppableId = `${dayIdx}-${shift}`;
-
-                return (
-                  <Droppable key={droppableId} droppableId={droppableId} type={shift}>
-                    {(provided, snapshot) => (
-                      <div
-                        ref={provided.innerRef}
-                        {...provided.droppableProps}
-                        className={`
-                          border-r border-b border-gray-200 dark:border-gray-700 p-2 min-h-24 transition-colors
-                          ${snapshot.isDraggingOver ? 'bg-blue-50 dark:bg-blue-900/20' : 'bg-white dark:bg-gray-800'}
-                        `}
-                      >
-                        <div className="space-y-2">
-                          {slots.map((slot, idx) => (
-                            <DoctorCard
-                              key={slot.id}
-                              slot={slot}
-                              index={idx}
-                              isDraggingOver={snapshot.isDraggingOver}
-                              onRemove={async (slotId) => {
-                                try {
-                                  setError(null);
-                                  await scheduleApi.removeSlot(slotId);
-                                  onSlotRemoved(slotId);
-                                } catch (err: any) {
-                                  setError(err.message || 'Erro ao remover médico');
-                                }
-                              }}
-                            />
-                          ))}
-                          {provided.placeholder}
-                        </div>
-                      </div>
-                    )}
-                  </Droppable>
-                );
-              })}
-            </React.Fragment>
-          ))}
+              {/* Scroll progress bar */}
+              {(canScrollLeft || canScrollRight) && (
+                <div className="mt-2 h-0.5 bg-white/5 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-[#E9C349]/40 rounded-full transition-all duration-150"
+                    style={{ width: '30%', marginLeft: `${scrollProgress * 70}%` }}
+                  />
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
-      {isAddingSlot && (
-        <div className="mt-4 flex items-center justify-center gap-2 text-blue-600 dark:text-blue-400">
-          <Loader size={16} className="animate-spin" />
-          <span className="text-sm">Atualizando escala...</span>
-        </div>
-      )}
-    </DragDropContext>
+      {/* Drag overlay ghost */}
+      <DragOverlay dropAnimation={null}>
+        {activeId && activeData && (
+          <div className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#E9C349] text-[#041329] text-[10px] font-black shadow-xl shadow-[#E9C349]/30 rotate-1">
+            <UserPlus size={12} />
+            {activeData.name}
+          </div>
+        )}
+      </DragOverlay>
+
+      {/* Shift modal */}
+      <AnimatePresence>
+        {shiftModal.open && (
+          <ShiftModal
+            shift={shiftModal.editing}
+            onClose={() => setShiftModal({ open: false })}
+            onSave={(s) => {
+              setShifts((prev) =>
+                shiftModal.editing
+                  ? prev.map((x) => (x.id === s.id ? s : x))
+                  : [...prev, s]
+              );
+              setShiftModal({ open: false });
+            }}
+          />
+        )}
+      </AnimatePresence>
+    </DndContext>
   );
 }

@@ -172,8 +172,8 @@ async def create_lesson(
             )
         
         # Invalidate lessons cache for this track
-        invalidate_cache(f"lessons:get_track_lessons:*{lesson.track_id}*")
-        invalidate_cache(f"tracks:get_tracks:*")
+        await invalidate_cache(f"lessons:get_track_lessons:*{lesson.track_id}*")
+        await invalidate_cache(f"tracks:get_tracks:*")
         
         logger.info(f"Lesson created: {response.data[0]['id']} by {current_user['email']}")
         
@@ -257,9 +257,9 @@ async def update_lesson(
             )
         
         # Invalidate lessons cache
-        invalidate_cache(f"lessons:get_track_lessons:*{current_lesson.data['track_id']}*")
-        invalidate_cache(f"lessons:get_lesson:*{lesson_id}*")
-        invalidate_cache(f"tracks:get_tracks:*")
+        await invalidate_cache(f"lessons:get_track_lessons:*{current_lesson.data['track_id']}*")
+        await invalidate_cache(f"lessons:get_lesson:*{lesson_id}*")
+        await invalidate_cache(f"tracks:get_tracks:*")
         
         logger.info(f"Lesson updated: {lesson_id} by {current_user['email']}")
         
@@ -314,9 +314,9 @@ async def delete_lesson(
             )
         
         # Invalidate lessons cache
-        invalidate_cache(f"lessons:get_track_lessons:*{track_id}*")
-        invalidate_cache(f"lessons:get_lesson:*{lesson_id}*")
-        invalidate_cache(f"tracks:get_tracks:*")
+        await invalidate_cache(f"lessons:get_track_lessons:*{track_id}*")
+        await invalidate_cache(f"lessons:get_lesson:*{lesson_id}*")
+        await invalidate_cache(f"tracks:get_tracks:*")
         
         logger.info(f"Lesson soft deleted: {lesson_id} by {current_user['email']}")
         

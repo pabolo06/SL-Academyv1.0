@@ -173,7 +173,6 @@ export default function OccupationalPage() {
   const [successMsg, setSuccessMsg]         = useState<string | null>(null);
 
   const isMounted = useRef(true);
-  useEffect(() => () => { isMounted.current = false; }, []);
 
   function flash(msg: string) {
     setSuccessMsg(msg);
@@ -203,7 +202,11 @@ export default function OccupationalPage() {
   }
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { loadAll(); }, []);
+  useEffect(() => {
+    isMounted.current = true;
+    loadAll();
+    return () => { isMounted.current = false; };
+  }, []);
 
   async function handleFilterChange(f: TaskFilter) {
     setTaskFilter(f);
@@ -236,8 +239,8 @@ export default function OccupationalPage() {
     setError(null);
     try {
       const r = await occupationalApi.runBurnoutScan();
-      flash(`Análise concluída: ${r.doctors_scanned} médicos analisados, ${r.alerts_created} alertas gerados.`);
       await loadAll(taskFilter);
+      flash(`Análise concluída: ${r.doctors_scanned} médicos analisados, ${r.alerts_created} novos alertas gerados.`);
     } catch (e: any) {
       setError(e.message || 'Erro ao executar análise de burnout. Tente novamente.');
     } finally {
@@ -250,8 +253,8 @@ export default function OccupationalPage() {
     setError(null);
     try {
       const r = await occupationalApi.runMicroLearningScan();
-      flash(`Geração concluída: ${r.doctors_checked} médicos verificados, ${r.tasks_created} tarefas criadas.`);
       await loadAll(taskFilter);
+      flash(`Geração concluída: ${r.doctors_checked} médicos verificados, ${r.tasks_created} tarefas criadas.`);
     } catch (e: any) {
       setError(e.message || 'Erro ao gerar tarefas. Tente novamente.');
     } finally {
@@ -443,7 +446,7 @@ export default function OccupationalPage() {
                           <span className="w-2 h-2 rounded-full bg-red-500 flex-shrink-0" />
                           <div className="min-w-0">
                             <p className="text-sm font-medium text-gray-900 dark:text-white truncate">
-                              {alert.profiles?.email || alert.doctor_id}
+                              {alert.profiles?.full_name || alert.doctor_id}
                             </p>
                             <p className="text-xs text-gray-400 dark:text-gray-500">{fmt(alert.created_at)}</p>
                           </div>
@@ -516,7 +519,7 @@ export default function OccupationalPage() {
                           <div className="flex flex-wrap items-center gap-2">
                             <RiskBadge level={alert.risk_level} />
                             <span className="text-sm font-medium text-gray-900 dark:text-white truncate">
-                              {alert.profiles?.email || alert.doctor_id}
+                              {alert.profiles?.full_name || alert.doctor_id}
                             </span>
                           </div>
 
@@ -540,7 +543,7 @@ export default function OccupationalPage() {
                           <button
                             onClick={() => handleAcknowledge(alert.id)}
                             disabled={isAcking}
-                            aria-label={`Reconhecer alerta de ${alert.profiles?.email || alert.doctor_id}`}
+                            aria-label={`Reconhecer alerta de ${alert.profiles?.full_name || alert.doctor_id}`}
                             className="flex-shrink-0 inline-flex items-center gap-1.5 px-3 py-2 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 text-xs font-medium rounded-lg hover:bg-gray-50 dark:hover:bg-gray-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors min-h-[44px]"
                           >
                             {isAcking
@@ -615,7 +618,7 @@ export default function OccupationalPage() {
                   >
                     <div className="min-w-0 space-y-1">
                       <p className="text-sm font-medium text-gray-900 dark:text-white truncate">
-                        {task.profiles?.email || task.doctor_id}
+                        {task.profiles?.full_name || task.doctor_id}
                       </p>
                       <p className="text-xs text-gray-500 dark:text-gray-400">
                         Trilha:{' '}

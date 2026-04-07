@@ -3,7 +3,7 @@
  * Centralized API calls with error handling
  */
 
-import { Track, Lesson, LessonDetail, Question, TestAttemptCreate, TestAttempt, Doubt, DoubtCreate, Indicator, RecommendationRequest, RecommendationResponse, AssistantRequest, AssistantResponse, Schedule, ScheduleSlotCreate, ScheduleSlot, OccupationalAlert, MicroLearningTask, WatcherAlert, ShiftSwapRequest, RosteringChatMessage, RosteringChatResponse, CdssResponse } from '@/types';
+import { Track, Lesson, LessonDetail, Question, TestAttemptCreate, TestAttempt, Doubt, DoubtCreate, Indicator, RecommendationRequest, RecommendationResponse, AssistantRequest, AssistantResponse, Schedule, ScheduleSlotCreate, ScheduleSlot, OccupationalAlert, MicroLearningTask, WatcherAlert, ShiftSwapRequest, RosteringChatMessage, RosteringChatResponse, CdssResponse, User, CreateUserRequest } from '@/types';
 import { API_URL } from './config';
 
 class ApiError extends Error {
@@ -40,6 +40,9 @@ async function fetchApi<T>(
       );
     }
 
+    if (response.status === 204 || response.headers.get('content-length') === '0') {
+      return undefined as T;
+    }
     return response.json();
   } catch (error: any) {
     if (error instanceof ApiError) throw error;
@@ -236,6 +239,7 @@ export const doubtApi = {
 
 // Schedule API
 export const scheduleApi = {
+  getDoctors: () => fetchApi<{ id: string; full_name: string }[]>('/api/schedule/doctors'),
   getSchedule: (weekStart: string) =>
     fetchApi<Schedule>(`/api/schedule?week_start=${weekStart}`),
 
@@ -346,23 +350,61 @@ export const uploadApi = {
 // Occupational Health API
 export const occupationalApi = {
   getAlerts: (acknowledged = false) =>
-    fetchApi<{ alerts: OccupationalAlert[]; count: number }>(
-      `/api/occupational/alerts?acknowledged=${acknowledged}`
+    supabaseOr(
+      async () => {
+        const { data, error } = await supabase
+          .from('burnout_alerts')
+          .select('id, doctor_id, hospital_id, risk_level, triggers, is_acknowledged, created_at, profiles(full_name)')
+          .eq('is_acknowledged', acknowledged)
+          .order('created_at', { ascending: false })
+          .limit(50);
+        if (error) throw new ApiError(500, error.message);
+        return { alerts: (data || []) as unknown as OccupationalAlert[], count: (data || []).length };
+      },
+      () => fetchApi<{ alerts: OccupationalAlert[]; count: number }>(
+        `/api/occupational/alerts?acknowledged=${acknowledged}`
+      )
     ),
+
   acknowledgeAlert: (alertId: string) =>
-    fetchApi<{ status: string; alert_id: string }>(
-      `/api/occupational/alerts/${alertId}/acknowledge`,
-      { method: 'PATCH' }
+    supabaseOr(
+      async () => {
+        const { error } = await supabase
+          .from('burnout_alerts')
+          .update({ is_acknowledged: true })
+          .eq('id', alertId);
+        if (error) throw new ApiError(500, error.message);
+        return { status: 'acknowledged', alert_id: alertId };
+      },
+      () => fetchApi<{ status: string; alert_id: string }>(
+        `/api/occupational/alerts/${alertId}/acknowledge`,
+        { method: 'PATCH' }
+      )
     ),
+
   runBurnoutScan: () =>
     fetchApi<{ status: string; doctors_scanned: number; alerts_created: number }>(
       '/api/occupational/scan/burnout',
       { method: 'POST' }
     ),
+
   getMicroLearning: (taskStatus = 'pending') =>
-    fetchApi<{ tasks: MicroLearningTask[]; count: number }>(
-      `/api/occupational/micro-learning?task_status=${taskStatus}`
+    supabaseOr(
+      async () => {
+        const { data, error } = await supabase
+          .from('micro_learning_tasks')
+          .select('id, doctor_id, track_id, hospital_id, status, due_date, created_at, profiles(full_name), tracks(title)')
+          .eq('status', taskStatus)
+          .order('due_date', { ascending: true })
+          .limit(50);
+        if (error) throw new ApiError(500, error.message);
+        return { tasks: (data || []) as unknown as MicroLearningTask[], count: (data || []).length };
+      },
+      () => fetchApi<{ tasks: MicroLearningTask[]; count: number }>(
+        `/api/occupational/micro-learning?task_status=${taskStatus}`
+      )
     ),
+
   runMicroLearningScan: () =>
     fetchApi<{ status: string; doctors_checked: number; tasks_created: number }>(
       '/api/occupational/scan/micro-learning',
@@ -426,6 +468,47 @@ export const cdssApi = {
     fetchApi<{ embedded: number; errors: number }>('/api/cdss/embed-all', {
       method: 'POST',
     }),
+};
+
+// User Management API
+export const userApi = {
+  // Uses SECURITY DEFINER RPC to join profiles + auth.users (email)
+  getAll: () => supabaseOr(
+    async () => {
+      const { data, error } = await supabase.rpc('get_hospital_users');
+      if (error) throw new ApiError(500, error.message);
+      return (data || []) as User[];
+    },
+    () => fetchApi<User[]>('/api/users')
+  ),
+
+  // Invite via backend (needs service role to call Supabase Admin API)
+  invite: (data: CreateUserRequest) =>
+    fetchApi<{ status: string; user_id: string; email: string }>(
+      '/api/admin/users/invite',
+      { method: 'POST', body: JSON.stringify(data) }
+    ),
+
+  // Update profile fields directly via Supabase JS
+  update: (id: string, data: Partial<Pick<User, 'full_name' | 'role' | 'is_focal_point'>>) =>
+    supabaseOr(
+      async () => {
+        const { error } = await supabase.from('profiles').update(data).eq('id', id);
+        if (error) throw new ApiError(500, error.message);
+        return { status: 'updated' };
+      },
+      () => fetchApi<{ status: string }>(`/api/admin/users/${id}`, { method: 'PATCH', body: JSON.stringify(data) })
+    ),
+
+  // Soft-delete via Supabase JS
+  delete: (id: string) =>
+    supabaseOr(
+      async () => {
+        const { error } = await supabase.from('profiles').update({ deleted_at: new Date().toISOString() }).eq('id', id);
+        if (error) throw new ApiError(500, error.message);
+      },
+      () => fetchApi<void>(`/api/admin/users/${id}`, { method: 'DELETE' })
+    ),
 };
 
 export { ApiError };

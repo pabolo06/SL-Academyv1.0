@@ -56,6 +56,7 @@ class Doubt(DoubtBase):
     status: DoubtStatus
     answer: Optional[str] = None
     answered_by: Optional[UUID] = None
+    answered_by_name: Optional[str] = None
     answered_at: Optional[datetime] = None
     ai_summary: Optional[str] = None
     created_at: datetime

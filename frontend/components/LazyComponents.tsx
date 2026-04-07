@@ -21,16 +21,6 @@ export const VideoPlayer = dynamic(() => import('./VideoPlayer').then(mod => ({ 
   ssr: false,
 });
 
-export const IndicatorLineChart = dynamic(() => import('./IndicatorLineChart').then(mod => ({ default: mod.IndicatorLineChart })), {
-  loading: LoadingFallback,
-  ssr: false,
-});
-
-export const IndicatorBarChart = dynamic(() => import('./IndicatorBarChart').then(mod => ({ default: mod.IndicatorBarChart })), {
-  loading: LoadingFallback,
-  ssr: false,
-});
-
 export const ImageUpload = dynamic(() => import('./ImageUpload').then(mod => ({ default: mod.ImageUpload })), {
   loading: LoadingFallback,
   ssr: false,

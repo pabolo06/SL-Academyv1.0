@@ -119,6 +119,25 @@ def get_week_start(date_obj: date) -> date:
     return date_obj - timedelta(days=weekday)
 
 
+@router.get("/doctors")
+async def get_hospital_doctors(
+    current_user: dict = Depends(get_current_user),
+    db: Client = Depends(get_db),
+):
+    """List all active doctors in the current user's hospital"""
+    try:
+        response = db.table("profiles").select("id, full_name").eq(
+            "hospital_id", current_user["hospital_id"]
+        ).eq("role", "doctor").is_("deleted_at", "null").order("full_name").execute()
+        return response.data or []
+    except Exception as e:
+        logger.error(f"Error fetching hospital doctors: {str(e)}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to fetch doctors",
+        )
+
+
 @router.get("", response_model=ScheduleResponse)
 async def get_schedule(
     week_start: str,  # YYYY-MM-DD
@@ -136,7 +155,7 @@ async def get_schedule(
 
         # Fetch existing schedule (list query — avoids single()/maybe_single() 406 edge cases)
         select_resp = db.table("schedules").select(
-            "*, schedule_slots(id, doctor_id, slot_date, shift, notes, created_at)"
+            "*, schedule_slots(id, schedule_id, doctor_id, slot_date, shift, notes, created_at)"
         ).eq("hospital_id", current_user["hospital_id"]).eq(
             "week_start", week_monday.isoformat()
         ).limit(1).execute()
@@ -155,7 +174,7 @@ async def get_schedule(
 
             # Fetch the newly created schedule (with slots relation)
             fetch_resp = db.table("schedules").select(
-                "*, schedule_slots(id, doctor_id, slot_date, shift, notes, created_at)"
+                "*, schedule_slots(id, schedule_id, doctor_id, slot_date, shift, notes, created_at)"
             ).eq("hospital_id", current_user["hospital_id"]).eq(
                 "week_start", week_monday.isoformat()
             ).limit(1).execute()
@@ -165,13 +184,13 @@ async def get_schedule(
                 raise ValueError("Schedule INSERT succeeded but SELECT returned nothing")
             schedule = created[0]
 
-        # Enrich slots with doctor emails
+        # Enrich slots with doctor names
         if schedule.get("schedule_slots"):
             doctor_ids = [slot["doctor_id"] for slot in schedule["schedule_slots"]]
-            doctors_response = db.table("profiles").select("id, email").in_(
+            doctors_response = db.table("profiles").select("id, full_name").in_(
                 "id", doctor_ids
             ).execute()
-            doctor_map = {doc["id"]: doc["email"] for doc in doctors_response.data}
+            doctor_map = {doc["id"]: doc["full_name"] for doc in (doctors_response.data or [])}
 
             for slot in schedule["schedule_slots"]:
                 slot["doctor_email"] = doctor_map.get(slot["doctor_id"], "")
@@ -233,8 +252,12 @@ async def add_schedule_slot(
         )
     # ──────────────────────────────────────────────────────────────────────────
 
+    # Helper to fetch doctor name once
+    def _get_doctor_name(doctor_id: str) -> str:
+        resp = db.table("profiles").select("full_name").eq("id", doctor_id).single().execute()
+        return resp.data.get("full_name", "") if resp.data else ""
+
     try:
-        # Insert slot
         insert_response = db.table("schedule_slots").insert({
             "schedule_id": str(schedule_id),
             "doctor_id": str(slot.doctor_id),
@@ -243,34 +266,37 @@ async def add_schedule_slot(
             "notes": slot.notes,
         }).execute()
 
-        if insert_response.data:
-            slot_data = insert_response.data[0]
-
-            # Get doctor email
-            doctor_response = db.table("profiles").select("email").eq(
-                "id", str(slot.doctor_id)
-            ).single().execute()
-
-            slot_data["doctor_email"] = doctor_response.data.get("email", "")
-
-            logger.info(
-                f"Added doctor {slot.doctor_id} to schedule {schedule_id} "
-                f"for {slot.slot_date} ({slot.shift})"
-            )
-            return slot_data
-        else:
+        if not insert_response.data:
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail="Failed to create slot",
             )
 
+        slot_data = insert_response.data[0]
+        slot_data["doctor_email"] = _get_doctor_name(str(slot.doctor_id))
+        logger.info(f"Added doctor {slot.doctor_id} to schedule {schedule_id} for {slot.slot_date} ({slot.shift})")
+        return slot_data
+
+    except HTTPException:
+        raise
     except Exception as e:
-        logger.error(f"Error adding schedule slot: {str(e)}")
         if "duplicate key" in str(e).lower():
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Doctor already scheduled for this shift",
-            )
+            # Idempotent: slot already exists — return the existing record
+            existing = db.table("schedule_slots").select(
+                "id, schedule_id, doctor_id, slot_date, shift, notes, created_at"
+            ).eq("schedule_id", str(schedule_id)).eq(
+                "doctor_id", str(slot.doctor_id)
+            ).eq("slot_date", slot.slot_date.isoformat()).eq(
+                "shift", slot.shift
+            ).limit(1).execute()
+
+            if existing.data:
+                slot_data = existing.data[0]
+                slot_data["doctor_email"] = _get_doctor_name(str(slot.doctor_id))
+                logger.info(f"Slot already existed — returned existing for {slot.doctor_id} on {slot.slot_date} ({slot.shift})")
+                return slot_data
+
+        logger.error(f"Error adding schedule slot: {str(e)}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to add slot",
@@ -295,17 +321,20 @@ async def remove_schedule_slot(
     # Verify slot belongs to user's hospital
     slot_response = db.table("schedule_slots").select(
         "schedule_id"
-    ).eq("id", str(slot_id)).single().execute()
+    ).eq("id", str(slot_id)).limit(1).execute()
 
-    if not slot_response.data:
-        raise HTTPException(status_code=404, detail="Slot not found")
+    rows = slot_response.data or []
+    if not rows:
+        # Slot already deleted — treat as success (idempotent)
+        return
 
-    schedule_id = slot_response.data["schedule_id"]
+    schedule_id = rows[0]["schedule_id"]
     schedule_response = db.table("schedules").select("hospital_id").eq(
         "id", schedule_id
-    ).single().execute()
+    ).limit(1).execute()
 
-    if schedule_response.data["hospital_id"] != current_user["hospital_id"]:
+    sched_rows = schedule_response.data or []
+    if not sched_rows or sched_rows[0]["hospital_id"] != current_user["hospital_id"]:
         raise HTTPException(status_code=403, detail="Access denied")
 
     try:
@@ -351,32 +380,28 @@ async def publish_schedule(
         if schedule_data["hospital_id"] != current_user["hospital_id"]:
             raise HTTPException(status_code=403, detail="Access denied")
 
-        # Guard: prevent re-publishing an already-published schedule
-        if schedule_data.get("status") == "published":
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Escala já está publicada.",
-            )
-
-        update_response = db.table("schedules").update({
+        db.table("schedules").update({
             "status": "published"
-        }).eq("id", str(schedule_id)).select(
-            "*, schedule_slots(id, doctor_id, slot_date, shift, notes, created_at)"
-        ).limit(1).execute()
+        }).eq("id", str(schedule_id)).execute()
 
-        updated_rows = update_response.data or []
+        # Fetch updated schedule with slots (UPDATE + nested select not supported together)
+        fetch_resp = db.table("schedules").select(
+            "*, schedule_slots(id, schedule_id, doctor_id, slot_date, shift, notes, created_at)"
+        ).eq("id", str(schedule_id)).limit(1).execute()
+
+        updated_rows = fetch_resp.data or []
         if not updated_rows:
             raise HTTPException(status_code=404, detail="Schedule not found after update")
 
         schedule = updated_rows[0]
 
-        # Enrich slots with doctor emails
+        # Enrich slots with doctor names
         if schedule.get("schedule_slots"):
             doctor_ids = [slot["doctor_id"] for slot in schedule["schedule_slots"]]
-            doctors_response = db.table("profiles").select("id, email").in_(
+            doctors_response = db.table("profiles").select("id, full_name").in_(
                 "id", doctor_ids
             ).execute()
-            doctor_map = {doc["id"]: doc["email"] for doc in (doctors_response.data or [])}
+            doctor_map = {doc["id"]: doc["full_name"] for doc in (doctors_response.data or [])}
 
             for slot in schedule["schedule_slots"]:
                 slot["doctor_email"] = doctor_map.get(slot["doctor_id"], "")
@@ -481,9 +506,13 @@ async def get_my_shifts(
         ).execute()
 
         if response.data:
-            # Enrich with doctor email (which is current user's email)
+            # Enrich with doctor name
+            profile_resp = db.table("profiles").select("full_name").eq(
+                "id", current_user["user_id"]
+            ).single().execute()
+            doctor_name = profile_resp.data.get("full_name", "") if profile_resp.data else ""
             for slot in response.data:
-                slot["doctor_email"] = current_user["email"]
+                slot["doctor_email"] = doctor_name
 
             logger.info(f"Retrieved {len(response.data)} shifts for doctor {current_user['user_id']}")
             return response.data

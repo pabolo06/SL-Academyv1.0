@@ -226,7 +226,7 @@ export default function WatcherPage() {
             <div className="text-center py-16 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg">
               <Rss size={40} className="text-gray-300 dark:text-gray-600 mx-auto mb-3" />
               <p className="text-gray-500 dark:text-gray-400 font-medium">Nenhum alerta clínico encontrado</p>
-              <p className="text-gray-400 dark:text-gray-500 text-sm mt-1">Use "Verificar Atualizações" para monitorar protocolos</p>
+              <p className="text-gray-400 dark:text-gray-500 text-sm mt-1">Use &quot;Verificar Atualizações&quot; para monitorar protocolos</p>
             </div>
           ) : (
             alerts.map(alert => (

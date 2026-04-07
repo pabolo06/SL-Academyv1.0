@@ -18,7 +18,9 @@ const securityHeaders = [
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
       "font-src 'self' https://fonts.gstatic.com",
       `img-src 'self' data: blob: https://${SUPABASE_HOST} https://i.ytimg.com`,
-      `connect-src 'self' https://${SUPABASE_HOST} ${RAILWAY_URL} wss://${SUPABASE_HOST}`,
+      process.env.NODE_ENV === 'development'
+        ? `connect-src 'self' http://localhost:8000 https://${SUPABASE_HOST} ${RAILWAY_URL} wss://${SUPABASE_HOST}`
+        : `connect-src 'self' https://${SUPABASE_HOST} ${RAILWAY_URL} wss://${SUPABASE_HOST}`,
       "frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com",
       "frame-ancestors 'none'",
     ].join('; '),
