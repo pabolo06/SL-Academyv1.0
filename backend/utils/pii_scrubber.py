@@ -1,7 +1,7 @@
 """
 SL Academy Platform - PII Scrubber (Data Anonymization)
 Lightweight regex-based utility that masks Personally Identifiable Information
-before text is sent to external LLMs (OpenAI).
+before text is sent to external LLMs (Groq / OpenAI).
 
 Masked patterns:
   - CPFs:       123.456.789-00 or 12345678900

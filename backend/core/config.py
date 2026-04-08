@@ -42,8 +42,9 @@ class Settings(BaseSettings):
     # Session Configuration
     session_secret_key: str = Field(default="temporary_secret_key_change_me_in_production_32_chars", env="SESSION_SECRET_KEY")
 
-    # AI Configuration (OpenAI) — disabled, set when re-enabling
+    # AI Configuration — OpenAI (embeddings/RAG) + Groq (LLM completions)
     openai_api_key: str = Field(default="", env="OPENAI_API_KEY")
+    groq_api_key: str = Field(default="", env="GROQ_API_KEY")
 
     @validator("session_secret_key")
     def validate_session_secret(cls, v):
@@ -65,7 +66,7 @@ class Settings(BaseSettings):
             raise ValueError("SUPABASE_URL must start with https://")
         return v
 
-    ai_model: str = Field(default="gpt-4-turbo-preview", env="AI_MODEL")
+    ai_model: str = Field(default="llama-3.3-70b-versatile", env="AI_MODEL")
     
     # Rate Limiting
     rate_limit_enabled: bool = Field(default=True, env="RATE_LIMIT_ENABLED")

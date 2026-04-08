@@ -168,7 +168,7 @@ async def embed_all_lessons(
     The task runs in background with a 10-minute time limit.
     """
     # Check if CDSS is enabled before wasting a Celery slot
-    if not cdss_service.is_enabled:
+    if not cdss_service.embeddings_enabled:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="CDSS not configured: OPENAI_API_KEY is not set.",

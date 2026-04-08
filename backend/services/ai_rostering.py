@@ -1,6 +1,6 @@
 """
 SL Academy Platform - AI Rostering Service (Phase 3)
-Intelligent shift management via OpenAI function calling.
+Intelligent shift management via Groq function calling (llama-3.3-70b-versatile).
 
 Pattern (OpenCDSS / Hospital-Roster-Agent inspired):
   1. Doctor sends a natural-language message ("I want to swap my Friday shift with Dr. Ana")
@@ -48,7 +48,7 @@ Regras obrigatórias:
 5. Se não encontrar o médico ou o plantão, informe claramente em vez de inventar dados.
 6. Seja direto, educado e profissional. Respostas curtas e claras."""
 
-# ── OpenAI Tool definitions (JSON Schema) ─────────────────────────────────────
+# ── Tool definitions (JSON Schema — Groq function calling) ────────────────────
 
 _TOOLS: list[dict] = [
     {
@@ -429,7 +429,7 @@ class RosteringTools:
 
 class AIRosteringService:
     """
-    Orchestrates the OpenAI function calling loop for roster management.
+    Orchestrates the Groq function calling loop for roster management.
 
     Single-session pattern: messages are passed in from the route layer
     (stateless backend — session history lives in the frontend or Redis).
@@ -440,12 +440,12 @@ class AIRosteringService:
 
     @property
     def is_enabled(self) -> bool:
-        return bool(settings.openai_api_key)
+        return bool(settings.groq_api_key)
 
     def _get_client(self):
         if self._client is None:
-            from openai import AsyncOpenAI
-            self._client = AsyncOpenAI(api_key=settings.openai_api_key)
+            from groq import AsyncGroq
+            self._client = AsyncGroq(api_key=settings.groq_api_key)
         return self._client
 
     async def chat(
@@ -502,12 +502,12 @@ class AIRosteringService:
         # ── Function calling loop (max 5 iterations to prevent runaway) ────────
         for _iteration in range(5):
             try:
-                response = await self._call_openai(
+                response = await self._call_groq(
                     client, full_messages, _TOOLS
                 )
             except Exception as exc:
                 logger.error(
-                    "AI Rostering OpenAI call failed after retries",
+                    "AI Rostering Groq call failed after retries",
                     extra={"hospital_id": hospital_id, "error": str(exc)},
                 )
                 return {
@@ -522,7 +522,7 @@ class AIRosteringService:
             usage = getattr(response, "usage", None)
             if usage:
                 logger.info(
-                    "AI Rostering OpenAI call",
+                    "AI Rostering Groq call",
                     extra={
                         "hospital_id": hospital_id,
                         "prompt_tokens": usage.prompt_tokens,
@@ -572,7 +572,7 @@ class AIRosteringService:
             "swap_created": swap_created,
         }
 
-    # ── Tenacity-wrapped OpenAI call ───────────────────────────────────────────
+    # ── Tenacity-wrapped Groq call ────────────────────────────────────────────
 
     @staticmethod
     @retry(
@@ -581,8 +581,8 @@ class AIRosteringService:
         retry=retry_if_exception_type(Exception),
         reraise=True,
     )
-    async def _call_openai(client, messages, tools):
-        """Single OpenAI chat completion call with exponential-backoff retry."""
+    async def _call_groq(client, messages, tools):
+        """Single Groq chat completion call with exponential-backoff retry."""
         return await client.chat.completions.create(
             model=settings.ai_model,
             messages=messages,

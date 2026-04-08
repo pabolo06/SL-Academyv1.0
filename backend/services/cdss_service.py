@@ -78,13 +78,18 @@ class CDSSService:
     """
 
     def __init__(self) -> None:
-        self._openai_client = None  # lazy init — avoids import errors at startup
+        self._openai_client = None  # lazy — embeddings (text-embedding-3-small)
+        self._groq_client = None    # lazy — LLM completions (llama-3.3-70b-versatile)
 
     # ── Public API ─────────────────────────────────────────────────────────────
 
     @property
     def is_enabled(self) -> bool:
-        """True only when OpenAI key is present. Gate for all live operations."""
+        """True when both OpenAI (embeddings) and Groq (LLM) keys are present."""
+        return bool(settings.openai_api_key) and bool(settings.groq_api_key)
+
+    @property
+    def embeddings_enabled(self) -> bool:
         return bool(settings.openai_api_key)
 
     async def embed_lesson(self, lesson_id: str) -> dict:
@@ -96,7 +101,7 @@ class CDSSService:
 
         Returns: {"lesson_id": str, "status": "embedded" | "disabled" | "error"}
         """
-        if not self.is_enabled:
+        if not self.embeddings_enabled:
             return {"lesson_id": lesson_id, "status": "disabled",
                     "message": "CDSS not configured: OPENAI_API_KEY is not set."}
 
@@ -131,7 +136,7 @@ class CDSSService:
         Embed all non-deleted lessons for a hospital that don't yet have embeddings.
         Returns a summary of results.
         """
-        if not self.is_enabled:
+        if not self.embeddings_enabled:
             return {"status": "disabled", "message": "OPENAI_API_KEY is not set."}
 
         db = Database.get_client()
@@ -289,14 +294,21 @@ class CDSSService:
 
     # ── Private helpers ────────────────────────────────────────────────────────
 
-    def _get_client(self):
-        """Lazy-init OpenAI async client."""
+    def _get_openai_client(self):
+        """Lazy-init OpenAI async client (embeddings only)."""
         if self._openai_client is None:
-            from openai import AsyncOpenAI  # imported here to avoid startup errors
+            from openai import AsyncOpenAI
             self._openai_client = AsyncOpenAI(api_key=settings.openai_api_key)
         return self._openai_client
 
-    # ── Tenacity-wrapped OpenAI calls ──────────────────────────────────────
+    def _get_groq_client(self):
+        """Lazy-init Groq async client (LLM completions only)."""
+        if self._groq_client is None:
+            from groq import AsyncGroq
+            self._groq_client = AsyncGroq(api_key=settings.groq_api_key)
+        return self._groq_client
+
+    # ── Tenacity-wrapped AI calls ──────────────────────────────────────────
 
     @retry(
         stop=stop_after_attempt(3),
@@ -305,10 +317,10 @@ class CDSSService:
         reraise=True,
     )
     async def _embed_text(self, text: str) -> list[float]:
-        """Call OpenAI text-embedding-3-small and return the vector (with retry)."""
-        client = self._get_client()
+        """OpenAI text-embedding-3-small → 1536-dim vector (with retry)."""
+        client = self._get_openai_client()
         response = await client.embeddings.create(
-            input=text[:8000],  # token limit safety guard
+            input=text[:8000],
             model="text-embedding-3-small",
         )
         return response.data[0].embedding
@@ -331,7 +343,7 @@ class CDSSService:
         system prompt and the current question so the LLM maintains clinical
         context across a multi-turn conversation.
         """
-        client = self._get_client()
+        client = self._get_groq_client()
 
         if not context_lessons:
             context_block = "Nenhum protocolo interno relevante foi encontrado para esta consulta."
