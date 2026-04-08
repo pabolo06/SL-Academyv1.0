@@ -54,20 +54,15 @@ class AIService:
             return self._fallback_recommendations(available_lessons)
 
         try:
-            lessons_list = "
-".join(
-                f"- id={l['id']} title={l.get('title', '')} "
+            lessons_list = "\n".join(
+                f"- id={l['id']} title={l.get('title', '')}"
                 for l in available_lessons[:20]
             )
             prompt = (
-                f"A doctor completed lesson \"{lesson_title}\". "
+                f"A doctor completed lesson '{lesson_title}'. "
                 f"Pre-test: {pre_test_score:.0f}%, post-test: {post_test_score:.0f}%. "
-                f"Available lessons:
-{lessons_list}
-
-"
-                "Return a JSON array of exactly 3 objects: "
-                "['{\"lesson_id\": \"...\"', \"reason\": \"...\"}']. "
+                f"Available lessons:\n{lessons_list}\n\n"
+                "Return a JSON array of exactly 3 objects with keys lesson_id and reason. "
                 "Reason must be in Portuguese, max 20 words. Respond ONLY with the JSON array."
             )
 
