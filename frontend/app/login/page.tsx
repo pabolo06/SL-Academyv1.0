@@ -101,8 +101,9 @@ function LoginPageContent() {
           setApiError(error.message === 'Invalid login credentials' ? 'Email ou senha incorretos' : error.message);
           return;
         }
-        const { data: profile } = await supabase.from('profiles').select('role').eq('id', data.user.id).single();
-        router.push(profile?.role === 'manager' ? '/manager/dashboard' : '/dashboard');
+        // role is embedded in the JWT user_metadata — no extra DB round-trip needed
+        const role = data.user.user_metadata?.role as string | undefined;
+        router.push(role === 'manager' ? '/manager/dashboard' : '/dashboard');
         return;
       }
       setApiError('Supabase não configurado.');
