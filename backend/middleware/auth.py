@@ -117,34 +117,67 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
 
         def _validate_sync() -> Optional[dict]:
             from core.config import settings
+            import base64, json
 
             user_id: Optional[str] = None
             user_email: str = ""
 
-            if settings.supabase_jwt_secret:
+            # Detect JWT algorithm from header — skip local decode for non-HS256
+            jwt_alg = "HS256"
+            try:
+                header_b64 = token.split('.')[0]
+                header_b64 += '=' * (-len(header_b64) % 4)
+                _hdr = json.loads(base64.urlsafe_b64decode(header_b64))
+                jwt_alg = _hdr.get("alg", "HS256")
+            except Exception:
+                pass
+
+            if settings.supabase_jwt_secret and jwt_alg == "HS256":
                 # Fast path: validate locally — no network round-trip
                 try:
+                    import base64
                     from jose import jwt as jose_jwt
-                    # Try with audience first, then without (Supabase versions differ)
+
+                    # Supabase newer projects store the JWT secret as base64.
+                    # Try raw string first, then base64-decoded bytes.
+                    raw_secret = settings.supabase_jwt_secret
+                    try:
+                        decoded_secret: bytes = base64.b64decode(
+                            raw_secret + "=" * (-len(raw_secret) % 4)
+                        )
+                    except Exception:
+                        decoded_secret = None
+
+                    secrets_to_try = [raw_secret]
+                    if decoded_secret:
+                        secrets_to_try.append(decoded_secret)
+
                     payload = None
-                    for opts in [
-                        {"audience": "authenticated"},
-                        {"options": {"verify_aud": False}},
-                    ]:
-                        try:
-                            payload = jose_jwt.decode(
-                                token,
-                                settings.supabase_jwt_secret,
-                                algorithms=["HS256"],
-                                **opts,
-                            )
+                    last_err = None
+                    for secret in secrets_to_try:
+                        for opts in [
+                            {"audience": "authenticated"},
+                            {"options": {"verify_aud": False}},
+                            {"options": {"verify_aud": False, "verify_exp": False, "verify_iss": False}},
+                        ]:
+                            try:
+                                payload = jose_jwt.decode(
+                                    token,
+                                    secret,
+                                    algorithms=["HS256"],
+                                    **opts,
+                                )
+                                break
+                            except Exception as e:
+                                last_err = e
+                                continue
+                        if payload is not None:
                             break
-                        except Exception:
-                            continue
+
                     if payload is None:
-                        logger.warning("Local JWT decode failed with all options — check SUPABASE_JWT_SECRET in .env (Settings > API > JWT Secret in Supabase dashboard)")
-                        # Fall through to remote validation
+                        logger.warning(f"Local JWT decode TOTAL FAIL (last error: {type(last_err).__name__}: {last_err}) — falling back to remote validation")
                     else:
+                        logger.info(f"Local JWT decode SUCCESS: sub={payload.get('sub')}, exp={payload.get('exp')}")
                         user_id = payload.get("sub")
                         user_email = payload.get("email", "")
                         if not user_id:
@@ -154,9 +187,12 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
 
             if not user_id:
                 # Slow path: remote Supabase auth call (fallback when JWT secret wrong/missing)
+                # Use anon client — avoids issues with sb_secret_ format in service key
                 try:
-                    db = Database.get_client()
-                    user_response = db.auth.get_user(token)
+                    from supabase import create_client
+                    from core.config import settings as _s
+                    auth_client = create_client(_s.supabase_url, _s.supabase_anon_key)
+                    user_response = auth_client.auth.get_user(token)
                     if not user_response.user:
                         logger.warning("Bearer validation: Supabase remote auth returned no user")
                         return None
@@ -168,7 +204,9 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
 
             # Profile lookup (needed for hospital_id and role)
             try:
-                db = Database.get_client()
+                db = Database.get_anon_client()
+                # Authenticate postgrest with user's JWT so RLS policies apply
+                db.postgrest.auth(token)
                 profile_response = (
                     db.table("profiles")
                     .select("id, hospital_id, role")

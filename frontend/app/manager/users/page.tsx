@@ -11,7 +11,7 @@ export default function UserManagementPage() {
 
   return (
     <DashboardLayout requiredRole="manager">
-      <div className="max-w-7xl mx-auto space-y-8 pb-24">
+      <div className="max-w-7xl mx-auto space-y-6 pb-24">
         {/* Header */}
         <motion.div
           initial={{ opacity: 0, y: -20 }}
@@ -25,7 +25,7 @@ export default function UserManagementPage() {
               Gestão de Recursos Humanos
             </span>
           </div>
-          <h1 className="text-4xl md:text-5xl font-black text-[#041329] dark:text-white tracking-tighter">
+          <h1 className="text-3xl md:text-5xl font-black text-[#041329] dark:text-white tracking-tighter">
             Gerenciar <span className="text-[#00dce5]">Utilizadores.</span>
           </h1>
           <p className="text-base font-semibold text-[#76849f] dark:text-[#b9c7e4] mt-2">

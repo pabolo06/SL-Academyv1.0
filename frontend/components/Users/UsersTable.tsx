@@ -485,7 +485,7 @@ export function UsersTable({ refreshKey = 0, onRefresh }: UsersTableProps) {
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.4, delay: 0.1 }}
-        className="bg-white dark:bg-[#0d1c32] rounded-[2.5rem] p-8 lg:p-10 border border-transparent dark:border-[#00dce5]/20 hover:border-[#00dce5]/30 transition-all"
+        className="bg-white dark:bg-[#0d1c32] rounded-[2rem] md:rounded-[2.5rem] p-4 sm:p-8 lg:p-10 border border-transparent dark:border-[#00dce5]/20 hover:border-[#00dce5]/30 transition-all"
       >
         {/* Header */}
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-7">
@@ -556,25 +556,25 @@ export function UsersTable({ refreshKey = 0, onRefresh }: UsersTableProps) {
                 <tr>
                   <th
                     onClick={() => handleSort('full_name')}
-                    className="px-5 py-3.5 text-left text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide cursor-pointer hover:text-[#00dce5] transition-colors"
+                    className="px-3 sm:px-5 py-3.5 text-left text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide cursor-pointer hover:text-[#00dce5] transition-colors"
                   >
                     Utilizador <SortIcon field="full_name" />
                   </th>
-                  <th className="px-5 py-3.5 text-left text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide">
+                  <th className="hidden sm:table-cell px-5 py-3.5 text-left text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide">
                     Email
                   </th>
                   <th
                     onClick={() => handleSort('role')}
-                    className="px-5 py-3.5 text-left text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide cursor-pointer hover:text-[#00dce5] transition-colors"
+                    className="px-3 sm:px-5 py-3.5 text-left text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide cursor-pointer hover:text-[#00dce5] transition-colors"
                   >
                     Papel <SortIcon field="role" />
                   </th>
-                  <th className="px-5 py-3.5 text-left text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide">
+                  <th className="hidden md:table-cell px-5 py-3.5 text-left text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide">
                     Ponto Focal
                   </th>
                   <th
                     onClick={() => handleSort('created_at')}
-                    className="px-5 py-3.5 text-left text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide cursor-pointer hover:text-[#00dce5] transition-colors"
+                    className="hidden md:table-cell px-5 py-3.5 text-left text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide cursor-pointer hover:text-[#00dce5] transition-colors"
                   >
                     Membro desde <SortIcon field="created_at" />
                   </th>
@@ -593,8 +593,8 @@ export function UsersTable({ refreshKey = 0, onRefresh }: UsersTableProps) {
                     className="border-t border-gray-100 dark:border-[#1a3a4f] hover:bg-[#f7f9fb] dark:hover:bg-[#0a1622] transition-colors"
                   >
                     {/* Name */}
-                    <td className="px-5 py-4">
-                      <div className="flex items-center gap-3">
+                    <td className="px-3 sm:px-5 py-3 sm:py-4">
+                      <div className="flex items-center gap-2 sm:gap-3">
                         <div className="w-8 h-8 rounded-full bg-[#00dce5]/15 flex items-center justify-center text-[#00dce5] text-xs font-bold flex-shrink-0">
                           {initials(u.full_name)}
                         </div>
@@ -602,23 +602,23 @@ export function UsersTable({ refreshKey = 0, onRefresh }: UsersTableProps) {
                       </div>
                     </td>
                     {/* Email */}
-                    <td className="px-5 py-4 text-sm text-[#76849f] dark:text-[#b9c7e4]">{u.email}</td>
+                    <td className="hidden sm:table-cell px-5 py-4 text-sm text-[#76849f] dark:text-[#b9c7e4]">{u.email}</td>
                     {/* Role */}
-                    <td className="px-5 py-4">
+                    <td className="px-3 sm:px-5 py-4">
                       <span className={`inline-block px-2.5 py-1 rounded-full text-xs font-semibold ${roleBadge(u.role)}`}>
                         {roleLabel(u.role)}
                       </span>
                     </td>
                     {/* Focal */}
-                    <td className="px-5 py-4">
+                    <td className="hidden md:table-cell px-5 py-4">
                       {u.is_focal_point
                         ? <Star size={16} className="text-amber-400 fill-amber-400" />
                         : <span className="text-[#76849f] dark:text-[#1a3a4f] text-lg">—</span>}
                     </td>
                     {/* Date */}
-                    <td className="px-5 py-4 text-sm text-[#76849f] dark:text-[#b9c7e4]">{fmtDate(u.created_at)}</td>
+                    <td className="hidden md:table-cell px-5 py-4 text-sm text-[#76849f] dark:text-[#b9c7e4]">{fmtDate(u.created_at)}</td>
                     {/* Actions */}
-                    <td className="px-5 py-4">
+                    <td className="px-2 sm:px-5 py-3 sm:py-4">
                       <div className="flex items-center justify-end gap-1.5">
                         <button
                           onClick={() => setModal({ type: 'activity', user: u })}

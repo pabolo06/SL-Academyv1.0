@@ -107,7 +107,7 @@ export default function SchedulePage() {
             </p>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 flex-wrap">
             <button
               onClick={loadSchedule}
               disabled={isLoading}

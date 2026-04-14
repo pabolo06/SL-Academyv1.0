@@ -506,10 +506,10 @@ export default function KanbanBoard({
       onDragOver={handleDragOver}
       onDragEnd={handleDragEnd}
     >
-      <div className="flex gap-6 min-h-0">
+      <div className="flex flex-col lg:flex-row gap-4 lg:gap-6">
 
         {/* ── Sidebar: doctors ─────────────────────────────────────────────── */}
-        <div className="w-56 flex-shrink-0 flex flex-col gap-4">
+        <div className="w-full lg:w-56 lg:flex-shrink-0 flex flex-col gap-4">
 
           {/* Week nav */}
           <div className="bg-[#0d1c32] border border-white/5 rounded-2xl p-4 space-y-3">
@@ -536,7 +536,7 @@ export default function KanbanBoard({
           </div>
 
           {/* Doctor pool */}
-          <div className="bg-[#0d1c32] border border-white/5 rounded-2xl p-4 flex flex-col gap-3 flex-1 min-h-0">
+          <div className="bg-[#0d1c32] border border-white/5 rounded-2xl p-4 flex flex-col gap-3 lg:flex-1 lg:min-h-0">
             <div className="flex items-center justify-between">
               <p className="text-[9px] font-black text-white/30 uppercase tracking-[0.3em]">Médicos</p>
               <span className="text-[9px] font-black text-white/20">{doctors.length}</span>
@@ -547,7 +547,7 @@ export default function KanbanBoard({
               placeholder="Buscar..."
               className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-lg text-[11px] font-medium text-white placeholder:text-white/20 focus:outline-none focus:border-[#E9C349]/40"
             />
-            <div className="space-y-1.5 overflow-y-auto flex-1">
+            <div className="space-y-1.5 overflow-y-auto lg:flex-1 max-h-36 lg:max-h-none">
               {filteredDoctors.length === 0 ? (
                 <p className="text-[10px] text-white/20 text-center py-4">Nenhum médico encontrado</p>
               ) : (

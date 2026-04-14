@@ -347,39 +347,17 @@ export const uploadApi = {
   },
 };
 
-// Occupational Health API
+// Occupational Health API — always via backend (RLS subquery chain is too slow client-side)
 export const occupationalApi = {
   getAlerts: (acknowledged = false) =>
-    supabaseOr(
-      async () => {
-        const { data, error } = await supabase
-          .from('burnout_alerts')
-          .select('id, doctor_id, hospital_id, risk_level, triggers, is_acknowledged, created_at, profiles(full_name)')
-          .eq('is_acknowledged', acknowledged)
-          .order('created_at', { ascending: false })
-          .limit(50);
-        if (error) throw new ApiError(500, error.message);
-        return { alerts: (data || []) as unknown as OccupationalAlert[], count: (data || []).length };
-      },
-      () => fetchApi<{ alerts: OccupationalAlert[]; count: number }>(
-        `/api/occupational/alerts?acknowledged=${acknowledged}`
-      )
+    fetchApi<{ alerts: OccupationalAlert[]; count: number }>(
+      `/api/occupational/alerts?acknowledged=${acknowledged}`
     ),
 
   acknowledgeAlert: (alertId: string) =>
-    supabaseOr(
-      async () => {
-        const { error } = await supabase
-          .from('burnout_alerts')
-          .update({ is_acknowledged: true })
-          .eq('id', alertId);
-        if (error) throw new ApiError(500, error.message);
-        return { status: 'acknowledged', alert_id: alertId };
-      },
-      () => fetchApi<{ status: string; alert_id: string }>(
-        `/api/occupational/alerts/${alertId}/acknowledge`,
-        { method: 'PATCH' }
-      )
+    fetchApi<{ status: string; alert_id: string }>(
+      `/api/occupational/alerts/${alertId}/acknowledge`,
+      { method: 'PATCH' }
     ),
 
   runBurnoutScan: () =>
@@ -389,20 +367,8 @@ export const occupationalApi = {
     ),
 
   getMicroLearning: (taskStatus = 'pending') =>
-    supabaseOr(
-      async () => {
-        const { data, error } = await supabase
-          .from('micro_learning_tasks')
-          .select('id, doctor_id, track_id, hospital_id, status, due_date, created_at, profiles(full_name), tracks(title)')
-          .eq('status', taskStatus)
-          .order('due_date', { ascending: true })
-          .limit(50);
-        if (error) throw new ApiError(500, error.message);
-        return { tasks: (data || []) as unknown as MicroLearningTask[], count: (data || []).length };
-      },
-      () => fetchApi<{ tasks: MicroLearningTask[]; count: number }>(
-        `/api/occupational/micro-learning?task_status=${taskStatus}`
-      )
+    fetchApi<{ tasks: MicroLearningTask[]; count: number }>(
+      `/api/occupational/micro-learning?task_status=${taskStatus}`
     ),
 
   runMicroLearningScan: () =>

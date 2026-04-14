@@ -120,7 +120,7 @@ def _get_secrets_from_env() -> Dict[str, Any]:
     ]
     
     optional_secrets = [
-        'OPENAI_API_KEY',
+        'GROQ_API_KEY',
         'SENTRY_DSN',
         'SLACK_WEBHOOK_URL',
         'EMAIL_SMTP_HOST',

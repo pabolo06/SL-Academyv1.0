@@ -95,7 +95,7 @@ export default function ShiftsPage() {
       <div className="max-w-7xl mx-auto pb-24">
 
         {/* Tactical Header */}
-        <div className="mb-12 flex flex-col xl:flex-row xl:items-end justify-between gap-8">
+        <div className="mb-6 md:mb-12 flex flex-col xl:flex-row xl:items-end justify-between gap-4 md:gap-8">
           <motion.div
             initial={{ opacity: 0, x: -20 }}
             animate={{ opacity: 1, x: 0 }}
@@ -162,7 +162,7 @@ export default function ShiftsPage() {
             exit={{ opacity: 0, height: 0 }}
             className="mb-12 bg-white dark:bg-[#0d1c32] rounded-[3rem] shadow-[0_30px_60px_-15px_rgba(4,19,41,0.08)] dark:shadow-none border border-transparent dark:border-white/5 overflow-hidden flex flex-col"
           >
-            <div className="bg-[#f7f9fb] dark:bg-[#041329] px-10 py-6 border-b border-[#f2f4f6] dark:border-white/5 flex items-center justify-between">
+            <div className="bg-[#f7f9fb] dark:bg-[#041329] px-4 md:px-10 py-4 md:py-6 border-b border-[#f2f4f6] dark:border-white/5 flex items-center justify-between">
               <div className="flex items-center gap-4">
                 <div className="w-12 h-12 bg-white dark:bg-[#0d1c32] rounded-2xl flex items-center justify-center shadow-sm">
                   <Bot size={24} className="text-[#E9C349]" />
@@ -174,20 +174,20 @@ export default function ShiftsPage() {
               </div>
             </div>
 
-            <div className="h-[400px] overflow-y-auto p-10 space-y-8 bg-white/50 dark:bg-transparent">
+            <div className="h-[300px] md:h-[400px] overflow-y-auto p-4 md:p-10 space-y-4 md:space-y-8 bg-white/50 dark:bg-transparent">
               {messages.map((msg, i) => (
                 <motion.div
                   initial={{ opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
                   key={i}
-                  className={`flex gap-6 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
+                  className={`flex gap-3 md:gap-6 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
                 >
                   {msg.role === 'assistant' && (
                     <div className="w-12 h-12 flex-shrink-0 bg-[#f7f9fb] dark:bg-[#041329] rounded-2xl flex items-center justify-center shadow-sm">
                       <Bot size={20} className="text-[#E9C349]" />
                     </div>
                   )}
-                  <div className={`max-w-[75%] p-6 rounded-3xl text-sm font-medium leading-relaxed shadow-sm ${msg.role === 'user'
+                  <div className={`max-w-[82%] p-3 md:p-6 rounded-2xl md:rounded-3xl text-sm font-medium leading-relaxed shadow-sm ${msg.role === 'user'
                       ? 'bg-[#E9C349] text-[#041329] rounded-br-sm'
                       : 'bg-white dark:bg-[#041329] text-[#44474d] dark:text-white border border-[#f2f4f6] dark:border-white/5 rounded-bl-sm'
                     }`}>
@@ -215,19 +215,19 @@ export default function ShiftsPage() {
               <div ref={chatEndRef} />
             </div>
 
-            <form onSubmit={handleSendMessage} className="p-6 bg-white dark:bg-[#0d1c32] border-t border-[#f2f4f6] dark:border-white/5 flex gap-4">
+            <form onSubmit={handleSendMessage} className="p-3 md:p-6 bg-white dark:bg-[#0d1c32] border-t border-[#f2f4f6] dark:border-white/5 flex gap-3 md:gap-4">
               <input
                 type="text"
                 value={inputMsg}
                 onChange={e => setInputMsg(e.target.value)}
                 placeholder="Insira a diretriz de troca..."
                 disabled={isChatLoading}
-                className="flex-1 px-8 py-5 bg-[#f7f9fb] dark:bg-[#041329] border border-transparent dark:border-white/5 rounded-2xl text-sm font-semibold text-[#041329] dark:text-white placeholder:text-[#76849f] dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 ring-[#E9C349]/50 transition-all"
+                className="flex-1 px-4 py-3 md:px-8 md:py-5 bg-[#f7f9fb] dark:bg-[#041329] border border-transparent dark:border-white/5 rounded-2xl text-sm font-semibold text-[#041329] dark:text-white placeholder:text-[#76849f] dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 ring-[#E9C349]/50 transition-all"
               />
               <button
                 type="submit"
                 disabled={!inputMsg.trim() || isChatLoading}
-                className="px-10 py-5 bg-[#041329] dark:bg-white text-white dark:text-[#041329] rounded-2xl opacity-90 hover:opacity-100 disabled:opacity-30 transition-all flex items-center justify-center shadow-lg"
+                className="px-5 py-3 md:px-10 md:py-5 bg-[#041329] dark:bg-white text-white dark:text-[#041329] rounded-2xl opacity-90 hover:opacity-100 disabled:opacity-30 transition-all flex items-center justify-center shadow-lg"
               >
                 {isChatLoading ? <Loader size={20} className="animate-spin" /> : <Send size={20} />}
               </button>
@@ -267,7 +267,7 @@ export default function ShiftsPage() {
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ delay: idx * 0.1 }}
                   key={date}
-                  className={`bg-white dark:bg-[#0d1c32] rounded-[2.5rem] p-10 flex flex-col gap-8 transition-all border shadow-[0_20px_40px_-15px_rgba(4,19,41,0.04)] dark:shadow-none ${isToday ? 'border-[#E9C349]/30 dark:border-[#E9C349]/40 ring-4 ring-[#E9C349]/5' : 'border-transparent dark:border-white/5 hover:border-[#f2f4f6] dark:hover:border-white/10'
+                  className={`bg-white dark:bg-[#0d1c32] rounded-[2rem] md:rounded-[2.5rem] p-6 md:p-10 flex flex-col gap-6 md:gap-8 transition-all border shadow-[0_20px_40px_-15px_rgba(4,19,41,0.04)] dark:shadow-none ${isToday ? 'border-[#E9C349]/30 dark:border-[#E9C349]/40 ring-4 ring-[#E9C349]/5' : 'border-transparent dark:border-white/5 hover:border-[#f2f4f6] dark:hover:border-white/10'
                     }`}
                 >
                   <div className="flex items-center justify-between">

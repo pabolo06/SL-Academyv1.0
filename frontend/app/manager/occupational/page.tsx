@@ -279,11 +279,11 @@ export default function OccupationalPage() {
 
   return (
     <DashboardLayout requiredRole="manager">
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-8">
 
         {/* Header */}
-        <div className="mb-8">
-          <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Saúde Ocupacional</h1>
+        <div className="mb-5 sm:mb-8">
+          <h1 className="text-xl sm:text-2xl font-bold text-gray-900 dark:text-white">Saúde Ocupacional</h1>
           <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
             Monitoramento de burnout e micro-aprendizado da equipe médica
           </p>
@@ -313,14 +313,14 @@ export default function OccupationalPage() {
         )}
 
         {/* Tab bar */}
-        <div className="border-b border-gray-200 dark:border-gray-700 mb-6">
-          <nav className="-mb-px flex" aria-label="Seções de Saúde Ocupacional">
+        <div className="border-b border-gray-200 dark:border-gray-700 mb-6 -mx-4 sm:mx-0 px-4 sm:px-0">
+          <nav className="-mb-px flex overflow-x-auto scrollbar-hide" aria-label="Seções de Saúde Ocupacional">
             {tabs.map(tab => (
               <button
                 key={tab.key}
                 onClick={() => setActiveTab(tab.key)}
                 aria-selected={activeTab === tab.key}
-                className={`flex items-center gap-2 px-5 py-3 text-sm font-medium border-b-2 transition-colors whitespace-nowrap ${
+                className={`flex items-center gap-2 px-3 sm:px-5 py-3 text-sm font-medium border-b-2 transition-colors whitespace-nowrap flex-shrink-0 ${
                   activeTab === tab.key
                     ? 'border-indigo-600 text-indigo-600 dark:border-indigo-400 dark:text-indigo-400'
                     : 'border-transparent text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:border-gray-300 dark:hover:border-gray-600'
@@ -441,7 +441,7 @@ export default function OccupationalPage() {
                     .filter(a => a.risk_level === 'high')
                     .slice(0, 5)
                     .map(alert => (
-                      <li key={alert.id} className="flex items-center justify-between gap-4 px-6 py-3.5 hover:bg-gray-50 dark:hover:bg-gray-700/30 transition-colors">
+                      <li key={alert.id} className="flex items-center justify-between gap-3 px-4 sm:px-6 py-3.5 hover:bg-gray-50 dark:hover:bg-gray-700/30 transition-colors">
                         <div className="flex items-center gap-3 min-w-0">
                           <span className="w-2 h-2 rounded-full bg-red-500 flex-shrink-0" />
                           <div className="min-w-0">
@@ -614,7 +614,7 @@ export default function OccupationalPage() {
                 tasks.map(task => (
                   <div
                     key={task.id}
-                    className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 px-5 py-4 flex items-center justify-between gap-4 hover:bg-gray-50 dark:hover:bg-gray-700/30 transition-colors"
+                    className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 px-4 sm:px-5 py-4 flex items-center justify-between gap-3 sm:gap-4 hover:bg-gray-50 dark:hover:bg-gray-700/30 transition-colors"
                   >
                     <div className="min-w-0 space-y-1">
                       <p className="text-sm font-medium text-gray-900 dark:text-white truncate">

@@ -32,6 +32,7 @@ export default function DashboardPage() {
   }, [user?.role]);
 
   useEffect(() => {
+    if (!user) return;
     const fetchProgress = async () => {
       try {
         const lessons = await lessonApi.getAll();
@@ -47,7 +48,7 @@ export default function DashboardPage() {
       }
     };
     fetchProgress();
-  }, []);
+  }, [user]);
 
   const pct = progress && progress.total > 0
     ? Math.round((progress.completed / progress.total) * 100)
