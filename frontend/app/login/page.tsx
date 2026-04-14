@@ -68,8 +68,10 @@ function LoginPageContent() {
   const [successMsg, setSuccessMsg] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
-  // Flag to only redirect after a successful login attempt, not on initial load
-  const justLoggedIn = useRef(false);
+  // Tracks successful login so the effect re-runs even if user/authLoading
+  // are already in their final state (e.g. cached session or fast profile fetch)
+  const [loginCompleted, setLoginCompleted] = useState(false);
+  const loginSuccessRef = useRef(false); // ref for finally block (avoids stale closure)
 
   const [loginData, setLoginData] = useState({ email: '', password: '' });
   const [loginErrors, setLoginErrors] = useState<Record<string, string>>({});
@@ -80,12 +82,23 @@ function LoginPageContent() {
   const role = searchParams.get('role') || 'doctor';
   const isManager = role === 'manager';
 
-  // Redirect once AuthContext has resolved the user after login
+  // Redirect once AuthContext has resolved the user after login.
+  // Uses loginCompleted (state) instead of a ref so the effect always
+  // re-runs when login succeeds, even if user/authLoading didn't change.
   useEffect(() => {
-    if (justLoggedIn.current && !authLoading && user) {
+    if (!loginCompleted || authLoading) return;
+
+    if (user) {
       router.push(user.role === 'manager' ? '/manager/dashboard' : '/dashboard');
+    } else {
+      // AuthContext resolved with user=null: profile fetch failed or RLS issue.
+      // Reset so the user can try again.
+      loginSuccessRef.current = false;
+      setLoginCompleted(false);
+      setIsLoading(false);
+      setApiError('Erro ao carregar perfil. Tente novamente.');
     }
-  }, [user, authLoading, router]);
+  }, [user, authLoading, loginCompleted, router]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -112,8 +125,11 @@ function LoginPageContent() {
           setApiError(error.message === 'Invalid login credentials' ? 'Email ou senha incorretos' : error.message);
           return;
         }
-        // Signal the useEffect to redirect once AuthContext populates user
-        justLoggedIn.current = true;
+        // Signal the useEffect to redirect once AuthContext populates user.
+        // Setting state (not just ref) ensures the effect re-runs even if
+        // user/authLoading are already in their final state.
+        loginSuccessRef.current = true;
+        setLoginCompleted(true);
         // isLoading stays true while AuthContext resolves (shows "Verifying...")
         return;
       }
@@ -122,7 +138,7 @@ function LoginPageContent() {
       setApiError('Erro de conexão. Tente novamente.');
     } finally {
       // Only clear loading on error paths; success keeps it true until redirect
-      if (!justLoggedIn.current) setIsLoading(false);
+      if (!loginSuccessRef.current) setIsLoading(false);
     }
   };
 
