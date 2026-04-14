@@ -1,8 +1,9 @@
 'use client';
 
-import { useState, useEffect, Suspense } from 'react';
+import { useState, useEffect, useRef, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
+import { useAuthContext } from '@/lib/contexts/AuthContext';
 import { z } from 'zod';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -60,12 +61,15 @@ function FieldError({ msg }: { msg?: string }) {
 function LoginPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { user, loading: authLoading } = useAuthContext();
   const [tab, setTab] = useState<'login' | 'register'>('login');
   const [isLoading, setIsLoading] = useState(false);
   const [apiError, setApiError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  // Flag to only redirect after a successful login attempt, not on initial load
+  const justLoggedIn = useRef(false);
 
   const [loginData, setLoginData] = useState({ email: '', password: '' });
   const [loginErrors, setLoginErrors] = useState<Record<string, string>>({});
@@ -75,6 +79,13 @@ function LoginPageContent() {
 
   const role = searchParams.get('role') || 'doctor';
   const isManager = role === 'manager';
+
+  // Redirect once AuthContext has resolved the user after login
+  useEffect(() => {
+    if (justLoggedIn.current && !authLoading && user) {
+      router.push(user.role === 'manager' ? '/manager/dashboard' : '/dashboard');
+    }
+  }, [user, authLoading, router]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -93,7 +104,7 @@ function LoginPageContent() {
     try {
       const { supabase, isSupabaseConfigured } = await import('@/lib/supabase');
       if (isSupabaseConfigured()) {
-        const { data, error } = await supabase.auth.signInWithPassword({
+        const { error } = await supabase.auth.signInWithPassword({
           email: loginData.email,
           password: loginData.password,
         });
@@ -101,16 +112,17 @@ function LoginPageContent() {
           setApiError(error.message === 'Invalid login credentials' ? 'Email ou senha incorretos' : error.message);
           return;
         }
-        // role is embedded in the JWT user_metadata — no extra DB round-trip needed
-        const role = data.user.user_metadata?.role as string | undefined;
-        router.push(role === 'manager' ? '/manager/dashboard' : '/dashboard');
+        // Signal the useEffect to redirect once AuthContext populates user
+        justLoggedIn.current = true;
+        // isLoading stays true while AuthContext resolves (shows "Verifying...")
         return;
       }
       setApiError('Supabase não configurado.');
     } catch {
       setApiError('Erro de conexão. Tente novamente.');
     } finally {
-      setIsLoading(false);
+      // Only clear loading on error paths; success keeps it true until redirect
+      if (!justLoggedIn.current) setIsLoading(false);
     }
   };
 
