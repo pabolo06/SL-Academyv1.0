@@ -78,13 +78,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return;
       }
       if (session?.user) {
-        const { data: profile } = await supabase
-          .from('profiles')
-          .select('*, hospitals(name)')
-          .eq('id', session.user.id)
-          .single();
-        setUser(buildProfile(session.user.id, session.user.email || '', profile));
-        setLoading(false);
+        // Block ProtectedRoute from redirecting while profile is loading.
+        // Without this, router.push() from the login page races against this
+        // async fetch — dashboard sees user=null and bounces back to /login.
+        setLoading(true);
+        try {
+          const { data: profile } = await supabase
+            .from('profiles')
+            .select('*, hospitals(name)')
+            .eq('id', session.user.id)
+            .single();
+          setUser(buildProfile(session.user.id, session.user.email || '', profile));
+        } catch {
+          setUser(null);
+        } finally {
+          setLoading(false);
+        }
       }
     });
 
