@@ -46,26 +46,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return;
     }
 
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      if (session?.user) {
-        supabase
-          .from('profiles')
-          .select('*, hospitals(name)')
-          .eq('id', session.user.id)
-          .single()
-          .then(({ data: profile }) => {
+    const init = async () => {
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (session?.user) {
+          try {
+            const { data: profile } = await supabase
+              .from('profiles')
+              .select('*, hospitals(name)')
+              .eq('id', session.user.id)
+              .single();
             setUser(buildProfile(session.user.id, session.user.email || '', profile));
-          })
-          .catch(() => setUser(null))
-          .finally(() => setLoading(false));
-      } else {
+          } catch {
+            setUser(null);
+          }
+        } else {
+          setUser(null);
+        }
+      } catch {
         setUser(null);
+      } finally {
         setLoading(false);
       }
-    }).catch(() => {
-      setUser(null);
-      setLoading(false);
-    });
+    };
+    init();
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
       if (event === 'SIGNED_OUT' || !session) {
