@@ -6,7 +6,6 @@ backend_dir = os.path.dirname(os.path.abspath(__file__))
 if backend_dir not in sys.path:
     sys.path.insert(0, backend_dir)
 
-import asyncio
 import logging
 from contextlib import asynccontextmanager
 
@@ -46,85 +45,17 @@ logger = logging.getLogger(__name__)
 # Ensure debug is always False in production regardless of env config
 _debug_mode = settings.debug and settings.environment != "production"
 
-# ── APScheduler: autonomous background job engine ─────────────────────────────
-
-def _run_weekly_watcher():
-    """
-    Wrapper executed by APScheduler in a background thread.
-    Calls the async ScraplingWatcher using asyncio.run().
-
-    The watcher scans all tracks that have a search_term configured
-    in all hospitals. This is a system-level sweep — individual
-    hospital checks are still triggered via the /api/watcher route.
-    """
-    from services.scrapling_watcher import scrapling_watcher
-    from core.database import Database
-
-    try:
-        db = Database.get_client()
-        # Fetch all tracks with a title (used as search_term)
-        tracks_resp = (
-            db.table("tracks")
-            .select("id, title, hospital_id")
-            .is_("deleted_at", "null")
-            .execute()
-        )
-        tracks = tracks_resp.data or []
-        if not tracks:
-            logger.info("APScheduler: no tracks to scan")
-            return
-
-        async def _scan_all():
-            for track in tracks[:10]:  # cap at 10 to avoid rate-limit issues
-                await scrapling_watcher.check_track_updates(
-                    track_id=track["id"],
-                    search_term=track["title"],
-                    hospital_id=track["hospital_id"],
-                )
-
-        asyncio.run(_scan_all())
-        logger.info(f"APScheduler: weekly watcher completed — scanned {min(len(tracks), 10)} tracks")
-    except Exception as exc:
-        logger.error(f"APScheduler: weekly watcher error — {exc}")
-
-
 @asynccontextmanager
-async def lifespan(app: FastAPI):
-    """FastAPI lifespan: manages startup and shutdown of background services."""
-    # ── Startup ────────────────────────────────────────────────────────────────
+async def lifespan(_app: FastAPI):
+    """FastAPI lifespan: startup and shutdown hooks.
+    Periodic background jobs are handled by Celery Beat (see core/celery_app.py).
+    """
     logger.info(
         f"FastAPI application started. Environment: {settings.environment}, "
         f"Debug: {_debug_mode}"
     )
 
-    scheduler = None
-    try:
-        from apscheduler.schedulers.background import BackgroundScheduler
-        scheduler = BackgroundScheduler()
-        scheduler.add_job(
-            _run_weekly_watcher,
-            trigger="interval",
-            weeks=1,
-            id="scrapling_watcher_weekly",
-            name="Weekly Clinical Guideline Watcher",
-            replace_existing=True,
-        )
-        scheduler.start()
-        logger.info("APScheduler started — scrapling_watcher scheduled weekly")
-    except ImportError:
-        logger.warning(
-            "APScheduler not installed — background watcher disabled. "
-            "Run: pip install apscheduler"
-        )
-    except Exception as exc:
-        logger.error(f"APScheduler init error: {exc}")
-
     yield  # ← app is running
-
-    # ── Shutdown ───────────────────────────────────────────────────────────────
-    if scheduler:
-        scheduler.shutdown(wait=False)
-        logger.info("APScheduler shut down")
 
 
 # ── Middleware ─────────────────────────────────────────────────────────────────

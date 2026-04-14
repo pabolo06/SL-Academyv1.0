@@ -202,6 +202,28 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
                     logger.warning(f"Bearer token remote validation failed: {type(e).__name__}: {e}")
                     return None
 
+            # ── Redis profile cache (avoids N+1 DB queries per request) ───────
+            _cache_key = f"user_profile:{user_id}"
+            _redis_client = None
+            try:
+                import redis as _redis_lib, json as _json
+                if settings.redis_url:
+                    _redis_client = _redis_lib.from_url(settings.redis_url, decode_responses=True, socket_connect_timeout=1)
+                    _raw = _redis_client.get(_cache_key)
+                    if _raw:
+                        _cached = _json.loads(_raw)
+                        now = datetime.utcnow().isoformat()
+                        return {
+                            "user_id": user_id,
+                            "email": user_email,
+                            "hospital_id": str(_cached["hospital_id"]),
+                            "role": _cached["role"],
+                            "created_at": now,
+                            "last_activity": now,
+                        }
+            except Exception as _e:
+                logger.debug(f"Redis cache read skipped: {type(_e).__name__}: {_e}")
+
             # Profile lookup (needed for hospital_id and role)
             try:
                 db = Database.get_anon_client()
@@ -222,6 +244,18 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
             except Exception as e:
                 logger.warning(f"Bearer validation: profile lookup failed: {type(e).__name__}: {e}")
                 return None
+
+            # ── Store in Redis cache (TTL = 900 s / 15 min) ─────────────────
+            try:
+                if _redis_client:
+                    import json as _json
+                    _redis_client.setex(
+                        _cache_key,
+                        900,
+                        _json.dumps({"hospital_id": str(profile["hospital_id"]), "role": profile["role"]}),
+                    )
+            except Exception as _e:
+                logger.debug(f"Redis cache write skipped: {type(_e).__name__}: {_e}")
 
             now = datetime.utcnow().isoformat()
             return {

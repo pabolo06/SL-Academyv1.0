@@ -117,7 +117,7 @@ SlotCard.displayName = 'SlotCard';
 
 // ── Droppable cell ─────────────────────────────────────────────────────────────
 const DropCell = memo(({
-  cellId, slots, doctors, shift, onRemove, isOver, isPublished,
+  cellId, slots, doctors, shift, onRemove, isOver, isPublished, onTapToAssign,
 }: {
   cellId: string;
   slots: ScheduleSlot[];
@@ -126,6 +126,7 @@ const DropCell = memo(({
   onRemove: (id: string) => void;
   isOver: boolean;
   isPublished?: boolean;
+  onTapToAssign?: () => void;
 }) => {
   const { setNodeRef } = useDroppable({ id: cellId });
   const color = SHIFT_COLORS[shift.color];
@@ -157,12 +158,19 @@ const DropCell = memo(({
         })}
       </AnimatePresence>
       {isEmpty && (
-        <div className={`flex items-center justify-center h-10 rounded-lg transition-all duration-150 ${
-          isOver
-            ? `border border-dashed ${color.border} ${color.badge.split(' ')[1]} text-[9px] font-black uppercase tracking-widest`
-            : 'text-[8px] text-white/10 font-bold uppercase tracking-widest'
-        }`}>
-          {isOver ? 'Soltar aqui' : '+ Soltar médico'}
+        <div
+          onClick={onTapToAssign}
+          className={`flex items-center justify-center h-10 rounded-lg transition-all duration-150 ${
+            onTapToAssign
+              ? 'cursor-pointer hover:bg-white/5 hover:text-white/30 active:scale-95'
+              : ''
+          } ${
+            isOver
+              ? `border border-dashed ${color.border} ${color.badge.split(' ')[1]} text-[9px] font-black uppercase tracking-widest`
+              : 'text-[8px] text-white/10 font-bold uppercase tracking-widest'
+          }`}
+        >
+          {isOver ? 'Soltar aqui' : onTapToAssign ? '+ Adicionar Médico' : '+ Soltar médico'}
         </div>
       )}
     </div>
@@ -290,6 +298,8 @@ interface KanbanBoardProps {
   onPreviousWeek: () => void;
   onNextWeek: () => void;
   isLoading?: boolean;
+  /** Pass doctors from the parent to avoid a waterfall fetch on mount */
+  initialDoctors?: { id: string; full_name: string }[];
 }
 
 export default function KanbanBoard({
@@ -301,9 +311,10 @@ export default function KanbanBoard({
   onPreviousWeek,
   onNextWeek,
   isLoading,
+  initialDoctors,
 }: KanbanBoardProps) {
   const [shifts, setShifts] = useState<CustomShift[]>(DEFAULT_SHIFTS);
-  const [doctors, setDoctors] = useState<{ id: string; full_name: string }[]>([]);
+  const [doctors, setDoctors] = useState<{ id: string; full_name: string }[]>(initialDoctors ?? []);
   const [doctorSearch, setDoctorSearch] = useState('');
   const [activeId, setActiveId] = useState<string | null>(null);
   const [overId, setOverId] = useState<string | null>(null);
@@ -319,6 +330,9 @@ export default function KanbanBoard({
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
   const [scrollProgress, setScrollProgress] = useState(0);
+  const [activeMobileDayIdx, setActiveMobileDayIdx] = useState(0);
+  const [activeSlotForAssignment, setActiveSlotForAssignment] = useState<string | null>(null);
+  const [drawerDoctorSearch, setDrawerDoctorSearch] = useState('');
 
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
 
@@ -327,9 +341,11 @@ export default function KanbanBoard({
     slotsRef.current = schedule.schedule_slots || [];
   }, [schedule.schedule_slots]);
 
-  // Fetch doctors on mount
+  // Fetch doctors only if parent didn't supply them
   useEffect(() => {
+    if (initialDoctors && initialDoctors.length > 0) return;
     scheduleApi.getDoctors().then(setDoctors).catch(() => {});
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Track horizontal scroll state
@@ -385,6 +401,62 @@ export default function KanbanBoard({
       onSlotRemoved(slotId);
     } catch (err: any) {
       setError(err.message || 'Erro ao remover médico');
+    }
+  };
+
+  // ── Tap-to-Assign (mobile) — mesma lógica do DnD, sem evento de drag ──────
+  const handleTapAssign = async (doctorId: string, doctorName: string, cellId: string) => {
+    const [dateStr, shiftId] = cellId.split('::');
+    if (!dateStr || !shiftId) return;
+    if (busyRef.current) return;
+
+    const alreadyScheduled = slotsRef.current.some(
+      (s) => s.doctor_id === doctorId && s.slot_date === dateStr && s.shift === shiftId
+    );
+    if (alreadyScheduled) return;
+
+    busyRef.current = true;
+    setError(null);
+    setBusy(true);
+
+    const currentSlots = [...slotsRef.current];
+    slotSnapshot.current = currentSlots;
+
+    const tempSlot: ScheduleSlot = {
+      id: `temp-${Date.now()}`,
+      schedule_id: schedule.id,
+      doctor_id: doctorId,
+      doctor_email: doctorName,
+      slot_date: dateStr,
+      shift: shiftId,
+      created_at: new Date().toISOString(),
+    };
+    const optimistic = [...currentSlots, tempSlot];
+    slotsRef.current = optimistic;
+    if (onSlotsChanged) onSlotsChanged(optimistic);
+
+    // Fecha a gaveta imediatamente para UX ágil
+    setActiveSlotForAssignment(null);
+    setDrawerDoctorSearch('');
+
+    try {
+      const newSlot = await scheduleApi.addSlot(schedule.id, {
+        doctor_id: doctorId,
+        slot_date: dateStr,
+        shift: shiftId,
+        notes: '',
+      } as ScheduleSlotCreate);
+      onSlotAdded(newSlot);
+      const final = optimistic.filter((s) => s.id !== tempSlot.id).concat(newSlot);
+      slotsRef.current = final;
+      if (onSlotsChanged) onSlotsChanged(final);
+      slotSnapshot.current = null;
+    } catch (err: any) {
+      setError(err.message || 'Erro ao atribuir médico');
+      rollback();
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
     }
   };
 
@@ -535,8 +607,8 @@ export default function KanbanBoard({
             </div>
           </div>
 
-          {/* Doctor pool */}
-          <div className="bg-[#0d1c32] border border-white/5 rounded-2xl p-4 flex flex-col gap-3 lg:flex-1 lg:min-h-0">
+          {/* Doctor pool — oculto no mobile (substituído pelo Bottom Sheet) */}
+          <div className="hidden lg:flex bg-[#0d1c32] border border-white/5 rounded-2xl p-4 flex-col gap-3 lg:flex-1 lg:min-h-0">
             <div className="flex items-center justify-between">
               <p className="text-[9px] font-black text-white/30 uppercase tracking-[0.3em]">Médicos</p>
               <span className="text-[9px] font-black text-white/20">{doctors.length}</span>
@@ -626,6 +698,76 @@ export default function KanbanBoard({
             </button>
           </div>
 
+          {/* ── Mobile Day Tabs ──────────────────────────────────────────── */}
+          <div className="md:hidden">
+            {/* Tab bar */}
+            <div className="flex overflow-x-auto gap-2 pb-3 mb-3 border-b border-white/10"
+              style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}>
+              {dayDates.map((date, i) => {
+                const isToday = getDateStr(date) === getDateStr(new Date());
+                const isActive = activeMobileDayIdx === i;
+                return (
+                  <button
+                    key={i}
+                    onClick={() => setActiveMobileDayIdx(i)}
+                    className={`flex-shrink-0 flex flex-col items-center gap-0.5 px-4 py-2 rounded-xl transition-all ${
+                      isActive
+                        ? 'bg-[#E9C349] text-[#041329]'
+                        : isToday
+                          ? 'bg-white/10 text-[#E9C349]'
+                          : 'bg-white/5 text-white/50 hover:bg-white/10 hover:text-white'
+                    }`}
+                  >
+                    <span className="text-[9px] font-black uppercase tracking-widest">{dayLabels[i]}</span>
+                    <span className="text-sm font-black">{date.getDate()}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Shifts for active day */}
+            {isLoading ? (
+              <div className="space-y-3">
+                {Array.from({ length: 3 }).map((_, i) => (
+                  <div key={i} className="h-24 rounded-xl bg-white/5 animate-pulse" />
+                ))}
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {shifts.map((shift) => {
+                  const c = SHIFT_COLORS[shift.color];
+                  const dateStr = getDateStr(dayDates[activeMobileDayIdx]);
+                  const cellId = `${dateStr}::${shift.id}`;
+                  const slots = getSlotsFor(dateStr, shift.id);
+                  return (
+                    <div key={shift.id} className={`rounded-xl border ${c.bg} ${c.border} p-3 space-y-2`}>
+                      <div className="flex items-center gap-2">
+                        <div className={`w-2 h-2 rounded-full ${c.dot}`} />
+                        <span className="text-[11px] font-black text-white">{shift.label}</span>
+                        <span className="text-[9px] text-white/30 ml-auto">{shift.startTime}–{shift.endTime}</span>
+                      </div>
+                      <DropCell
+                        cellId={cellId}
+                        slots={slots}
+                        doctors={doctors}
+                        shift={shift}
+                        onRemove={handleRemoveSlot}
+                        isOver={overId === cellId}
+                        isPublished={schedule.status === 'published'}
+                        onTapToAssign={() => {
+                          setDrawerDoctorSearch('');
+                          setActiveSlotForAssignment(cellId);
+                        }}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* ── Desktop Grid ─────────────────────────────────────────────── */}
+          <div className="hidden md:block">
           {/* Grid */}
           {isLoading ? (
             <div className="grid gap-3" style={{ gridTemplateColumns: `160px repeat(7, 180px)`, minWidth: '1420px' }}>
@@ -733,6 +875,7 @@ export default function KanbanBoard({
               )}
             </div>
           )}
+          </div>{/* end desktop grid wrapper */}
         </div>
       </div>
 
@@ -761,6 +904,114 @@ export default function KanbanBoard({
               setShiftModal({ open: false });
             }}
           />
+        )}
+      </AnimatePresence>
+
+      {/* ── Mobile Bottom Sheet: Tap-to-Assign ─────────────────────────────── */}
+      <AnimatePresence>
+        {activeSlotForAssignment !== null && (
+          <>
+            {/* Backdrop */}
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => { setActiveSlotForAssignment(null); setDrawerDoctorSearch(''); }}
+              className="fixed inset-0 z-40 bg-black/70 backdrop-blur-sm md:hidden"
+            />
+
+            {/* Bottom Sheet */}
+            <motion.div
+              initial={{ y: '100%' }}
+              animate={{ y: 0 }}
+              exit={{ y: '100%' }}
+              transition={{ type: 'spring', stiffness: 380, damping: 34 }}
+              className="fixed bottom-0 left-0 right-0 z-50 md:hidden flex flex-col bg-[#0d1c32] border-t border-white/10 rounded-t-3xl"
+              style={{ maxHeight: '82vh' }}
+            >
+              {/* Handle bar */}
+              <div className="flex justify-center pt-3 pb-1 flex-shrink-0">
+                <div className="w-10 h-1 rounded-full bg-white/20" />
+              </div>
+
+              {/* Header */}
+              <div className="flex items-center justify-between px-5 py-4 border-b border-white/[0.06] flex-shrink-0">
+                <div>
+                  <p className="text-[9px] font-black text-white/30 uppercase tracking-[0.3em]">Atribuir ao Plantão</p>
+                  <p className="text-sm font-black text-white mt-0.5">
+                    {(() => {
+                      const [, shiftId] = activeSlotForAssignment.split('::');
+                      const s = shifts.find((x) => x.id === shiftId);
+                      return s ? `${s.label} · ${s.startTime}–${s.endTime}` : '';
+                    })()}
+                  </p>
+                </div>
+                <button
+                  onClick={() => { setActiveSlotForAssignment(null); setDrawerDoctorSearch(''); }}
+                  className="w-8 h-8 flex items-center justify-center rounded-xl bg-white/5 text-white/40 hover:bg-white/10 hover:text-white transition-colors"
+                >
+                  <X size={14} />
+                </button>
+              </div>
+
+              {/* Search */}
+              <div className="px-5 pt-4 pb-2 flex-shrink-0">
+                <input
+                  value={drawerDoctorSearch}
+                  onChange={(e) => setDrawerDoctorSearch(e.target.value)}
+                  placeholder="Buscar médico..."
+                  autoFocus
+                  className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-xl text-sm font-medium text-white placeholder:text-white/20 focus:outline-none focus:border-[#E9C349]/40"
+                />
+              </div>
+
+              {/* Doctor list */}
+              <div className="flex-1 overflow-y-auto px-5 pb-10 pt-2 space-y-2">
+                {(() => {
+                  const [dateStr, shiftId] = activeSlotForAssignment.split('::');
+                  const filtered = doctors.filter((d) =>
+                    d.full_name.toLowerCase().includes(drawerDoctorSearch.toLowerCase())
+                  );
+                  if (filtered.length === 0) {
+                    return (
+                      <p className="text-[10px] text-white/20 text-center py-10">Nenhum médico encontrado</p>
+                    );
+                  }
+                  return filtered.map((doctor) => {
+                    const initials = doctor.full_name
+                      .split(' ').slice(0, 2).map((n: string) => n[0]).join('').toUpperCase();
+                    const alreadyIn = slotsRef.current.some(
+                      (s) => s.doctor_id === doctor.id && s.slot_date === dateStr && s.shift === shiftId
+                    );
+                    return (
+                      <button
+                        key={doctor.id}
+                        disabled={alreadyIn || busy}
+                        onClick={() => handleTapAssign(doctor.id, doctor.full_name, activeSlotForAssignment)}
+                        className={`w-full flex items-center gap-4 px-4 py-3.5 rounded-xl border transition-all text-left ${
+                          alreadyIn
+                            ? 'border-white/5 bg-white/[0.02] opacity-40 cursor-not-allowed'
+                            : 'border-white/5 bg-white/5 hover:bg-white/10 hover:border-[#E9C349]/20 active:scale-[0.97] cursor-pointer'
+                        }`}
+                      >
+                        <div className="w-10 h-10 rounded-full bg-[#E9C349]/20 border border-[#E9C349]/30 flex items-center justify-center text-[10px] font-black text-[#E9C349] flex-shrink-0">
+                          {initials}
+                        </div>
+                        <span className="text-sm font-bold text-white flex-1 truncate">
+                          {doctor.full_name}
+                        </span>
+                        {alreadyIn && (
+                          <span className="text-[9px] font-black text-[#00dce5] uppercase tracking-widest flex-shrink-0">
+                            Escalado
+                          </span>
+                        )}
+                      </button>
+                    );
+                  });
+                })()}
+              </div>
+            </motion.div>
+          </>
         )}
       </AnimatePresence>
     </DndContext>

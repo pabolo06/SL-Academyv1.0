@@ -1,12 +1,18 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { CheckCircle2, AlertCircle, Send, RefreshCw } from 'lucide-react';
 import { DashboardLayout } from '@/components/DashboardLayout';
 import KanbanBoard from '@/components/KanbanBoard';
 import { Schedule, ScheduleSlot } from '@/types';
 import { scheduleApi } from '@/lib/api';
+import { cacheGet, cacheSet, TTL } from '@/lib/cache';
+
+const DOCTORS_TTL  = TTL.DOCTORS;
+const SCHEDULE_TTL = TTL.SCHEDULE;
+
+// ── Helpers ──────────────────────────────────────────────────────────────────────
 
 function getMonday(date: Date): Date {
   const d = new Date(date);
@@ -17,35 +23,81 @@ function getMonday(date: Date): Date {
   return d;
 }
 
+function toWeekStr(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+// ── Page ─────────────────────────────────────────────────────────────────────────
+
 export default function SchedulePage() {
   const [schedule, setSchedule] = useState<Schedule | null>(null);
+  const [doctors, setDoctors] = useState<{ id: string; full_name: string }[]>([]);
   const [weekStart, setWeekStart] = useState<Date>(() => getMonday(new Date()));
   const [isLoading, setIsLoading] = useState(false);
   const [isPublishing, setIsPublishing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [isDirty, setIsDirty] = useState(false);
+  const abortRef = useRef<AbortController | null>(null);
 
-  const getWeekStr = (d: Date) => {
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    return `${y}-${m}-${day}`;
-  };
+  const loadSchedule = useCallback(async (forceRefresh = false) => {
+    const weekKey = `schedule:${toWeekStr(weekStart)}`;
+    const doctorsKey = 'doctors';
 
-  const loadSchedule = useCallback(async () => {
+    // Show stale data instantly while fresh data loads (SWR pattern)
+    const cachedSchedule = cacheGet<Schedule>(weekKey, SCHEDULE_TTL);
+    const cachedDoctors = cacheGet<{ id: string; full_name: string }[]>(doctorsKey, DOCTORS_TTL);
+
+    if (!forceRefresh && cachedSchedule) setSchedule(cachedSchedule);
+    if (!forceRefresh && cachedDoctors) setDoctors(cachedDoctors);
+
+    // Skip network if both caches are fresh and not a forced refresh
+    if (!forceRefresh && cachedSchedule && cachedDoctors) return;
+
+    // Cancel any in-flight request for the previous week
+    abortRef.current?.abort();
+    abortRef.current = new AbortController();
+
     setIsLoading(true);
     setError(null);
-    setIsDirty(false);
+    if (forceRefresh) setIsDirty(false);
+
     try {
-      const data = await scheduleApi.getSchedule(getWeekStr(weekStart));
-      setSchedule(data);
-    } catch (err: any) {
-      setError(err.message || 'Erro ao carregar escala');
+      // Fetch schedule + doctors in parallel — eliminates waterfall
+      const needsSchedule = forceRefresh || !cachedSchedule;
+      const needsDoctors  = forceRefresh || !cachedDoctors;
+
+      const [scheduleResult, doctorsResult] = await Promise.allSettled([
+        needsSchedule ? scheduleApi.getSchedule(toWeekStr(weekStart)) : Promise.resolve(cachedSchedule!),
+        needsDoctors  ? scheduleApi.getDoctors()                       : Promise.resolve(cachedDoctors!),
+      ]);
+
+      if (scheduleResult.status === 'fulfilled') {
+        cacheSet(weekKey, scheduleResult.value);
+        setSchedule(scheduleResult.value);
+      } else if (!cachedSchedule) {
+        setError(scheduleResult.reason?.message || 'Erro ao carregar escala');
+      }
+
+      if (doctorsResult.status === 'fulfilled') {
+        cacheSet(doctorsKey, doctorsResult.value);
+        setDoctors(doctorsResult.value);
+      }
     } finally {
       setIsLoading(false);
     }
   }, [weekStart]);
+
+  // Pre-warm doctors cache on mount so it's ready before any week is loaded
+  useEffect(() => {
+    const cached = cacheGet<{ id: string; full_name: string }[]>('doctors', DOCTORS_TTL);
+    if (!cached) {
+      scheduleApi.getDoctors().then((d) => { cacheSet('doctors', d); setDoctors(d); }).catch(() => {});
+    }
+  }, []);
 
   useEffect(() => { loadSchedule(); }, [loadSchedule]);
 
@@ -55,6 +107,7 @@ export default function SchedulePage() {
     setError(null);
     try {
       const updated = await scheduleApi.publishSchedule(schedule.id);
+      cacheSet(`schedule:${toWeekStr(weekStart)}`, updated);
       setSchedule(updated);
       setIsDirty(false);
       setSuccessMsg('Escala publicada. Médicos já podem visualizar os plantões.');
@@ -86,11 +139,17 @@ export default function SchedulePage() {
     setSchedule((prev) => (prev ? { ...prev, schedule_slots: slots } : prev));
   };
 
+  const handlePreviousWeek = () =>
+    setWeekStart((prev) => { const d = new Date(prev); d.setDate(d.getDate() - 7); return d; });
+
+  const handleNextWeek = () =>
+    setWeekStart((prev) => { const d = new Date(prev); d.setDate(d.getDate() + 7); return d; });
+
   return (
     <DashboardLayout requiredRole="manager">
       <div className="max-w-[1400px] mx-auto space-y-6 pb-12">
 
-        {/* ── Header ─────────────────────────────────────────────────────── */}
+        {/* Header */}
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
           <div>
             <div className="flex items-center gap-3 mb-3">
@@ -109,7 +168,7 @@ export default function SchedulePage() {
 
           <div className="flex items-center gap-3 flex-wrap">
             <button
-              onClick={loadSchedule}
+              onClick={() => loadSchedule(true)}
               disabled={isLoading}
               className="flex items-center gap-2 px-5 py-3 bg-white/5 border border-white/10 rounded-xl text-[10px] font-black text-white uppercase tracking-widest hover:bg-white/10 transition-all disabled:opacity-40"
             >
@@ -137,7 +196,7 @@ export default function SchedulePage() {
           </div>
         </div>
 
-        {/* ── Feedback banners ───────────────────────────────────────────── */}
+        {/* Feedback banners */}
         <AnimatePresence>
           {error && (
             <motion.div
@@ -147,7 +206,7 @@ export default function SchedulePage() {
               <AlertCircle size={16} className="text-rose-400 flex-shrink-0" />
               <span className="text-[10px] font-black text-rose-400 uppercase tracking-widest flex-1">{error}</span>
               <button
-                onClick={() => { setError(null); loadSchedule(); }}
+                onClick={() => { setError(null); loadSchedule(true); }}
                 className="text-[9px] font-black text-rose-400/60 hover:text-rose-400 uppercase tracking-widest transition-all"
               >
                 Tentar novamente
@@ -165,24 +224,39 @@ export default function SchedulePage() {
           )}
         </AnimatePresence>
 
-        {/* ── Kanban Board ───────────────────────────────────────────────── */}
+        {/* Kanban Board */}
         {schedule ? (
           <KanbanBoard
             schedule={schedule}
+            initialDoctors={doctors}
             onSlotAdded={handleSlotAdded}
             onSlotRemoved={handleSlotRemoved}
             onSlotsChanged={handleSlotsChanged}
             weekStart={weekStart}
-            onPreviousWeek={() => setWeekStart((prev) => { const d = new Date(prev); d.setDate(d.getDate() - 7); return d; })}
-            onNextWeek={() => setWeekStart((prev) => { const d = new Date(prev); d.setDate(d.getDate() + 7); return d; })}
+            onPreviousWeek={handlePreviousWeek}
+            onNextWeek={handleNextWeek}
             isLoading={isLoading}
           />
         ) : isLoading ? (
-          <div className="grid gap-3" style={{ gridTemplateColumns: '160px repeat(7, 1fr)' }}>
-            {Array.from({ length: 32 }).map((_, i) => (
-              <div key={i} className="h-10 rounded-xl bg-white/5 animate-pulse" />
-            ))}
-          </div>
+          <>
+            {/* Mobile skeleton */}
+            <div className="md:hidden space-y-3">
+              <div className="flex gap-2 overflow-x-auto pb-2">
+                {Array.from({ length: 7 }).map((_, i) => (
+                  <div key={i} className="flex-shrink-0 w-16 h-14 rounded-xl bg-white/5 animate-pulse" />
+                ))}
+              </div>
+              {Array.from({ length: 3 }).map((_, i) => (
+                <div key={i} className="h-24 rounded-xl bg-white/5 animate-pulse" />
+              ))}
+            </div>
+            {/* Desktop skeleton */}
+            <div className="hidden md:grid gap-3" style={{ gridTemplateColumns: '160px repeat(7, 1fr)' }}>
+              {Array.from({ length: 32 }).map((_, i) => (
+                <div key={i} className="h-10 rounded-xl bg-white/5 animate-pulse" />
+              ))}
+            </div>
+          </>
         ) : null}
       </div>
     </DashboardLayout>

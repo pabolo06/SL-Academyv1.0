@@ -11,12 +11,13 @@ Endpoints:
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 from uuid import UUID
 from datetime import datetime
 
 from utils.session import get_current_user
 from middleware.auth import require_role
+from core.config import settings
 from core.database import get_db
 from utils.rate_limiter import rate_limiter
 from supabase import Client
@@ -24,6 +25,72 @@ import logging
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/rostering", tags=["rostering"])
+
+
+# ── Priority helper ────────────────────────────────────────────────────────────
+
+def _compute_has_priority(user_id: str, hospital_id: str, db: Client) -> bool:
+    """
+    Returns True if the doctor qualifies for scheduling priority:
+      - Average score across all test_attempts > settings.scoring_pass_threshold, OR
+      - 100% lesson completion across all active tracks (has a passing attempt for
+        every lesson belonging to the hospital's active tracks).
+    Both checks are best-effort; errors silently return False.
+    """
+    # Check 1: average test score above threshold
+    try:
+        attempts_resp = (
+            db.table("test_attempts")
+            .select("score")
+            .eq("user_id", user_id)
+            .execute()
+        )
+        attempts = attempts_resp.data or []
+        if attempts:
+            avg_score = sum(a.get("score", 0) or 0 for a in attempts) / len(attempts)
+            if avg_score > settings.scoring_pass_threshold:
+                return True
+    except Exception as _e:
+        logger.debug(f"_compute_has_priority score check failed: {_e}")
+
+    # Check 2: 100% completion across all active tracks
+    try:
+        tracks_resp = (
+            db.table("tracks")
+            .select("id")
+            .eq("hospital_id", hospital_id)
+            .is_("deleted_at", "null")
+            .execute()
+        )
+        track_ids = [t["id"] for t in (tracks_resp.data or [])]
+        if not track_ids:
+            return False
+
+        lessons_resp = (
+            db.table("lessons")
+            .select("id")
+            .in_("track_id", track_ids)
+            .is_("deleted_at", "null")
+            .execute()
+        )
+        lesson_ids = {l["id"] for l in (lessons_resp.data or [])}
+        if not lesson_ids:
+            return False
+
+        completed_resp = (
+            db.table("test_attempts")
+            .select("lesson_id")
+            .eq("user_id", user_id)
+            .gte("score", settings.scoring_pass_threshold)
+            .execute()
+        )
+        completed_ids = {a["lesson_id"] for a in (completed_resp.data or [])}
+        if lesson_ids.issubset(completed_ids):
+            return True
+    except Exception as _e:
+        logger.debug(f"_compute_has_priority completion check failed: {_e}")
+
+    return False
 
 
 # ── Pydantic models ────────────────────────────────────────────────────────────
@@ -156,7 +223,7 @@ async def get_rostering_task_status(
     return response
 
 
-@router.get("/swaps", response_model=List[SwapRequestResponse])
+@router.get("/swaps", response_model=List[Dict[str, Any]])
 async def list_swap_requests(
     swap_status: Optional[str] = Query(None, alias="status"),
     current_user: dict = Depends(get_current_user),
@@ -166,6 +233,7 @@ async def list_swap_requests(
     List shift swap requests.
     - Doctors see only their own requests (requester or target).
     - Managers see all requests for the hospital.
+    Each row includes `has_priority` flag computed from the requester's engagement stats.
     """
     query = db.table("shift_swap_requests").select("*").eq(
         "hospital_id", current_user["hospital_id"]
@@ -182,24 +250,39 @@ async def list_swap_requests(
         query = query.eq("status", swap_status)
 
     resp = query.order("created_at", desc=True).execute()
-    return resp.data or []
+    swaps: List[Dict[str, Any]] = resp.data or []
+
+    # Compute has_priority per unique requester (batch to avoid per-row queries)
+    priority_cache: Dict[str, bool] = {}
+    for swap in swaps:
+        rid = swap.get("requester_id")
+        if rid and rid not in priority_cache:
+            priority_cache[rid] = _compute_has_priority(rid, current_user["hospital_id"], db)
+        swap["has_priority"] = priority_cache.get(rid, False)
+
+    return swaps
 
 
 @router.patch("/swaps/{swap_id}/approve")
 async def approve_swap(
     swap_id: UUID,
-    current_user: dict = Depends(require_role("manager")),
+    current_user: dict = Depends(get_current_user),
     db: Client = Depends(get_db),
 ):
     """
-    Approve a swap request and execute the slot transfer (manager only).
+    Approve a swap request and execute the slot transfer.
+
+    Authorization:
+    - Managers can always approve.
+    - Doctors may self-approve their own swap request when they have `has_priority=True`
+      (100% track completion OR avg test score above threshold), bypassing manager review.
 
     Execution:
     1. Marks the request as approved
     2. Updates schedule_slots.doctor_id to the target doctor
     """
     swap_resp = db.table("shift_swap_requests").select(
-        "id, status, slot_id, target_id, hospital_id"
+        "id, status, slot_id, target_id, requester_id, hospital_id"
     ).eq("id", str(swap_id)).single().execute()
 
     if not swap_resp.data:
@@ -208,6 +291,20 @@ async def approve_swap(
     swap = swap_resp.data
     if swap["hospital_id"] != current_user["hospital_id"]:
         raise HTTPException(status_code=403, detail="Access denied")
+
+    # Authorization: manager always allowed; doctor allowed only with has_priority on own swap
+    is_manager = current_user["role"] == "manager"
+    is_own_swap = str(swap["requester_id"]) == current_user["user_id"]
+    has_priority = is_own_swap and _compute_has_priority(
+        current_user["user_id"], current_user["hospital_id"], db
+    )
+
+    if not is_manager and not has_priority:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Apenas gestores podem aprovar trocas. Médicos com prioridade ativa podem auto-aprovar as próprias solicitações.",
+        )
+
     if swap["status"] != "pending":
         raise HTTPException(
             status_code=409,
@@ -226,11 +323,12 @@ async def approve_swap(
         "reviewed_at": datetime.utcnow().isoformat(),
     }).eq("id", str(swap_id)).execute()
 
+    auto = not is_manager and has_priority
     logger.info(
-        f"Swap {swap_id} approved by manager {current_user['user_id']} — "
-        f"slot {swap['slot_id']} transferred to doctor {swap['target_id']}"
+        f"Swap {swap_id} {'auto-approved (priority doctor)' if auto else 'approved by manager'} "
+        f"{current_user['user_id']} — slot {swap['slot_id']} transferred to {swap['target_id']}"
     )
-    return {"swap_id": str(swap_id), "status": "approved"}
+    return {"swap_id": str(swap_id), "status": "approved", "auto_approved": auto}
 
 
 @router.patch("/swaps/{swap_id}/reject")
