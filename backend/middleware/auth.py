@@ -131,11 +131,6 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
                 _anon_key = (_os.environ.get('SUPABASE_KEY', '')
                              or _os.environ.get('SUPABASE_ANON_KEY', ''))
 
-            logger.debug(
-                f"Auth vars: jwt_secret={'set' if _jwt_secret else 'MISSING'}, "
-                f"anon_key={'set' if _anon_key and _anon_key != 'placeholder' else 'MISSING/placeholder'}"
-            )
-
             # Detect JWT algorithm from header — skip local decode for non-HS256
             jwt_alg = "HS256"
             try:
@@ -145,6 +140,12 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
                 jwt_alg = _hdr.get("alg", "HS256")
             except Exception:
                 pass
+
+            logger.warning(
+                f"[JWT-DIAG] jwt_alg={jwt_alg}, "
+                f"jwt_secret={'set' if _jwt_secret else 'MISSING'}, "
+                f"anon_key={'set' if _anon_key and _anon_key != 'placeholder' else 'MISSING/placeholder'}"
+            )
 
             if _jwt_secret and jwt_alg == "HS256":
                 # Fast path: validate locally — no network round-trip
