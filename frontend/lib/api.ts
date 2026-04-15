@@ -297,7 +297,7 @@ export const cdssApi = {
 
 // User Management API
 export const userApi = {
-  getAll: () => fetchApi<User[]>('/api/users'),
+  getAll: () => fetchApi<User[]>('/api/admin/users'),
   invite: (data: CreateUserRequest) =>
     fetchApi<{ status: string; user_id: string; email: string }>(
       '/api/admin/users/invite',

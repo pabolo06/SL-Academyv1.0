@@ -4,7 +4,6 @@ Handles administrative operations like purging deleted records and user manageme
 """
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from utils.session import get_current_user
 from middleware.auth import require_role
 from utils.purge_deleted import purge_service
 from core.database import get_db
@@ -32,6 +31,25 @@ class UpdateUserRequest(BaseModel):
     is_focal_point: Optional[bool] = None
 
 router = APIRouter()
+
+
+@router.get("/users", status_code=status.HTTP_200_OK)
+async def list_users(
+    current_user: dict = Depends(require_role("manager")),
+):
+    """List all users in the same hospital (manager only)"""
+    from core.database import Database
+    # Use service client to bypass RLS for admin listing
+    svc = Database.get_client()
+    response = (
+        svc.from_("profiles")
+        .select("id, full_name, role, is_focal_point, created_at, updated_at, hospital_id")
+        .eq("hospital_id", current_user["hospital_id"])
+        .is_("deleted_at", "null")
+        .order("created_at", desc=False)
+        .execute()
+    )
+    return response.data or []
 
 
 @router.post("/purge-deleted", status_code=status.HTTP_200_OK)
@@ -121,7 +139,6 @@ async def get_cache_statistics(
 async def invite_user(
     request: InviteUserRequest,
     current_user: dict = Depends(require_role("manager")),
-    db: Client = Depends(get_db)
 ):
     """Invite a new user to the hospital (manager only)"""
     hospital_id = current_user["hospital_id"]
@@ -149,8 +166,11 @@ async def invite_user(
         auth_user = resp.json()
         user_id = auth_user["id"]
 
-        # Create profile (upsert in case trigger already created one)
-        db.from_("profiles").upsert(
+        # Create profile using service client (bypasses RLS — manager cannot
+        # insert a profile row for another user's id via anon/user JWT)
+        from core.database import Database as _Db
+        _svc = _Db.get_client()
+        _svc.from_("profiles").upsert(
             {
                 "id": user_id,
                 "hospital_id": hospital_id,
