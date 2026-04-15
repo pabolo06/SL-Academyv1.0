@@ -46,16 +46,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return;
     }
 
+    const fetchProfile = (uid: string) =>
+      Promise.race([
+        supabase.from('profiles').select('*, hospitals(name)').eq('id', uid).single(),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), 7000)),
+      ]);
+
     const init = async () => {
       try {
         const { data: { session } } = await supabase.auth.getSession();
         if (session?.user) {
           try {
-            const { data: profile } = await supabase
-              .from('profiles')
-              .select('*, hospitals(name)')
-              .eq('id', session.user.id)
-              .single();
+            const { data: profile } = await fetchProfile(session.user.id);
             setUser(buildProfile(session.user.id, session.user.email || '', profile));
           } catch {
             setUser(null);
@@ -83,11 +85,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // async fetch — dashboard sees user=null and bounces back to /login.
         setLoading(true);
         try {
-          const { data: profile } = await supabase
-            .from('profiles')
-            .select('*, hospitals(name)')
-            .eq('id', session.user.id)
-            .single();
+          const { data: profile } = await fetchProfile(session.user.id);
           setUser(buildProfile(session.user.id, session.user.email || '', profile));
         } catch {
           setUser(null);

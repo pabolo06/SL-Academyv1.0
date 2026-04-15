@@ -72,6 +72,11 @@ function LoginPageContent() {
   // are already in their final state (e.g. cached session or fast profile fetch)
   const [loginCompleted, setLoginCompleted] = useState(false);
   const loginSuccessRef = useRef(false); // ref for finally block (avoids stale closure)
+  // Tracks whether authLoading went true AFTER loginCompleted was set.
+  // Without this, the effect can fire during the race window (authLoading=false,
+  // user=null) before onAuthStateChange has had a chance to run, producing a
+  // false "profile load failed" error that masks the real login success.
+  const authLoadingStartedRef = useRef(false);
 
   const [loginData, setLoginData] = useState({ email: '', password: '' });
   const [loginErrors, setLoginErrors] = useState<Record<string, string>>({});
@@ -86,19 +91,44 @@ function LoginPageContent() {
   // Uses loginCompleted (state) instead of a ref so the effect always
   // re-runs when login succeeds, even if user/authLoading didn't change.
   useEffect(() => {
-    if (!loginCompleted || authLoading) return;
-
+    if (!loginCompleted) {
+      authLoadingStartedRef.current = false; // reset on each new login attempt
+      return;
+    }
+    if (authLoading) {
+      authLoadingStartedRef.current = true; // onAuthStateChange has started its cycle
+      return;
+    }
     if (user) {
       router.push(user.role === 'manager' ? '/manager/dashboard' : '/dashboard');
-    } else {
-      // AuthContext resolved with user=null: profile fetch failed or RLS issue.
-      // Reset so the user can try again.
+      return;
+    }
+    // user=null, authLoading=false, loginCompleted=true
+    if (!authLoadingStartedRef.current) {
+      // Race window: onAuthStateChange hasn't fired yet — wait for it.
+      return;
+    }
+    // Auth completed its loading cycle but user is still null → real failure.
+    loginSuccessRef.current = false;
+    authLoadingStartedRef.current = false;
+    setLoginCompleted(false);
+    setIsLoading(false);
+    setApiError('Erro ao carregar perfil. Tente novamente.');
+  }, [user, authLoading, loginCompleted, router]);
+
+  // Safety net: if nothing resolves within 8 s (e.g. profile fetch hangs),
+  // unblock the user so they can retry.
+  useEffect(() => {
+    if (!loginCompleted) return;
+    const timer = setTimeout(() => {
       loginSuccessRef.current = false;
+      authLoadingStartedRef.current = false;
       setLoginCompleted(false);
       setIsLoading(false);
-      setApiError('Erro ao carregar perfil. Tente novamente.');
-    }
-  }, [user, authLoading, loginCompleted, router]);
+      setApiError('Tempo esgotado. Verifique sua conexão e tente novamente.');
+    }, 8000);
+    return () => clearTimeout(timer);
+  }, [loginCompleted]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
