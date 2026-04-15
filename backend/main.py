@@ -54,6 +54,12 @@ async def lifespan(_app: FastAPI):
         f"FastAPI application started. Environment: {settings.environment}, "
         f"Debug: {_debug_mode}"
     )
+    # Auth diagnostics — helps confirm pydantic-settings loaded the right values
+    logger.info(
+        f"Auth config: supabase_url={'set' if settings.supabase_url != 'https://placeholder.supabase.co' else 'MISSING'}, "
+        f"anon_key={'set' if settings.supabase_anon_key != 'placeholder' else 'MISSING'}, "
+        f"jwt_secret={'set' if settings.supabase_jwt_secret else 'MISSING'}"
+    )
 
     yield  # ← app is running
 

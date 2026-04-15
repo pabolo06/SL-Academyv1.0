@@ -117,10 +117,24 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
 
         def _validate_sync() -> Optional[dict]:
             from core.config import settings
-            import base64, json
+            import base64, json, os as _os
 
             user_id: Optional[str] = None
             user_email: str = ""
+
+            # pydantic-settings v2 ignores Field(env="...") — read critical auth
+            # vars directly from os.environ so they always work regardless of the
+            # pydantic-settings alias resolution behaviour.
+            _jwt_secret = settings.supabase_jwt_secret or _os.environ.get('SUPABASE_JWT_SECRET', '')
+            _anon_key = settings.supabase_anon_key
+            if not _anon_key or _anon_key == 'placeholder':
+                _anon_key = (_os.environ.get('SUPABASE_KEY', '')
+                             or _os.environ.get('SUPABASE_ANON_KEY', ''))
+
+            logger.debug(
+                f"Auth vars: jwt_secret={'set' if _jwt_secret else 'MISSING'}, "
+                f"anon_key={'set' if _anon_key and _anon_key != 'placeholder' else 'MISSING/placeholder'}"
+            )
 
             # Detect JWT algorithm from header — skip local decode for non-HS256
             jwt_alg = "HS256"
@@ -132,7 +146,7 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
             except Exception:
                 pass
 
-            if settings.supabase_jwt_secret and jwt_alg == "HS256":
+            if _jwt_secret and jwt_alg == "HS256":
                 # Fast path: validate locally — no network round-trip
                 try:
                     import base64
@@ -140,7 +154,7 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
 
                     # Supabase newer projects store the JWT secret as base64.
                     # Try raw string first, then base64-decoded bytes.
-                    raw_secret = settings.supabase_jwt_secret
+                    raw_secret = _jwt_secret
                     try:
                         decoded_secret: bytes = base64.b64decode(
                             raw_secret + "=" * (-len(raw_secret) % 4)
@@ -191,7 +205,7 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
                 try:
                     from supabase import create_client
                     from core.config import settings as _s
-                    auth_client = create_client(_s.supabase_url, _s.supabase_anon_key)
+                    auth_client = create_client(_s.supabase_url, _anon_key)
                     user_response = auth_client.auth.get_user(token)
                     if not user_response.user:
                         logger.warning("Bearer validation: Supabase remote auth returned no user")

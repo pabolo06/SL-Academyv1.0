@@ -3,33 +3,49 @@ SL Academy Platform - Configuration Management
 Loads and validates environment variables using Pydantic Settings
 """
 
-from pydantic_settings import BaseSettings
-from pydantic import Field, validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import Field, validator, AliasChoices
 from typing import List
 
 
 class Settings(BaseSettings):
     """Application settings loaded from environment variables"""
 
+    # pydantic-settings v2: model_config replaces the inner Config class.
+    # populate_by_name=True lets code access fields by their Python name even
+    # when a validation_alias is set (e.g. settings.supabase_anon_key works).
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        case_sensitive=False,
+        extra="ignore",
+        populate_by_name=True,
+    )
+
     # Supabase Configuration
-    supabase_url: str = Field(default="https://placeholder.supabase.co", env="SUPABASE_URL")
-    supabase_anon_key: str = Field(default="placeholder", env="SUPABASE_KEY")
-    supabase_service_key: str = Field(default="placeholder", env="SUPABASE_SERVICE_KEY")
+    # supabase_url, supabase_service_key, supabase_jwt_secret: the env var name
+    # matches the uppercased field name, so no alias needed.
+    supabase_url: str = Field(default="https://placeholder.supabase.co")
+    # Railway uses SUPABASE_KEY (not SUPABASE_ANON_KEY) — alias both names so
+    # either convention works.
+    supabase_anon_key: str = Field(
+        default="placeholder",
+        validation_alias=AliasChoices("SUPABASE_KEY", "SUPABASE_ANON_KEY"),
+    )
+    supabase_service_key: str = Field(default="placeholder")
     # JWT secret for local token validation (Settings > API > JWT Secret in Supabase dashboard)
-    supabase_jwt_secret: str = Field(default="", env="SUPABASE_JWT_SECRET")
+    supabase_jwt_secret: str = Field(default="")
     
     # Database
-    database_url: str = Field(default="postgresql://localhost", env="DATABASE_URL")
-    
+    database_url: str = Field(default="postgresql://localhost")
+
     # API Configuration
-    api_host: str = Field(default="0.0.0.0", env="API_HOST")
-    api_port: int = Field(default=8000, env="API_PORT")
-    api_reload: bool = Field(default=False, env="API_RELOAD")
-    
+    api_host: str = Field(default="0.0.0.0")
+    api_port: int = Field(default=8000)
+    api_reload: bool = Field(default=False)
+
     # CORS Configuration — valor bruto separado por vírgulas, use cors_origins_list para obter a lista
     cors_origins: str = Field(
         default="http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:3003,http://localhost:3004,http://localhost:3005,http://localhost:3006,http://localhost:3007,http://localhost:3008,http://localhost:3009,http://localhost:3010,https://sl-academy.vercel.app",
-        env="CORS_ORIGINS"
     )
 
     @property
@@ -38,13 +54,13 @@ class Settings(BaseSettings):
         if not self.cors_origins:
             return ["http://localhost:3000"]
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
-    
+
     # Session Configuration
-    session_secret_key: str = Field(default="temporary_secret_key_change_me_in_production_32_chars", env="SESSION_SECRET_KEY")
+    session_secret_key: str = Field(default="temporary_secret_key_change_me_in_production_32_chars")
 
     # AI Configuration — OpenAI (embeddings/RAG) + Groq (LLM completions)
-    openai_api_key: str = Field(default="", env="OPENAI_API_KEY")
-    groq_api_key: str = Field(default="", env="GROQ_API_KEY")
+    openai_api_key: str = Field(default="")
+    groq_api_key: str = Field(default="")
 
     @validator("session_secret_key")
     def validate_session_secret(cls, v):
@@ -66,40 +82,36 @@ class Settings(BaseSettings):
             raise ValueError("SUPABASE_URL must start with https://")
         return v
 
-    ai_model: str = Field(default="llama-3.3-70b-versatile", env="AI_MODEL")
-    
+    ai_model: str = Field(default="llama-3.3-70b-versatile")
+
     # Rate Limiting
-    rate_limit_enabled: bool = Field(default=True, env="RATE_LIMIT_ENABLED")
-    
+    rate_limit_enabled: bool = Field(default=True)
+
     # Environment
-    environment: str = Field(default="development", env="ENVIRONMENT")
-    debug: bool = Field(default=False, env="DEBUG")  # Default to False in production
-    
+    environment: str = Field(default="development")
+    debug: bool = Field(default=False)
+
     # Frontend URLs by domain
-    doctor_frontend_url: str = Field(default="http://localhost:3000", env="DOCTOR_FRONTEND_URL")
-    manager_frontend_url: str = Field(default="http://localhost:3001", env="MANAGER_FRONTEND_URL")
+    doctor_frontend_url: str = Field(default="http://localhost:3000")
+    manager_frontend_url: str = Field(default="http://localhost:3001")
 
     # Redis / Cache
-    redis_url: str = Field(default="", env="REDIS_URL")
+    redis_url: str = Field(default="")
 
     # Celery (Async Task Queue)
-    celery_broker_url: str = Field(default="redis://localhost:6379/0", env="CELERY_BROKER_URL")
-    celery_result_backend: str = Field(default="redis://localhost:6379/1", env="CELERY_RESULT_BACKEND")
+    celery_broker_url: str = Field(default="redis://localhost:6379/0")
+    celery_result_backend: str = Field(default="redis://localhost:6379/1")
 
-    cache_ttl_default: int = Field(default=300, env="CACHE_TTL_DEFAULT")
-    cache_ttl_lessons: int = Field(default=600, env="CACHE_TTL_LESSONS")
-    cache_ttl_indicators: int = Field(default=300, env="CACHE_TTL_INDICATORS")
-    cache_ttl_profile: int = Field(default=900, env="CACHE_TTL_PROFILE")
+    cache_ttl_default: int = Field(default=300)
+    cache_ttl_lessons: int = Field(default=600)
+    cache_ttl_indicators: int = Field(default=300)
+    cache_ttl_profile: int = Field(default=900)
 
     # Scoring
-    scoring_pass_threshold: float = Field(default=70.0, env="SCORING_PASS_THRESHOLD")
+    scoring_pass_threshold: float = Field(default=70.0)
 
     # Logging
-    log_level: str = Field(default="INFO", env="LOG_LEVEL")
-    
-    class Config:
-        env_file = ".env"
-        case_sensitive = False
+    log_level: str = Field(default="INFO")
 
 
 # Global settings instance
