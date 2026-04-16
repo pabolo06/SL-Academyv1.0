@@ -19,6 +19,26 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
+@router.get("", response_model=List[Lesson])
+@cached(ttl=600, prefix="lessons")
+async def get_all_lessons(
+    current_user: dict = Depends(get_current_user),
+    db: Client = Depends(get_db)
+):
+    """Get all lessons for the current user's hospital (filtered by RLS)"""
+    try:
+        response = db.table("lessons").select("*").is_(
+            "deleted_at", "null"
+        ).order("position", desc=False).execute()
+        return [Lesson(**lesson) for lesson in response.data]
+    except Exception as e:
+        logger.error(f"Error fetching all lessons: {str(e)}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="An error occurred while fetching lessons"
+        )
+
+
 @router.get("/tracks/{track_id}/lessons", response_model=List[Lesson])
 @cached(ttl=600, prefix="lessons")  # 10 minutes cache
 async def get_track_lessons(
