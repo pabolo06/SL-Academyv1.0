@@ -69,8 +69,12 @@ async def upload_image(
         # Path: {hospital_id}/{random_filename}
         storage_path = f"{current_user['hospital_id']}/{random_filename}"
         
+        # Use service client for storage — user JWT client hits RLS on storage.objects
+        from core.database import Database
+        svc = Database.get_client()
+
         try:
-            db.storage.from_("images").upload(
+            svc.storage.from_("images").upload(
                 path=storage_path,
                 file=file_content,
                 file_options={"content-type": mime_type}
@@ -81,7 +85,7 @@ async def upload_image(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail="Failed to upload image"
             )
-        
+
         # Log file upload
         from utils.audit_logger import audit_logger
         await audit_logger.log_file_upload(
@@ -92,9 +96,9 @@ async def upload_image(
             file_type=mime_type,
             file_size=len(file_content)
         )
-        
+
         # Get signed URL (valid for 1 year)
-        signed_url_response = db.storage.from_("images").create_signed_url(
+        signed_url_response = svc.storage.from_("images").create_signed_url(
             path=storage_path,
             expires_in=31536000  # 1 year in seconds
         )
