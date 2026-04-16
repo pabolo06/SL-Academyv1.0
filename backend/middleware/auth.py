@@ -82,7 +82,7 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
             # Check if session needs refresh (activity within last 5 minutes)
             try:
                 last_activity = datetime.fromisoformat(session["last_activity"])
-                if datetime.utcnow() - last_activity > timedelta(minutes=5):
+                if datetime.utcnow() - last_activity > timedelta(hours=3):
                     request.state.refresh_session = True
             except Exception:
                 pass

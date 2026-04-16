@@ -74,7 +74,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     init();
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
-      if (event === 'SIGNED_OUT' || !session) {
+      if (event === 'SIGNED_OUT') {
+        // Verifica se a sessão realmente acabou antes de deslogar.
+        // O SDK dispara SIGNED_OUT quando o refresh de token falha ao
+        // voltar para a aba — mas o refresh token pode ainda ser válido.
+        const { data: { session: current } } = await supabase.auth.getSession();
+        if (current?.user) {
+          // Sessão recuperada — ignora o SIGNED_OUT
+          return;
+        }
+        setUser(null);
+        setLoading(false);
+        return;
+      }
+      if (!session) {
         setUser(null);
         setLoading(false);
         return;

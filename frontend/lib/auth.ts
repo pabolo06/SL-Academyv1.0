@@ -52,6 +52,12 @@ export async function logout(): Promise<void> {
   try {
     if (isSupabaseConfigured()) {
       await supabase.auth.signOut();
+      // Limpa dados de sessão do localStorage apenas no logout explícito
+      if (typeof window !== 'undefined') {
+        Object.keys(localStorage)
+          .filter(k => k.startsWith('sb-'))
+          .forEach(k => localStorage.removeItem(k));
+      }
       return;
     }
     await fetch(`${API_URL}/api/auth/logout`, {

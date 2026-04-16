@@ -11,18 +11,10 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
   },
 });
 
-// Limpa automaticamente sessões com token inválido/expirado,
-// evitando loops de requisições 400 no console.
-supabase.auth.onAuthStateChange((event) => {
-  if (event === 'TOKEN_REFRESHED') return;
-  if (event === 'SIGNED_OUT') {
-    // Garante que não haja dados de sessão residuais
-    if (typeof window !== 'undefined') {
-      const keys = Object.keys(localStorage).filter(k => k.startsWith('sb-'));
-      keys.forEach(k => localStorage.removeItem(k));
-    }
-  }
-});
+// Não limpa o localStorage no SIGNED_OUT automático — o SDK do Supabase
+// dispara esse evento quando o refresh do token falha (ex: aba inativa voltando).
+// Limpar o localStorage tornaria impossível recuperar a sessão via refresh token.
+// A limpeza explícita é feita apenas no logout manual (lib/auth.ts).
 
 /**
  * Helper to check if Supabase is properly configured
