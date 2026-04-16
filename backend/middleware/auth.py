@@ -141,12 +141,6 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
             except Exception:
                 pass
 
-            logger.warning(
-                f"[JWT-DIAG] jwt_alg={jwt_alg}, "
-                f"jwt_secret={'set' if _jwt_secret else 'MISSING'}, "
-                f"anon_key={'set' if _anon_key and _anon_key != 'placeholder' else 'MISSING/placeholder'}"
-            )
-
             if _jwt_secret and jwt_alg == "HS256":
                 # Fast path: validate locally — no network round-trip
                 try:

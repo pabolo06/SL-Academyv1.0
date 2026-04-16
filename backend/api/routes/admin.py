@@ -43,7 +43,7 @@ async def list_users(
     svc = Database.get_client()
     response = (
         svc.from_("profiles")
-        .select("id, full_name, role, is_focal_point, created_at, updated_at, hospital_id")
+        .select("id, full_name, role, is_focal_point, created_at, hospital_id")
         .eq("hospital_id", current_user["hospital_id"])
         .is_("deleted_at", "null")
         .order("created_at", desc=False)
