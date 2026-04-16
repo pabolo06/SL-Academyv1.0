@@ -45,6 +45,7 @@ export default function LessonManagementClient() {
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null);
     const [successMsg, setSuccessMsg] = useState<string | null>(null);
+    const [formError, setFormError] = useState<string | null>(null);
 
     // Video upload state
     const [videoFile, setVideoFile] = useState<File | null>(null);
@@ -54,13 +55,22 @@ export default function LessonManagementClient() {
 
     useEffect(() => {
         if (!trackId) return;
-        // Wait for Supabase session to initialize before fetching
         if (isSupabaseConfigured()) {
             supabase.auth.getSession().then(() => fetchTrackAndLessons());
         } else {
             fetchTrackAndLessons();
         }
     }, [trackId]);
+
+    // Lock body scroll when modal open
+    useEffect(() => {
+        if (showForm) {
+            document.body.style.overflow = 'hidden';
+        } else {
+            document.body.style.overflow = '';
+        }
+        return () => { document.body.style.overflow = ''; };
+    }, [showForm]);
 
     const fetchTrackAndLessons = async (retryCount = 0) => {
         setIsLoading(true);
@@ -74,7 +84,6 @@ export default function LessonManagementClient() {
             setLessons(lessonsData.filter(l => !l.deleted_at).sort((a, b) => a.position - b.position));
             setIsLoading(false);
         } catch (err: any) {
-            // Auto-retry once on network errors (Supabase session may need to initialize)
             if (retryCount === 0 && err.message === 'Failed to fetch') {
                 setTimeout(() => fetchTrackAndLessons(1), 2000);
             } else {
@@ -86,10 +95,12 @@ export default function LessonManagementClient() {
 
     const handleCreate = () => {
         setEditingLesson(null);
-        const nextPosition = lessons.length > 0 ? Math.max(...lessons.map(l => l.position)) + 1 : 0;
+        const nextPosition = lessons.length > 0 ? Math.max(...lessons.map(l => l.position)) + 1 : 1;
         setFormData({ title: '', description: '', video_url: '', duration_seconds: 0, position: nextPosition });
+        setVideoFile(null);
+        setUploadProgress(0);
+        setFormError(null);
         setShowForm(true);
-        setError(null);
     };
 
     const handleEdit = (lesson: Lesson) => {
@@ -101,67 +112,44 @@ export default function LessonManagementClient() {
             duration_seconds: lesson.duration_seconds,
             position: lesson.position,
         });
+        setVideoFile(null);
+        setFormError(null);
         setShowForm(true);
-        setError(null);
     };
 
     const uploadVideoToSupabase = async (file: File): Promise<string> => {
         if (!isSupabaseConfigured()) {
-            throw new Error('Supabase não está configurado. Configure as variáveis de ambiente.');
+            throw new Error('Supabase não está configurado.');
         }
-
         const fileExt = file.name.split('.').pop()?.toLowerCase() || 'mp4';
         const fileName = `${trackId}/${Date.now()}_${Math.random().toString(36).slice(2)}.${fileExt}`;
-
         setIsUploading(true);
         setUploadProgress(0);
-
         try {
-            // Use XHR for upload progress tracking
             const { data: { session } } = await supabase.auth.getSession();
             if (!session?.access_token) throw new Error('Sessão expirada. Faça login novamente.');
-
             const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
             const uploadUrl = `${supabaseUrl}/storage/v1/object/videos/${fileName}`;
-
             await new Promise<void>((resolve, reject) => {
                 const xhr = new XMLHttpRequest();
                 xhr.open('POST', uploadUrl);
                 xhr.setRequestHeader('Authorization', `Bearer ${session.access_token}`);
                 xhr.setRequestHeader('x-upsert', 'true');
-
                 xhr.upload.onprogress = (event) => {
                     if (event.lengthComputable) {
-                        const pct = Math.round((event.loaded / event.total) * 100);
-                        setUploadProgress(pct);
+                        setUploadProgress(Math.round((event.loaded / event.total) * 100));
                     }
                 };
-
-                xhr.onload = () => {
-                    if (xhr.status >= 200 && xhr.status < 300) {
-                        resolve();
-                    } else {
-                        reject(new Error(`Upload falhou: ${xhr.statusText}`));
-                    }
-                };
-
+                xhr.onload = () => xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error(`Upload falhou: ${xhr.statusText}`));
                 xhr.onerror = () => reject(new Error('Erro de rede durante upload'));
                 xhr.send(file);
             });
-
-            // Get signed URL for the uploaded video
             const { data: signedData, error: signError } = await supabase.storage
-                .from('videos')
-                .createSignedUrl(fileName, 60 * 60 * 24 * 365); // 1 year
-
+                .from('videos').createSignedUrl(fileName, 60 * 60 * 24 * 365);
             if (signError || !signedData?.signedUrl) {
-                // Fallback to public URL if signing fails
-                const { data: publicData } = supabase.storage
-                    .from('videos')
-                    .getPublicUrl(fileName);
+                const { data: publicData } = supabase.storage.from('videos').getPublicUrl(fileName);
                 return publicData.publicUrl;
             }
-
             return signedData.signedUrl;
         } finally {
             setIsUploading(false);
@@ -171,44 +159,33 @@ export default function LessonManagementClient() {
     const handleVideoFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
         if (!file) return;
-
-        // Validate file type
-        const validTypes = ['video/mp4', 'video/webm', 'video/ogg'];
-        if (!validTypes.includes(file.type)) {
-            setError('Formato inválido. Use .mp4, .webm ou .ogg');
+        if (!['video/mp4', 'video/webm', 'video/ogg'].includes(file.type)) {
+            setFormError('Formato inválido. Use .mp4, .webm ou .ogg');
             return;
         }
-
-        // Validate file size (max 500MB)
         if (file.size > 500 * 1024 * 1024) {
-            setError('Ficheiro muito grande. Máximo: 500MB');
+            setFormError('Ficheiro muito grande. Máximo: 500MB');
             return;
         }
-
         setVideoFile(file);
-        setError(null);
+        setFormError(null);
     };
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (!formData.title.trim()) { setError('Título é obrigatório'); return; }
+        if (!formData.title.trim()) { setFormError('Título é obrigatório'); return; }
         if (!editingLesson && !videoFile && !formData.video_url.trim()) {
-            setError('Selecione um ficheiro de vídeo ou insira uma URL'); return;
+            setFormError('Selecione um ficheiro de vídeo ou insira uma URL'); return;
         }
-        if (formData.duration_seconds <= 0) { setError('Duração deve ser maior que zero'); return; }
-
+        if (formData.duration_seconds <= 0) { setFormError('Duração deve ser maior que zero'); return; }
         const duplicate = lessons.find(l => l.position === formData.position && l.id !== editingLesson?.id);
-        if (duplicate) { setError(`Já existe uma aula na posição ${formData.position}`); return; }
+        if (duplicate) { setFormError(`Já existe uma aula na posição ${formData.position}`); return; }
 
         setIsSubmitting(true);
-        setError(null);
+        setFormError(null);
         try {
-            // Upload video if a new file was selected
             let videoUrl = formData.video_url;
-            if (videoFile) {
-                videoUrl = await uploadVideoToSupabase(videoFile);
-            }
-
+            if (videoFile) videoUrl = await uploadVideoToSupabase(videoFile);
             const lessonData = {
                 track_id: String(trackId),
                 title: formData.title.trim(),
@@ -232,7 +209,7 @@ export default function LessonManagementClient() {
             fetchTrackAndLessons();
             setTimeout(() => setSuccessMsg(null), 3000);
         } catch (err: any) {
-            setError(err.message || 'Erro ao salvar aula');
+            setFormError(err.message || 'Erro ao salvar aula');
         } finally {
             setIsSubmitting(false);
         }
@@ -255,7 +232,8 @@ export default function LessonManagementClient() {
         setShowForm(false);
         setFormData({ title: '', description: '', video_url: '', duration_seconds: 0, position: 0 });
         setEditingLesson(null);
-        setError(null);
+        setVideoFile(null);
+        setFormError(null);
     };
 
     const formatDuration = (seconds: number) => {
@@ -263,6 +241,9 @@ export default function LessonManagementClient() {
         const s = seconds % 60;
         return `${m}:${s.toString().padStart(2, '0')}`;
     };
+
+    const durationMinutes = Math.floor((formData.duration_seconds || 0) / 60);
+    const durationSeconds = (formData.duration_seconds || 0) % 60;
 
     return (
         <DashboardLayout requiredRole="manager">
@@ -302,7 +283,7 @@ export default function LessonManagementClient() {
                     </div>
                 )}
 
-                {/* Error */}
+                {/* Page-level error */}
                 {error && (
                     <div className="alert-error">
                         <svg className="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
@@ -312,194 +293,6 @@ export default function LessonManagementClient() {
                             <p>{error}</p>
                             <button onClick={() => fetchTrackAndLessons()} className="mt-1 text-red-300 hover:text-red-200 underline text-xs">Tentar novamente</button>
                         </div>
-                    </div>
-                )}
-
-                {/* Form */}
-                {showForm && (
-                    <div className="card p-6 space-y-4">
-                        <h2 className="section-title">{editingLesson ? 'Editar Aula' : 'Nova Aula'}</h2>
-                        <form onSubmit={handleSubmit} className="space-y-4">
-                            <div>
-                                <label htmlFor="title" className="form-label">Título *</label>
-                                <input
-                                    id="title"
-                                    type="text"
-                                    value={formData.title}
-                                    onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-                                    className="form-input"
-                                    placeholder="Nome da aula"
-                                    disabled={isSubmitting}
-                                />
-                            </div>
-
-                            <div>
-                                <label htmlFor="description" className="form-label">Descrição</label>
-                                <textarea
-                                    id="description"
-                                    value={formData.description}
-                                    onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                                    rows={3}
-                                    className="form-input resize-none"
-                                    placeholder="Descrição da aula (opcional)"
-                                    disabled={isSubmitting}
-                                />
-                            </div>
-
-                            <div>
-                                <label className="form-label">Vídeo da Aula *</label>
-
-                                {/* Upload zone */}
-                                <div
-                                    className={`border-2 border-dashed rounded-lg p-6 text-center cursor-pointer transition-colors ${videoFile
-                                            ? 'border-emerald-500/40 bg-emerald-500/5'
-                                            : 'border-white/10 hover:border-blue-500/40 hover:bg-blue-500/5'
-                                        }`}
-                                    onClick={() => fileInputRef.current?.click()}
-                                >
-                                    <input
-                                        ref={fileInputRef}
-                                        type="file"
-                                        accept="video/mp4,video/webm,video/ogg"
-                                        onChange={handleVideoFileChange}
-                                        className="hidden"
-                                        disabled={isSubmitting || isUploading}
-                                    />
-
-                                    {videoFile ? (
-                                        <div className="space-y-2">
-                                            <p className="text-sm text-emerald-400 font-medium">
-                                                ✓ {videoFile.name}
-                                            </p>
-                                            <p className="text-xs text-slate-500">
-                                                {(videoFile.size / (1024 * 1024)).toFixed(1)} MB
-                                            </p>
-                                        </div>
-                                    ) : (
-                                        <div className="space-y-2">
-                                            <svg className="w-8 h-8 mx-auto text-slate-500" fill="none" stroke="currentColor" strokeWidth={1.5} viewBox="0 0 24 24">
-                                                <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" />
-                                            </svg>
-                                            <p className="text-sm text-slate-400">Clique para selecionar .mp4, .webm ou .ogg</p>
-                                            <p className="text-xs text-slate-600">Máximo: 500MB</p>
-                                        </div>
-                                    )}
-                                </div>
-
-                                {/* Upload Progress Bar */}
-                                {isUploading && (
-                                    <div className="mt-3 space-y-1">
-                                        <div className="flex justify-between text-xs text-slate-400">
-                                            <span>Enviando vídeo...</span>
-                                            <span>{uploadProgress}%</span>
-                                        </div>
-                                        <div className="w-full h-2 bg-gray-700 rounded-full overflow-hidden">
-                                            <div
-                                                className="h-full bg-blue-500 rounded-full transition-all duration-300"
-                                                style={{ width: `${uploadProgress}%` }}
-                                            />
-                                        </div>
-                                    </div>
-                                )}
-
-                                {/* Fallback: URL manual */}
-                                {!videoFile && (
-                                    <div className="mt-3">
-                                        <label htmlFor="video_url" className="block text-xs text-slate-500 mb-1">Ou insira uma URL directa:</label>
-                                        <input
-                                            id="video_url"
-                                            type="url"
-                                            value={formData.video_url}
-                                            onChange={(e) => setFormData({ ...formData, video_url: e.target.value })}
-                                            className="form-input"
-                                            placeholder="https://storage.example.com/video.mp4"
-                                            disabled={isSubmitting}
-                                        />
-                                    </div>
-                                )}
-                            </div>
-
-                            <div className="grid grid-cols-2 gap-4">
-                                <div>
-                                    <label className="form-label">Duração *</label>
-                                    <div className="grid grid-cols-2 gap-2">
-                                        <div>
-                                            <label htmlFor="duration_minutes" className="block text-xs text-slate-500 mb-1">Minutos</label>
-                                            <input
-                                                id="duration_minutes"
-                                                type="number"
-                                                min="0"
-                                                value={Math.floor((formData.duration_seconds || 0) / 60)}
-                                                onChange={(e) => {
-                                                    const m = Math.max(0, parseInt(e.target.value) || 0);
-                                                    const s = (formData.duration_seconds || 0) % 60;
-                                                    setFormData({ ...formData, duration_seconds: m * 60 + s });
-                                                }}
-                                                className="form-input"
-                                                disabled={isSubmitting}
-                                                placeholder="0"
-                                            />
-                                        </div>
-                                        <div>
-                                            <label htmlFor="duration_seconds" className="block text-xs text-slate-500 mb-1">Segundos</label>
-                                            <input
-                                                id="duration_seconds"
-                                                type="number"
-                                                min="0"
-                                                max="59"
-                                                value={(formData.duration_seconds || 0) % 60}
-                                                onChange={(e) => {
-                                                    const m = Math.floor((formData.duration_seconds || 0) / 60);
-                                                    const s = Math.min(59, Math.max(0, parseInt(e.target.value) || 0));
-                                                    setFormData({ ...formData, duration_seconds: m * 60 + s });
-                                                }}
-                                                className="form-input"
-                                                disabled={isSubmitting}
-                                                placeholder="0"
-                                            />
-                                        </div>
-                                    </div>
-                                </div>
-
-                                <div>
-                                    <label htmlFor="position" className="form-label">Posição *</label>
-                                    <input
-                                        id="position"
-                                        type="number"
-                                        min="0"
-                                        value={formData.position}
-                                        onChange={(e) => setFormData({ ...formData, position: parseInt(e.target.value) || 0 })}
-                                        className="form-input"
-                                        disabled={isSubmitting}
-                                    />
-                                </div>
-                            </div>
-
-                            <div className="flex gap-3 pt-2">
-                                <button
-                                    type="submit"
-                                    disabled={isSubmitting}
-                                    className="btn-primary flex-1 justify-center"
-                                >
-                                    {isSubmitting ? (
-                                        <>
-                                            <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                                            Salvando...
-                                        </>
-                                    ) : (
-                                        editingLesson ? 'Salvar Alterações' : 'Criar Aula'
-                                    )}
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={handleCancel}
-                                    disabled={isSubmitting}
-                                    className="btn-secondary"
-                                >
-                                    Cancelar
-                                </button>
-                            </div>
-                        </form>
                     </div>
                 )}
 
@@ -529,12 +322,9 @@ export default function LessonManagementClient() {
                         {lessons.map((lesson) => (
                             <div key={lesson.id} className="card p-4">
                                 <div className="flex items-start gap-4">
-                                    {/* Position badge */}
                                     <div className="flex-shrink-0 w-11 h-11 bg-blue-600/15 border border-blue-500/20 rounded-lg flex items-center justify-center">
                                         <span className="text-sm font-bold text-blue-400">{lesson.position}</span>
                                     </div>
-
-                                    {/* Content */}
                                     <div className="flex-1 min-w-0">
                                         <h3 className="text-sm font-semibold text-slate-100 leading-snug">{lesson.title}</h3>
                                         {lesson.description && (
@@ -555,8 +345,6 @@ export default function LessonManagementClient() {
                                             </span>
                                         </div>
                                     </div>
-
-                                    {/* Actions */}
                                     <div className="flex gap-2 flex-shrink-0">
                                         <button
                                             onClick={() => handleEdit(lesson)}
@@ -568,8 +356,7 @@ export default function LessonManagementClient() {
                                             onClick={() => handleDelete(lesson.id)}
                                             className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors ${deleteConfirm === lesson.id
                                                 ? 'bg-red-600 text-white border-red-500 hover:bg-red-700'
-                                                : 'bg-white/5 text-slate-400 border-white/10 hover:text-red-400 hover:border-red-500/30'
-                                                }`}
+                                                : 'bg-white/5 text-slate-400 border-white/10 hover:text-red-400 hover:border-red-500/30'}`}
                                         >
                                             {deleteConfirm === lesson.id ? 'Confirmar?' : 'Excluir'}
                                         </button>
@@ -577,16 +364,262 @@ export default function LessonManagementClient() {
                                 </div>
                             </div>
                         ))}
+                        <p className="text-xs text-slate-500 text-center pb-4">
+                            {lessons.length} {lessons.length === 1 ? 'aula' : 'aulas'} nesta trilha
+                        </p>
                     </div>
                 )}
-
-                {/* Lesson count summary */}
-                {!isLoading && lessons.length > 0 && (
-                    <p className="text-xs text-slate-500 text-center pb-4">
-                        {lessons.length} {lessons.length === 1 ? 'aula' : 'aulas'} nesta trilha
-                    </p>
-                )}
             </div>
+
+            {/* Modal overlay */}
+            {showForm && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+                    {/* Backdrop */}
+                    <div
+                        className="absolute inset-0 bg-black/70 backdrop-blur-sm"
+                        onClick={!isSubmitting ? handleCancel : undefined}
+                    />
+
+                    {/* Modal panel */}
+                    <div className="relative w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl bg-slate-900 border border-white/10 shadow-2xl">
+                        {/* Modal header */}
+                        <div className="flex items-center justify-between px-6 py-4 border-b border-white/10 sticky top-0 bg-slate-900 z-10">
+                            <div>
+                                <h2 className="text-base font-semibold text-slate-100">
+                                    {editingLesson ? 'Editar Aula' : 'Nova Aula'}
+                                </h2>
+                                <p className="text-xs text-slate-500 mt-0.5">
+                                    {track?.title}
+                                </p>
+                            </div>
+                            <button
+                                onClick={handleCancel}
+                                disabled={isSubmitting}
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-white/5 transition-colors"
+                            >
+                                <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                                </svg>
+                            </button>
+                        </div>
+
+                        {/* Form */}
+                        <form onSubmit={handleSubmit} className="px-6 py-5 space-y-5">
+                            {/* Form error */}
+                            {formError && (
+                                <div className="flex items-start gap-2 p-3 bg-red-500/10 border border-red-500/20 rounded-lg text-red-400 text-sm">
+                                    <svg className="w-4 h-4 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+                                        <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z" />
+                                    </svg>
+                                    {formError}
+                                </div>
+                            )}
+
+                            {/* Título */}
+                            <div className="space-y-1.5">
+                                <label htmlFor="title" className="block text-sm font-medium text-slate-300">
+                                    Título <span className="text-red-400">*</span>
+                                </label>
+                                <input
+                                    id="title"
+                                    type="text"
+                                    value={formData.title}
+                                    onChange={(e) => setFormData({ ...formData, title: e.target.value })}
+                                    className="form-input"
+                                    placeholder="Ex: Introdução à Cardiologia"
+                                    disabled={isSubmitting}
+                                    autoFocus
+                                />
+                            </div>
+
+                            {/* Descrição */}
+                            <div className="space-y-1.5">
+                                <label htmlFor="description" className="block text-sm font-medium text-slate-300">
+                                    Descrição <span className="text-slate-500 font-normal">(opcional)</span>
+                                </label>
+                                <textarea
+                                    id="description"
+                                    value={formData.description}
+                                    onChange={(e) => setFormData({ ...formData, description: e.target.value })}
+                                    rows={3}
+                                    className="form-input resize-none"
+                                    placeholder="Breve descrição do conteúdo da aula"
+                                    disabled={isSubmitting}
+                                />
+                            </div>
+
+                            {/* Vídeo */}
+                            <div className="space-y-1.5">
+                                <label className="block text-sm font-medium text-slate-300">
+                                    Vídeo da Aula <span className="text-red-400">*</span>
+                                </label>
+
+                                {/* Upload zone */}
+                                <div
+                                    className={`border-2 border-dashed rounded-xl p-5 text-center cursor-pointer transition-all ${videoFile
+                                        ? 'border-emerald-500/40 bg-emerald-500/5'
+                                        : 'border-white/10 hover:border-blue-500/40 hover:bg-blue-500/5'
+                                        }`}
+                                    onClick={() => !isSubmitting && !isUploading && fileInputRef.current?.click()}
+                                >
+                                    <input
+                                        ref={fileInputRef}
+                                        type="file"
+                                        accept="video/mp4,video/webm,video/ogg"
+                                        onChange={handleVideoFileChange}
+                                        className="hidden"
+                                        disabled={isSubmitting || isUploading}
+                                    />
+                                    {videoFile ? (
+                                        <div className="space-y-1">
+                                            <div className="w-8 h-8 mx-auto rounded-full bg-emerald-500/15 flex items-center justify-center">
+                                                <svg className="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+                                                    <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 12.75l6 6 9-13.5" />
+                                                </svg>
+                                            </div>
+                                            <p className="text-sm font-medium text-emerald-400 truncate max-w-xs mx-auto">{videoFile.name}</p>
+                                            <p className="text-xs text-slate-500">{(videoFile.size / (1024 * 1024)).toFixed(1)} MB</p>
+                                            <button
+                                                type="button"
+                                                onClick={(e) => { e.stopPropagation(); setVideoFile(null); }}
+                                                className="text-xs text-slate-500 hover:text-slate-300 underline"
+                                            >
+                                                Remover
+                                            </button>
+                                        </div>
+                                    ) : (
+                                        <div className="space-y-2">
+                                            <svg className="w-8 h-8 mx-auto text-slate-500" fill="none" stroke="currentColor" strokeWidth={1.5} viewBox="0 0 24 24">
+                                                <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" />
+                                            </svg>
+                                            <p className="text-sm text-slate-400">Clique para selecionar <span className="text-slate-300 font-medium">.mp4, .webm ou .ogg</span></p>
+                                            <p className="text-xs text-slate-600">Máximo: 500MB</p>
+                                        </div>
+                                    )}
+                                </div>
+
+                                {/* Upload progress */}
+                                {isUploading && (
+                                    <div className="space-y-1">
+                                        <div className="flex justify-between text-xs text-slate-400">
+                                            <span>Enviando vídeo...</span>
+                                            <span>{uploadProgress}%</span>
+                                        </div>
+                                        <div className="w-full h-1.5 bg-slate-700 rounded-full overflow-hidden">
+                                            <div
+                                                className="h-full bg-blue-500 rounded-full transition-all duration-300"
+                                                style={{ width: `${uploadProgress}%` }}
+                                            />
+                                        </div>
+                                    </div>
+                                )}
+
+                                {/* URL alternativa */}
+                                {!videoFile && (
+                                    <div className="space-y-1.5">
+                                        <label htmlFor="video_url" className="block text-xs font-medium text-slate-500">
+                                            Ou insira uma URL directa:
+                                        </label>
+                                        <input
+                                            id="video_url"
+                                            type="url"
+                                            value={formData.video_url}
+                                            onChange={(e) => setFormData({ ...formData, video_url: e.target.value })}
+                                            className="form-input"
+                                            placeholder="https://storage.example.com/video.mp4"
+                                            disabled={isSubmitting}
+                                        />
+                                    </div>
+                                )}
+                            </div>
+
+                            {/* Duração + Posição */}
+                            <div className="grid grid-cols-2 gap-4">
+                                <div className="space-y-1.5">
+                                    <label className="block text-sm font-medium text-slate-300">
+                                        Duração <span className="text-red-400">*</span>
+                                    </label>
+                                    <div className="grid grid-cols-2 gap-2">
+                                        <div className="space-y-1">
+                                            <span className="block text-xs text-slate-500">Minutos</span>
+                                            <input
+                                                type="number"
+                                                min="0"
+                                                value={durationMinutes}
+                                                onChange={(e) => {
+                                                    const m = Math.max(0, parseInt(e.target.value) || 0);
+                                                    setFormData({ ...formData, duration_seconds: m * 60 + durationSeconds });
+                                                }}
+                                                className="form-input"
+                                                disabled={isSubmitting}
+                                                placeholder="0"
+                                            />
+                                        </div>
+                                        <div className="space-y-1">
+                                            <span className="block text-xs text-slate-500">Segundos</span>
+                                            <input
+                                                type="number"
+                                                min="0"
+                                                max="59"
+                                                value={durationSeconds}
+                                                onChange={(e) => {
+                                                    const s = Math.min(59, Math.max(0, parseInt(e.target.value) || 0));
+                                                    setFormData({ ...formData, duration_seconds: durationMinutes * 60 + s });
+                                                }}
+                                                className="form-input"
+                                                disabled={isSubmitting}
+                                                placeholder="0"
+                                            />
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div className="space-y-1.5">
+                                    <label htmlFor="position" className="block text-sm font-medium text-slate-300">
+                                        Posição <span className="text-red-400">*</span>
+                                    </label>
+                                    <input
+                                        id="position"
+                                        type="number"
+                                        min="0"
+                                        value={formData.position}
+                                        onChange={(e) => setFormData({ ...formData, position: parseInt(e.target.value) || 0 })}
+                                        className="form-input"
+                                        disabled={isSubmitting}
+                                    />
+                                    <p className="text-xs text-slate-600">Ordem de exibição na trilha</p>
+                                </div>
+                            </div>
+
+                            {/* Actions */}
+                            <div className="flex gap-3 pt-1">
+                                <button
+                                    type="button"
+                                    onClick={handleCancel}
+                                    disabled={isSubmitting}
+                                    className="btn-secondary flex-1 justify-center"
+                                >
+                                    Cancelar
+                                </button>
+                                <button
+                                    type="submit"
+                                    disabled={isSubmitting || isUploading}
+                                    className="btn-primary flex-1 justify-center"
+                                >
+                                    {isSubmitting || isUploading ? (
+                                        <>
+                                            <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                                            {isUploading ? `Enviando ${uploadProgress}%` : 'Salvando...'}
+                                        </>
+                                    ) : (
+                                        editingLesson ? 'Salvar Alterações' : 'Criar Aula'
+                                    )}
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
         </DashboardLayout>
     );
 }
