@@ -12,7 +12,6 @@ from utils.rate_limiter import rate_limiter, _get_client_ip
 UPLOAD_MAX_PER_HOUR = 20
 UPLOAD_WINDOW_SECONDS = 60 * 60
 from core.database import get_db
-from core.config import settings
 from supabase import Client
 import logging
 from io import BytesIO
@@ -130,29 +129,56 @@ async def upload_image(
         )
 
 
-class SignVideoRequest(BaseModel):
+class VideoPathRequest(BaseModel):
     path: str
+
+
+@router.post("/video-presigned")
+async def create_video_presigned_upload(
+    body: VideoPathRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    """
+    Generate a presigned upload URL for a video.
+    Browser uploads directly to this URL (PUT, no auth header required).
+    Bypasses RLS entirely — service client generates the signed URL.
+    """
+    if current_user.get("role") != "manager":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Managers only")
+    try:
+        from core.database import Database
+        svc = Database.get_client()
+        result = svc.storage.from_("videos").create_signed_upload_url(body.path)
+        # supabase-py returns dict with 'signedURL' and 'token'
+        signed_url = result.get("signedURL") or result.get("signed_url") or result.get("url")
+        if not signed_url:
+            logger.error(f"create_signed_upload_url returned: {result}")
+            raise HTTPException(status_code=500, detail="Failed to generate presigned URL")
+        return {"signed_url": signed_url, "path": body.path}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"video-presigned error: {type(e).__name__}: {e}")
+        raise HTTPException(status_code=500, detail="Failed to generate presigned URL")
 
 
 @router.post("/sign-video")
 async def sign_video_url(
-    body: SignVideoRequest,
+    body: VideoPathRequest,
     current_user: dict = Depends(get_current_user),
 ):
     """
-    Generate a signed URL for a video already uploaded to Supabase Storage.
-    Uses the service client to bypass RLS on storage.objects.
-    Only accessible to managers.
+    Generate a signed read URL for a video already uploaded.
+    Uses service client to bypass RLS on storage.objects.
     """
     if current_user.get("role") != "manager":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Managers only")
-
     try:
         from core.database import Database
         svc = Database.get_client()
         response = svc.storage.from_("videos").create_signed_url(
             path=body.path,
-            expires_in=31536000,  # 1 year
+            expires_in=31536000,
         )
         signed_url = response.get("signedURL") or response.get("signedUrl")
         if not signed_url:

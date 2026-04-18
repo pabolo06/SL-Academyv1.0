@@ -129,14 +129,28 @@ export default function LessonManagementClient() {
         try {
             const { data: { session } } = await supabase.auth.getSession();
             if (!session?.access_token) throw new Error('Sessão expirada. Faça login novamente.');
-            const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-            const uploadUrl = `${supabaseUrl}/storage/v1/object/videos/${fileName}`;
+            const API_BASE = process.env.NEXT_PUBLIC_API_URL || '';
+
+            // Step 1: Get presigned upload URL from backend (service client — bypasses RLS)
+            const presignRes = await fetch(`${API_BASE}/api/upload/video-presigned`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${session.access_token}`,
+                },
+                body: JSON.stringify({ path: fileName }),
+            });
+            if (!presignRes.ok) {
+                const err = await presignRes.text();
+                throw new Error(`Falha ao obter URL de upload: ${err}`);
+            }
+            const { signed_url } = await presignRes.json();
+
+            // Step 2: PUT file directly to presigned URL (no Authorization header — Supabase signs it)
             await new Promise<void>((resolve, reject) => {
                 const xhr = new XMLHttpRequest();
-                xhr.open('POST', uploadUrl);
-                xhr.setRequestHeader('Authorization', `Bearer ${session.access_token}`);
+                xhr.open('PUT', signed_url);
                 xhr.setRequestHeader('Content-Type', file.type || 'video/mp4');
-                xhr.setRequestHeader('x-upsert', 'true');
                 xhr.upload.onprogress = (event) => {
                     if (event.lengthComputable) setUploadProgress(Math.round((event.loaded / event.total) * 100));
                 };
@@ -144,8 +158,8 @@ export default function LessonManagementClient() {
                 xhr.onerror = () => reject(new Error('Erro de rede durante upload'));
                 xhr.send(file);
             });
-            // createSignedUrl via backend para contornar RLS do storage
-            const API_BASE = process.env.NEXT_PUBLIC_API_URL || '';
+
+            // Step 3: Get signed read URL from backend
             const signRes = await fetch(`${API_BASE}/api/upload/sign-video`, {
                 method: 'POST',
                 headers: {
@@ -154,13 +168,9 @@ export default function LessonManagementClient() {
                 },
                 body: JSON.stringify({ path: fileName }),
             });
-            if (signRes.ok) {
-                const { url } = await signRes.json();
-                return url;
-            }
-            // fallback: URL pública
-            const { data: publicData } = supabase.storage.from('videos').getPublicUrl(fileName);
-            return publicData.publicUrl;
+            if (!signRes.ok) throw new Error('Falha ao gerar URL de leitura do vídeo');
+            const { url } = await signRes.json();
+            return url;
         } finally {
             setIsUploading(false);
         }
