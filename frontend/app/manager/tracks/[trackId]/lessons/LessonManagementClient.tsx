@@ -135,21 +135,32 @@ export default function LessonManagementClient() {
                 const xhr = new XMLHttpRequest();
                 xhr.open('POST', uploadUrl);
                 xhr.setRequestHeader('Authorization', `Bearer ${session.access_token}`);
+                xhr.setRequestHeader('Content-Type', file.type || 'video/mp4');
                 xhr.setRequestHeader('x-upsert', 'true');
                 xhr.upload.onprogress = (event) => {
                     if (event.lengthComputable) setUploadProgress(Math.round((event.loaded / event.total) * 100));
                 };
-                xhr.onload = () => xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error(`Upload falhou: ${xhr.statusText}`));
+                xhr.onload = () => xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error(`Upload falhou: ${xhr.status} ${xhr.responseText}`));
                 xhr.onerror = () => reject(new Error('Erro de rede durante upload'));
                 xhr.send(file);
             });
-            const { data: signedData, error: signError } = await supabase.storage
-                .from('videos').createSignedUrl(fileName, 60 * 60 * 24 * 365);
-            if (signError || !signedData?.signedUrl) {
-                const { data: publicData } = supabase.storage.from('videos').getPublicUrl(fileName);
-                return publicData.publicUrl;
+            // createSignedUrl via backend para contornar RLS do storage
+            const API_BASE = process.env.NEXT_PUBLIC_API_URL || '';
+            const signRes = await fetch(`${API_BASE}/api/upload/sign-video`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${session.access_token}`,
+                },
+                body: JSON.stringify({ path: fileName }),
+            });
+            if (signRes.ok) {
+                const { url } = await signRes.json();
+                return url;
             }
-            return signedData.signedUrl;
+            // fallback: URL pública
+            const { data: publicData } = supabase.storage.from('videos').getPublicUrl(fileName);
+            return publicData.publicUrl;
         } finally {
             setIsUploading(false);
         }

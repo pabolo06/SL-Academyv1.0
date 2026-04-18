@@ -130,6 +130,41 @@ async def upload_image(
         )
 
 
+class SignVideoRequest(BaseModel):
+    path: str
+
+
+@router.post("/sign-video")
+async def sign_video_url(
+    body: SignVideoRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    """
+    Generate a signed URL for a video already uploaded to Supabase Storage.
+    Uses the service client to bypass RLS on storage.objects.
+    Only accessible to managers.
+    """
+    if current_user.get("role") != "manager":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Managers only")
+
+    try:
+        from core.database import Database
+        svc = Database.get_client()
+        response = svc.storage.from_("videos").create_signed_url(
+            path=body.path,
+            expires_in=31536000,  # 1 year
+        )
+        signed_url = response.get("signedURL") or response.get("signedUrl")
+        if not signed_url:
+            raise HTTPException(status_code=500, detail="Failed to generate signed URL")
+        return {"url": signed_url}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"sign-video error: {e}")
+        raise HTTPException(status_code=500, detail="Failed to generate signed URL")
+
+
 @router.post("/spreadsheet")
 async def upload_spreadsheet(
     request: Request,
