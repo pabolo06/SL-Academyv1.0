@@ -162,8 +162,8 @@ export default function LessonManagementClient() {
             setFormError('Formato inválido. Use .mp4, .webm ou .ogg');
             return;
         }
-        if (file.size > 500 * 1024 * 1024) {
-            setFormError('Ficheiro muito grande. Máximo: 500MB');
+        if (file.size > 700 * 1024 * 1024) {
+            setFormError('Ficheiro muito grande. Máximo: 700MB');
             return;
         }
         setVideoFile(file);
@@ -513,7 +513,7 @@ export default function LessonManagementClient() {
                                             <p className="text-[10px] font-black text-white uppercase tracking-widest">
                                                 Selecionar Arquivo
                                             </p>
-                                            <p className="text-[9px] font-black text-[#D6E3FF]/20 uppercase tracking-widest">.mp4 · .webm · .ogg — Máx. 500MB</p>
+                                            <p className="text-[9px] font-black text-[#D6E3FF]/20 uppercase tracking-widest">.mp4 · .webm · .ogg — Máx. 700MB</p>
                                         </div>
                                     )}
                                 </div>
