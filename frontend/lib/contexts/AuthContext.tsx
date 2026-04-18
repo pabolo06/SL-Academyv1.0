@@ -49,62 +49,44 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const fetchProfile = (uid: string) =>
       Promise.race([
         supabase.from('profiles').select('*, hospitals(name)').eq('id', uid).single(),
-        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), 7000)),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), 15000)),
       ]);
 
-    const init = async () => {
+    // onAuthStateChange fires INITIAL_SESSION on mount — use it as the single
+    // source of truth for session state. Avoids the init()/INITIAL_SESSION race
+    // that caused double profile fetches and intermittent logouts.
+    const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
+      // JWT rotation — profile data hasn't changed, nothing to do.
+      // Without this guard every token refresh (every ~1 h) re-fetched the
+      // profile and, if it timed out, logged the user out mid-navigation.
+      if (event === 'TOKEN_REFRESHED') return;
+
+      if (event === 'SIGNED_OUT') {
+        // Supabase fires SIGNED_OUT when the background token refresh fails
+        // (e.g. returning from an inactive tab). Verify the session is truly
+        // gone before logging the user out.
+        const { data: { session: current } } = await supabase.auth.getSession();
+        if (current?.user) return; // session recovered — ignore
+        setUser(null);
+        setLoading(false);
+        return;
+      }
+
+      if (!session?.user) {
+        setUser(null);
+        setLoading(false);
+        return;
+      }
+
+      // INITIAL_SESSION, SIGNED_IN, USER_UPDATED — fetch profile once.
+      setLoading(true);
       try {
-        const { data: { session } } = await supabase.auth.getSession();
-        if (session?.user) {
-          try {
-            const { data: profile } = await fetchProfile(session.user.id);
-            setUser(buildProfile(session.user.id, session.user.email || '', profile));
-          } catch {
-            setUser(null);
-          }
-        } else {
-          setUser(null);
-        }
+        const { data: profile } = await fetchProfile(session.user.id);
+        setUser(buildProfile(session.user.id, session.user.email || '', profile));
       } catch {
         setUser(null);
       } finally {
         setLoading(false);
-      }
-    };
-    init();
-
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
-      if (event === 'SIGNED_OUT') {
-        // Verifica se a sessão realmente acabou antes de deslogar.
-        // O SDK dispara SIGNED_OUT quando o refresh de token falha ao
-        // voltar para a aba — mas o refresh token pode ainda ser válido.
-        const { data: { session: current } } = await supabase.auth.getSession();
-        if (current?.user) {
-          // Sessão recuperada — ignora o SIGNED_OUT
-          return;
-        }
-        setUser(null);
-        setLoading(false);
-        return;
-      }
-      if (!session) {
-        setUser(null);
-        setLoading(false);
-        return;
-      }
-      if (session?.user) {
-        // Block ProtectedRoute from redirecting while profile is loading.
-        // Without this, router.push() from the login page races against this
-        // async fetch — dashboard sees user=null and bounces back to /login.
-        setLoading(true);
-        try {
-          const { data: profile } = await fetchProfile(session.user.id);
-          setUser(buildProfile(session.user.id, session.user.email || '', profile));
-        } catch {
-          setUser(null);
-        } finally {
-          setLoading(false);
-        }
       }
     });
 

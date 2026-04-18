@@ -1,9 +1,9 @@
 import type { Metadata, Viewport } from "next"
-import { Outfit, Space_Mono } from "next/font/google"
+import { Inter, Space_Mono } from "next/font/google"
 import "./globals.css"
 import { AuthProvider } from "@/lib/contexts/AuthContext"
 
-const geist = Outfit({ subsets: ["latin"], variable: "--font-geist" })
+const geist = Inter({ subsets: ["latin"], variable: "--font-geist" })
 const geistMono = Space_Mono({ weight: ["400", "700"], subsets: ["latin"], variable: "--font-geist-mono" })
 
 export const metadata: Metadata = {

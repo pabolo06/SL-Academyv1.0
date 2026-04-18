@@ -6,19 +6,24 @@ import { DashboardLayout } from '@/components/DashboardLayout';
 import { trackApi, lessonApi } from '@/lib/api';
 import { Track, Lesson } from '@/types';
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
+import {
+    Plus, Edit3, Trash2, Play, RefreshCw, Settings, ChevronLeft,
+    CheckCircle2, AlertCircle, Clock, Upload, X, Film,
+} from 'lucide-react';
 
 function SkeletonLesson() {
     return (
-        <div className="card p-4 flex items-start gap-4">
-            <div className="skeleton w-12 h-12 rounded-lg flex-shrink-0" />
-            <div className="flex-1 space-y-2">
-                <div className="skeleton h-4 w-1/2" />
-                <div className="skeleton h-3 w-3/4" />
-                <div className="skeleton h-3 w-1/3" />
+        <div className="bg-[#0D1C32] border border-white/5 p-8 animate-pulse">
+            <div className="flex items-start gap-6 mb-8">
+                <div className="w-12 h-12 bg-white/5 flex-shrink-0" />
+                <div className="flex-1 space-y-3">
+                    <div className="h-4 bg-white/5 w-2/3" />
+                    <div className="h-3 bg-white/5 w-1/2" />
+                </div>
             </div>
-            <div className="flex gap-2">
-                <div className="skeleton h-9 w-16 rounded-lg" />
-                <div className="skeleton h-9 w-16 rounded-lg" />
+            <div className="grid grid-cols-2 gap-0.5">
+                <div className="h-10 bg-white/5" />
+                <div className="h-10 bg-white/5" />
             </div>
         </div>
     );
@@ -47,7 +52,6 @@ export default function LessonManagementClient() {
     const [successMsg, setSuccessMsg] = useState<string | null>(null);
     const [formError, setFormError] = useState<string | null>(null);
 
-    // Video upload state
     const [videoFile, setVideoFile] = useState<File | null>(null);
     const [uploadProgress, setUploadProgress] = useState(0);
     const [isUploading, setIsUploading] = useState(false);
@@ -62,7 +66,6 @@ export default function LessonManagementClient() {
         }
     }, [trackId]);
 
-    // Lock body scroll when modal open
     useEffect(() => {
         if (showForm) {
             document.body.style.overflow = 'hidden';
@@ -118,9 +121,7 @@ export default function LessonManagementClient() {
     };
 
     const uploadVideoToSupabase = async (file: File): Promise<string> => {
-        if (!isSupabaseConfigured()) {
-            throw new Error('Supabase não está configurado.');
-        }
+        if (!isSupabaseConfigured()) throw new Error('Supabase não está configurado.');
         const fileExt = file.name.split('.').pop()?.toLowerCase() || 'mp4';
         const fileName = `${trackId}/${Date.now()}_${Math.random().toString(36).slice(2)}.${fileExt}`;
         setIsUploading(true);
@@ -136,9 +137,7 @@ export default function LessonManagementClient() {
                 xhr.setRequestHeader('Authorization', `Bearer ${session.access_token}`);
                 xhr.setRequestHeader('x-upsert', 'true');
                 xhr.upload.onprogress = (event) => {
-                    if (event.lengthComputable) {
-                        setUploadProgress(Math.round((event.loaded / event.total) * 100));
-                    }
+                    if (event.lengthComputable) setUploadProgress(Math.round((event.loaded / event.total) * 100));
                 };
                 xhr.onload = () => xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error(`Upload falhou: ${xhr.statusText}`));
                 xhr.onerror = () => reject(new Error('Erro de rede durante upload'));
@@ -196,10 +195,10 @@ export default function LessonManagementClient() {
             };
             if (editingLesson) {
                 await lessonApi.update(editingLesson.id, lessonData);
-                setSuccessMsg('Aula atualizada com sucesso');
+                setSuccessMsg('MÓDULO ATUALIZADO NO CORE');
             } else {
                 await lessonApi.create(lessonData);
-                setSuccessMsg('Aula criada com sucesso');
+                setSuccessMsg('NOVO MÓDULO REGISTRADO');
             }
             setShowForm(false);
             setFormData({ title: '', description: '', video_url: '', duration_seconds: 0, position: 0 });
@@ -220,7 +219,7 @@ export default function LessonManagementClient() {
         try {
             await lessonApi.delete(lessonId);
             setDeleteConfirm(null);
-            setSuccessMsg('Aula excluída');
+            setSuccessMsg('MÓDULO REMOVIDO DO REGISTRO');
             fetchTrackAndLessons();
             setTimeout(() => setSuccessMsg(null), 3000);
         } catch (err: any) {
@@ -247,219 +246,240 @@ export default function LessonManagementClient() {
 
     return (
         <DashboardLayout requiredRole="manager">
-            <div className="max-w-4xl mx-auto space-y-6">
+            <div className="max-w-7xl mx-auto space-y-10">
+
                 {/* Header */}
-                <div className="page-header">
-                    <div className="flex items-center gap-3">
-                        <button
-                            onClick={() => router.push('/manager/tracks')}
-                            className="p-2 rounded-lg border border-white/10 text-slate-400 hover:text-slate-200 hover:bg-white/5 transition-colors"
-                            aria-label="Voltar"
-                        >
-                            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
-                            </svg>
-                        </button>
-                        <div>
-                            <h1 className="page-title">{track?.title || 'Gerenciar Aulas'}</h1>
-                            <p className="page-subtitle">Aulas desta trilha</p>
+                <div className="flex flex-col md:flex-row md:items-end justify-between gap-8 py-2">
+                    <div>
+                        <div className="flex items-center gap-3 mb-4">
+                            <button
+                                onClick={() => router.push('/manager/tracks')}
+                                className="flex items-center gap-2 text-[#D6E3FF]/30 hover:text-white transition-colors"
+                            >
+                                <ChevronLeft size={14} strokeWidth={3} />
+                            </button>
+                            <div className="w-1.5 h-6 bg-[#E9C349]" />
+                            <span className="text-[10px] font-black text-white uppercase tracking-[0.4em]">
+                                Administrative Portal : Lesson Logistics
+                            </span>
                         </div>
+                        <h1 className="text-4xl sm:text-5xl font-black text-white tracking-tighter uppercase mb-2">
+                            {track?.title || 'Gerenciar'} <span className="text-[#E9C349]">Módulos</span>
+                        </h1>
+                        <p className="text-[#D6E3FF]/40 text-sm font-bold uppercase tracking-widest leading-relaxed max-w-2xl">
+                            Conteúdo educacional desta trilha clínica. Gerencie os módulos de treinamento e sua sequência de exibição.
+                        </p>
                     </div>
-                    <button onClick={handleCreate} className="btn-primary">
-                        <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
-                        </svg>
-                        Nova Aula
+
+                    <button
+                        onClick={handleCreate}
+                        className="flex items-center justify-center gap-3 px-8 py-4 bg-[#E9C349] text-[#041329] text-[10px] font-black uppercase tracking-widest hover:bg-[#F0D47A] transition-all transform hover:-translate-y-0.5 active:translate-y-0"
+                    >
+                        <Plus size={14} strokeWidth={3} />
+                        Registrar Módulo
                     </button>
                 </div>
 
-                {/* Success toast */}
-                {successMsg && (
-                    <div className="flex items-center gap-3 p-4 bg-emerald-500/10 border border-emerald-500/20 rounded-lg text-emerald-400 text-sm">
-                        <svg className="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 12.75l6 6 9-13.5" />
-                        </svg>
-                        {successMsg}
+                {/* Status Feedback */}
+                {(successMsg || error) && (
+                    <div className="grid grid-cols-1 gap-1">
+                        {successMsg && (
+                            <div className="bg-[#00F5FF]/10 border-l-2 border-[#00F5FF] p-6 flex items-center gap-4">
+                                <CheckCircle2 size={18} className="text-[#00F5FF]" />
+                                <span className="text-[10px] font-black text-white uppercase tracking-widest">{successMsg}</span>
+                            </div>
+                        )}
+                        {error && (
+                            <div className="bg-[#C41E3A]/10 border-l-2 border-[#C41E3A] p-6 flex items-center justify-between gap-4">
+                                <div className="flex items-center gap-4">
+                                    <AlertCircle size={18} className="text-[#C41E3A]" />
+                                    <span className="text-[10px] font-black text-white uppercase tracking-widest">{error}</span>
+                                </div>
+                                <button
+                                    onClick={() => fetchTrackAndLessons()}
+                                    className="text-[9px] font-black text-[#C41E3A] uppercase tracking-widest hover:text-white transition-colors"
+                                >
+                                    Reiniciar
+                                </button>
+                            </div>
+                        )}
                     </div>
                 )}
 
-                {/* Page-level error */}
-                {error && (
-                    <div className="alert-error">
-                        <svg className="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z" />
-                        </svg>
-                        <div>
-                            <p>{error}</p>
-                            <button onClick={() => fetchTrackAndLessons()} className="mt-1 text-red-300 hover:text-red-200 underline text-xs">Tentar novamente</button>
-                        </div>
-                    </div>
-                )}
-
-                {/* Lesson List */}
+                {/* Lesson Grid */}
                 {isLoading ? (
-                    <div className="space-y-3">
-                        {[1, 2, 3].map(i => <SkeletonLesson key={i} />)}
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-1">
+                        {[1, 2, 3, 4].map(i => <SkeletonLesson key={i} />)}
                     </div>
                 ) : lessons.length === 0 ? (
-                    <div className="card">
-                        <div className="empty-state">
-                            <svg className="empty-state-icon" fill="none" stroke="currentColor" strokeWidth={1.5} viewBox="0 0 24 24">
-                                <path strokeLinecap="round" strokeLinejoin="round" d="M5.25 5.653c0-.856.917-1.398 1.667-.986l11.54 6.347a1.125 1.125 0 0 1 0 1.972l-11.54 6.347a1.125 1.125 0 0 1-1.667-.986V5.653Z" />
-                            </svg>
-                            <p className="empty-state-title">Nenhuma aula ainda</p>
-                            <p className="empty-state-text">Crie a primeira aula desta trilha</p>
-                            <button onClick={handleCreate} className="btn-primary">
-                                <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
-                                </svg>
-                                Criar Primeira Aula
-                            </button>
+                    <div className="bg-[#0D1C32] border border-white/5 p-24 text-center">
+                        <div className="w-16 h-16 bg-[#041329] border border-white/10 flex items-center justify-center mx-auto mb-6">
+                            <Film size={30} className="text-[#E9C349]/20" />
                         </div>
+                        <h3 className="text-xs font-black text-white uppercase tracking-[0.4em] mb-4">Module Registry Empty</h3>
+                        <p className="text-[10px] font-bold text-[#D6E3FF]/20 uppercase tracking-widest mb-10">
+                            Nenhum módulo clínico registrado nesta trilha.
+                        </p>
+                        <button
+                            onClick={handleCreate}
+                            className="px-10 py-3 bg-[#E9C349] text-[#041329] text-[9px] font-black uppercase tracking-widest hover:bg-[#F0D47A] transition-all"
+                        >
+                            Iniciar Registro Pioneiro
+                        </button>
                     </div>
                 ) : (
-                    <div className="space-y-3">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-1">
                         {lessons.map((lesson) => (
-                            <div key={lesson.id} className="card p-4">
-                                <div className="flex items-start gap-4">
-                                    <div className="flex-shrink-0 w-11 h-11 bg-blue-600/15 border border-blue-500/20 rounded-lg flex items-center justify-center">
-                                        <span className="text-sm font-bold text-blue-400">{lesson.position}</span>
-                                    </div>
-                                    <div className="flex-1 min-w-0">
-                                        <h3 className="text-sm font-semibold text-slate-100 leading-snug">{lesson.title}</h3>
-                                        {lesson.description && (
-                                            <p className="text-xs text-slate-500 mt-0.5 line-clamp-1">{lesson.description}</p>
-                                        )}
-                                        <div className="flex items-center gap-4 mt-1.5">
-                                            <span className="inline-flex items-center gap-1 text-xs text-slate-400">
-                                                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                                                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z" />
-                                                </svg>
-                                                {formatDuration(lesson.duration_seconds)}
-                                            </span>
-                                            <span className="inline-flex items-center gap-1 text-xs text-slate-500 truncate max-w-[240px]">
-                                                <svg className="w-3.5 h-3.5 flex-shrink-0" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                                                    <path strokeLinecap="round" strokeLinejoin="round" d="M5.25 5.653c0-.856.917-1.398 1.667-.986l11.54 6.347a1.125 1.125 0 0 1 0 1.972l-11.54 6.347a1.125 1.125 0 0 1-1.667-.986V5.653Z" />
-                                                </svg>
-                                                <span className="truncate">{lesson.video_url}</span>
-                                            </span>
+                            <div key={lesson.id} className="group bg-[#0D1C32] border border-white/5 p-8 flex flex-col hover:bg-[#1C2A41] transition-all">
+                                <div className="flex items-start justify-between mb-8">
+                                    <div className="flex items-center gap-6">
+                                        <div className="w-12 h-12 bg-[#041329] border border-white/10 flex items-center justify-center text-[#E9C349] font-black text-lg group-hover:scale-110 transition-transform duration-500">
+                                            {lesson.position}
+                                        </div>
+                                        <div>
+                                            <h3 className="text-base font-black text-white uppercase tracking-tighter leading-tight group-hover:text-[#E9C349] transition-colors">
+                                                {lesson.title}
+                                            </h3>
+                                            <div className="flex items-center gap-2 mt-1">
+                                                <Play size={8} className="text-[#C41E3A]" />
+                                                <span className="text-[9px] font-black text-[#D6E3FF]/30 uppercase tracking-widest">
+                                                    Ref: OSL-MOD-{lesson.id.toString().slice(-4)}
+                                                </span>
+                                            </div>
                                         </div>
                                     </div>
-                                    <div className="flex gap-2 flex-shrink-0">
-                                        <button
-                                            onClick={() => handleEdit(lesson)}
-                                            className="px-3 py-1.5 text-xs font-medium bg-blue-600/15 text-blue-400 border border-blue-500/20 rounded-lg hover:bg-blue-600/25 transition-colors"
-                                        >
-                                            Editar
-                                        </button>
-                                        <button
-                                            onClick={() => handleDelete(lesson.id)}
-                                            className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors ${deleteConfirm === lesson.id
-                                                ? 'bg-red-600 text-white border-red-500 hover:bg-red-700'
-                                                : 'bg-white/5 text-slate-400 border-white/10 hover:text-red-400 hover:border-red-500/30'}`}
-                                        >
-                                            {deleteConfirm === lesson.id ? 'Confirmar?' : 'Excluir'}
-                                        </button>
+
+                                    <div className="flex items-center gap-1 px-3 py-2 bg-[#041329] border border-white/10 text-[9px] font-black text-white uppercase tracking-widest flex-shrink-0">
+                                        <Clock size={9} className="text-[#E9C349]" />
+                                        {formatDuration(lesson.duration_seconds)}
                                     </div>
+                                </div>
+
+                                {lesson.description && (
+                                    <p className="text-[10px] font-bold text-[#D6E3FF]/30 uppercase tracking-widest leading-relaxed line-clamp-2 mb-10">
+                                        {lesson.description}
+                                    </p>
+                                )}
+
+                                <div className="grid grid-cols-2 gap-0.5 mt-auto">
+                                    <button
+                                        onClick={() => handleEdit(lesson)}
+                                        className="flex items-center justify-center gap-3 py-4 bg-[#0A192F] text-[9px] font-black text-white uppercase tracking-widest hover:bg-[#15233D] border border-white/5 transition-all"
+                                    >
+                                        Editar
+                                        <Edit3 size={12} className="text-[#00F5FF]" />
+                                    </button>
+                                    <button
+                                        onClick={() => handleDelete(lesson.id)}
+                                        className={`flex items-center justify-center gap-3 py-4 text-[9px] font-black uppercase tracking-widest border border-white/5 transition-all ${
+                                            deleteConfirm === lesson.id
+                                                ? 'bg-[#C41E3A] text-white hover:bg-[#E62E4D]'
+                                                : 'bg-[#0A192F] text-[#D6E3FF]/30 hover:text-[#C41E3A] hover:bg-[#15233D]'
+                                        }`}
+                                    >
+                                        {deleteConfirm === lesson.id ? 'Confirmar' : 'Excluir'}
+                                        <Trash2 size={12} className={deleteConfirm === lesson.id ? 'text-white' : 'text-[#C41E3A]/40'} />
+                                    </button>
                                 </div>
                             </div>
                         ))}
-                        <p className="text-xs text-slate-500 text-center pb-4">
-                            {lessons.length} {lessons.length === 1 ? 'aula' : 'aulas'} nesta trilha
-                        </p>
                     </div>
+                )}
+
+                {lessons.length > 0 && (
+                    <p className="text-[9px] font-black text-[#D6E3FF]/20 uppercase tracking-[0.3em] text-center pb-4">
+                        {lessons.length} {lessons.length === 1 ? 'módulo' : 'módulos'} no registro desta trilha
+                    </p>
                 )}
             </div>
 
-            {/* Modal overlay */}
+            {/* Modal Overlay */}
             {showForm && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+                <div className="fixed inset-0 z-50 flex items-start justify-center pt-12 pb-8 px-4">
                     {/* Backdrop */}
                     <div
-                        className="absolute inset-0 bg-black/70 backdrop-blur-sm"
+                        className="absolute inset-0 bg-black/80"
                         onClick={!isSubmitting ? handleCancel : undefined}
                     />
 
-                    {/* Modal panel */}
-                    <div className="relative w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl bg-slate-900 border border-white/10 shadow-2xl">
-                        {/* Modal header */}
-                        <div className="flex items-center justify-between px-6 py-4 border-b border-white/10 sticky top-0 bg-slate-900 z-10">
-                            <div>
-                                <h2 className="text-base font-semibold text-slate-100">
-                                    {editingLesson ? 'Editar Aula' : 'Nova Aula'}
+                    {/* Panel */}
+                    <div className="relative w-full max-w-2xl max-h-[88vh] overflow-y-auto bg-[#0D1C32] border border-white/5 shadow-2xl">
+                        <div className="absolute top-0 left-0 w-1 h-full bg-[#E9C349]" />
+
+                        {/* Modal Header */}
+                        <div className="flex items-center justify-between pl-8 pr-6 py-6 border-b border-white/5 sticky top-0 bg-[#0D1C32] z-10">
+                            <div className="flex items-center gap-4">
+                                <div className="w-10 h-10 bg-[#041329] border border-white/10 flex items-center justify-center text-[#E9C349]">
+                                    <Settings size={18} />
+                                </div>
+                                <h2 className="text-sm font-black text-white uppercase tracking-widest">
+                                    {editingLesson ? 'Configuração de Módulo' : 'Inicialização de Módulo'}
                                 </h2>
-                                <p className="text-xs text-slate-500 mt-0.5">
-                                    {track?.title}
-                                </p>
                             </div>
                             <button
                                 onClick={handleCancel}
                                 disabled={isSubmitting}
-                                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-white/5 transition-colors"
+                                className="text-[#D6E3FF]/20 hover:text-white transition-colors"
                             >
-                                <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                                    <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-                                </svg>
+                                <X size={20} />
                             </button>
                         </div>
 
                         {/* Form */}
-                        <form onSubmit={handleSubmit} className="px-6 py-5 space-y-5">
-                            {/* Form error */}
+                        <form onSubmit={handleSubmit} className="pl-8 pr-6 py-8 space-y-8">
+
+                            {/* Form Error */}
                             {formError && (
-                                <div className="flex items-start gap-2 p-3 bg-red-500/10 border border-red-500/20 rounded-lg text-red-400 text-sm">
-                                    <svg className="w-4 h-4 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                                        <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z" />
-                                    </svg>
-                                    {formError}
+                                <div className="bg-[#C41E3A]/10 border-l-2 border-[#C41E3A] p-4 flex items-center gap-4">
+                                    <AlertCircle size={16} className="text-[#C41E3A] flex-shrink-0" />
+                                    <span className="text-[10px] font-black text-white uppercase tracking-widest">{formError}</span>
                                 </div>
                             )}
 
                             {/* Título */}
-                            <div className="space-y-1.5">
-                                <label htmlFor="title" className="block text-sm font-medium text-slate-300">
-                                    Título <span className="text-red-400">*</span>
+                            <div className="space-y-4">
+                                <label className="text-[9px] font-black text-[#D6E3FF]/30 uppercase tracking-[0.2em] block">
+                                    Nomenclatura do Módulo <span className="text-[#C41E3A]">*</span>
                                 </label>
                                 <input
-                                    id="title"
                                     type="text"
                                     value={formData.title}
                                     onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-                                    className="form-input"
-                                    placeholder="Ex: Introdução à Cardiologia"
+                                    className="w-full bg-[#041329] border border-white/5 py-4 px-6 text-[10px] font-black text-white uppercase tracking-widest focus:ring-1 focus:ring-[#E9C349]/30 focus:outline-none transition-all"
+                                    placeholder="EX: INTRODUÇÃO À CARDIOLOGIA CLÍNICA"
                                     disabled={isSubmitting}
                                     autoFocus
                                 />
                             </div>
 
                             {/* Descrição */}
-                            <div className="space-y-1.5">
-                                <label htmlFor="description" className="block text-sm font-medium text-slate-300">
-                                    Descrição <span className="text-slate-500 font-normal">(opcional)</span>
+                            <div className="space-y-4">
+                                <label className="text-[9px] font-black text-[#D6E3FF]/30 uppercase tracking-[0.2em] block">
+                                    Especificação Funcional <span className="text-[#D6E3FF]/20 font-bold">(opcional)</span>
                                 </label>
                                 <textarea
-                                    id="description"
                                     value={formData.description}
                                     onChange={(e) => setFormData({ ...formData, description: e.target.value })}
                                     rows={3}
-                                    className="form-input resize-none"
-                                    placeholder="Breve descrição do conteúdo da aula"
+                                    className="w-full bg-[#041329] border border-white/5 py-4 px-6 text-[10px] font-black text-white uppercase tracking-widest focus:ring-1 focus:ring-[#E9C349]/30 focus:outline-none transition-all resize-none"
+                                    placeholder="DETALHAMENTO TÉCNICO DOS OBJETIVOS DO MÓDULO..."
                                     disabled={isSubmitting}
                                 />
                             </div>
 
                             {/* Vídeo */}
-                            <div className="space-y-1.5">
-                                <label className="block text-sm font-medium text-slate-300">
-                                    Vídeo da Aula <span className="text-red-400">*</span>
+                            <div className="space-y-4">
+                                <label className="text-[9px] font-black text-[#D6E3FF]/30 uppercase tracking-[0.2em] block">
+                                    Arquivo de Vídeo <span className="text-[#C41E3A]">*</span>
                                 </label>
 
                                 {/* Upload zone */}
                                 <div
-                                    className={`border-2 border-dashed rounded-xl p-5 text-center cursor-pointer transition-all ${videoFile
-                                        ? 'border-emerald-500/40 bg-emerald-500/5'
-                                        : 'border-white/10 hover:border-blue-500/40 hover:bg-blue-500/5'
-                                        }`}
+                                    className={`border border-dashed p-8 text-center cursor-pointer transition-all ${
+                                        videoFile
+                                            ? 'border-[#E9C349]/40 bg-[#E9C349]/5'
+                                            : 'border-white/10 hover:border-[#E9C349]/20 hover:bg-[#E9C349]/5'
+                                    }`}
                                     onClick={() => !isSubmitting && !isUploading && fileInputRef.current?.click()}
                                 >
                                     <input
@@ -471,43 +491,43 @@ export default function LessonManagementClient() {
                                         disabled={isSubmitting || isUploading}
                                     />
                                     {videoFile ? (
-                                        <div className="space-y-1">
-                                            <div className="w-8 h-8 mx-auto rounded-full bg-emerald-500/15 flex items-center justify-center">
-                                                <svg className="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                                                    <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 12.75l6 6 9-13.5" />
-                                                </svg>
+                                        <div className="space-y-2">
+                                            <div className="w-10 h-10 mx-auto bg-[#041329] border border-[#E9C349]/20 flex items-center justify-center">
+                                                <CheckCircle2 size={18} className="text-[#E9C349]" />
                                             </div>
-                                            <p className="text-sm font-medium text-emerald-400 truncate max-w-xs mx-auto">{videoFile.name}</p>
-                                            <p className="text-xs text-slate-500">{(videoFile.size / (1024 * 1024)).toFixed(1)} MB</p>
+                                            <p className="text-[10px] font-black text-[#E9C349] uppercase tracking-widest truncate max-w-xs mx-auto">{videoFile.name}</p>
+                                            <p className="text-[9px] font-black text-[#D6E3FF]/30 uppercase tracking-widest">{(videoFile.size / (1024 * 1024)).toFixed(1)} MB</p>
                                             <button
                                                 type="button"
                                                 onClick={(e) => { e.stopPropagation(); setVideoFile(null); }}
-                                                className="text-xs text-slate-500 hover:text-slate-300 underline"
+                                                className="text-[9px] font-black text-[#D6E3FF]/30 hover:text-[#C41E3A] uppercase tracking-widest transition-colors"
                                             >
-                                                Remover
+                                                Remover Arquivo
                                             </button>
                                         </div>
                                     ) : (
-                                        <div className="space-y-2">
-                                            <svg className="w-8 h-8 mx-auto text-slate-500" fill="none" stroke="currentColor" strokeWidth={1.5} viewBox="0 0 24 24">
-                                                <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" />
-                                            </svg>
-                                            <p className="text-sm text-slate-400">Clique para selecionar <span className="text-slate-300 font-medium">.mp4, .webm ou .ogg</span></p>
-                                            <p className="text-xs text-slate-600">Máximo: 500MB</p>
+                                        <div className="space-y-3">
+                                            <div className="w-10 h-10 mx-auto bg-[#041329] border border-white/10 flex items-center justify-center">
+                                                <Upload size={18} className="text-[#D6E3FF]/20" />
+                                            </div>
+                                            <p className="text-[10px] font-black text-white uppercase tracking-widest">
+                                                Selecionar Arquivo
+                                            </p>
+                                            <p className="text-[9px] font-black text-[#D6E3FF]/20 uppercase tracking-widest">.mp4 · .webm · .ogg — Máx. 500MB</p>
                                         </div>
                                     )}
                                 </div>
 
                                 {/* Upload progress */}
                                 {isUploading && (
-                                    <div className="space-y-1">
-                                        <div className="flex justify-between text-xs text-slate-400">
-                                            <span>Enviando vídeo...</span>
-                                            <span>{uploadProgress}%</span>
+                                    <div className="space-y-2">
+                                        <div className="flex justify-between">
+                                            <span className="text-[9px] font-black text-[#D6E3FF]/30 uppercase tracking-widest">Transmitindo payload...</span>
+                                            <span className="text-[9px] font-black text-[#E9C349] uppercase tracking-widest">{uploadProgress}%</span>
                                         </div>
-                                        <div className="w-full h-1.5 bg-slate-700 rounded-full overflow-hidden">
+                                        <div className="w-full h-0.5 bg-[#041329]">
                                             <div
-                                                className="h-full bg-blue-500 rounded-full transition-all duration-300"
+                                                className="h-full bg-[#E9C349] transition-all duration-300"
                                                 style={{ width: `${uploadProgress}%` }}
                                             />
                                         </div>
@@ -516,16 +536,15 @@ export default function LessonManagementClient() {
 
                                 {/* URL alternativa */}
                                 {!videoFile && (
-                                    <div className="space-y-1.5">
-                                        <label htmlFor="video_url" className="block text-xs font-medium text-slate-500">
-                                            Ou insira uma URL directa:
+                                    <div className="space-y-4">
+                                        <label className="text-[9px] font-black text-[#D6E3FF]/20 uppercase tracking-[0.2em] block">
+                                            Ou URL Direta de Vídeo
                                         </label>
                                         <input
-                                            id="video_url"
                                             type="url"
                                             value={formData.video_url}
                                             onChange={(e) => setFormData({ ...formData, video_url: e.target.value })}
-                                            className="form-input"
+                                            className="w-full bg-[#041329] border border-white/5 py-4 px-6 text-[10px] font-black text-white tracking-widest focus:ring-1 focus:ring-[#E9C349]/30 focus:outline-none transition-all"
                                             placeholder="https://storage.example.com/video.mp4"
                                             disabled={isSubmitting}
                                         />
@@ -534,14 +553,14 @@ export default function LessonManagementClient() {
                             </div>
 
                             {/* Duração + Posição */}
-                            <div className="grid grid-cols-2 gap-4">
-                                <div className="space-y-1.5">
-                                    <label className="block text-sm font-medium text-slate-300">
-                                        Duração <span className="text-red-400">*</span>
+                            <div className="grid grid-cols-2 gap-8">
+                                <div className="space-y-4">
+                                    <label className="text-[9px] font-black text-[#D6E3FF]/30 uppercase tracking-[0.2em] block">
+                                        Duração <span className="text-[#C41E3A]">*</span>
                                     </label>
-                                    <div className="grid grid-cols-2 gap-2">
-                                        <div className="space-y-1">
-                                            <span className="block text-xs text-slate-500">Minutos</span>
+                                    <div className="grid grid-cols-2 gap-1">
+                                        <div className="space-y-2">
+                                            <span className="text-[9px] font-black text-[#D6E3FF]/20 uppercase tracking-widest block">Min</span>
                                             <input
                                                 type="number"
                                                 min="0"
@@ -550,13 +569,12 @@ export default function LessonManagementClient() {
                                                     const m = Math.max(0, parseInt(e.target.value) || 0);
                                                     setFormData({ ...formData, duration_seconds: m * 60 + durationSeconds });
                                                 }}
-                                                className="form-input"
+                                                className="w-full bg-[#041329] border border-white/5 py-4 px-4 text-[10px] font-black text-white text-center focus:ring-1 focus:ring-[#E9C349]/30 focus:outline-none transition-all"
                                                 disabled={isSubmitting}
-                                                placeholder="0"
                                             />
                                         </div>
-                                        <div className="space-y-1">
-                                            <span className="block text-xs text-slate-500">Segundos</span>
+                                        <div className="space-y-2">
+                                            <span className="text-[9px] font-black text-[#D6E3FF]/20 uppercase tracking-widest block">Seg</span>
                                             <input
                                                 type="number"
                                                 min="0"
@@ -566,54 +584,54 @@ export default function LessonManagementClient() {
                                                     const s = Math.min(59, Math.max(0, parseInt(e.target.value) || 0));
                                                     setFormData({ ...formData, duration_seconds: durationMinutes * 60 + s });
                                                 }}
-                                                className="form-input"
+                                                className="w-full bg-[#041329] border border-white/5 py-4 px-4 text-[10px] font-black text-white text-center focus:ring-1 focus:ring-[#E9C349]/30 focus:outline-none transition-all"
                                                 disabled={isSubmitting}
-                                                placeholder="0"
                                             />
                                         </div>
                                     </div>
                                 </div>
 
-                                <div className="space-y-1.5">
-                                    <label htmlFor="position" className="block text-sm font-medium text-slate-300">
-                                        Posição <span className="text-red-400">*</span>
+                                <div className="space-y-4">
+                                    <label className="text-[9px] font-black text-[#D6E3FF]/30 uppercase tracking-[0.2em] block">
+                                        Posição na Sequência <span className="text-[#C41E3A]">*</span>
                                     </label>
                                     <input
-                                        id="position"
                                         type="number"
                                         min="0"
                                         value={formData.position}
                                         onChange={(e) => setFormData({ ...formData, position: parseInt(e.target.value) || 0 })}
-                                        className="form-input"
+                                        className="w-full bg-[#041329] border border-white/5 py-4 px-6 text-[10px] font-black text-white text-center focus:ring-1 focus:ring-[#E9C349]/30 focus:outline-none transition-all"
                                         disabled={isSubmitting}
                                     />
-                                    <p className="text-xs text-slate-600">Ordem de exibição na trilha</p>
+                                    <p className="text-[9px] font-bold text-[#D6E3FF]/20 uppercase tracking-widest">Ordem de exibição na trilha</p>
                                 </div>
                             </div>
 
                             {/* Actions */}
-                            <div className="flex gap-3 pt-1">
+                            <div className="flex gap-4 pt-4">
                                 <button
                                     type="button"
                                     onClick={handleCancel}
                                     disabled={isSubmitting}
-                                    className="btn-secondary flex-1 justify-center"
+                                    className="flex-1 px-8 py-4 bg-[#1C2A41] text-white text-[9px] font-black uppercase tracking-widest hover:bg-[#253551] transition-all"
                                 >
-                                    Cancelar
+                                    Abortar
                                 </button>
                                 <button
                                     type="submit"
                                     disabled={isSubmitting || isUploading}
-                                    className="btn-primary flex-1 justify-center"
+                                    className="flex-1 px-8 py-4 bg-[#E9C349] text-[#041329] text-[9px] font-black uppercase tracking-widest hover:bg-[#F0D47A] transition-all flex items-center justify-center gap-3 disabled:opacity-50"
                                 >
-                                    {isSubmitting || isUploading ? (
-                                        <>
-                                            <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                                            {isUploading ? `Enviando ${uploadProgress}%` : 'Salvando...'}
-                                        </>
-                                    ) : (
-                                        editingLesson ? 'Salvar Alterações' : 'Criar Aula'
+                                    {(isSubmitting || isUploading) && (
+                                        <RefreshCw size={12} className="animate-spin" />
                                     )}
+                                    {isUploading
+                                        ? `Enviando ${uploadProgress}%`
+                                        : isSubmitting
+                                        ? 'Processando...'
+                                        : editingLesson
+                                        ? 'Confirmar Updates'
+                                        : 'Efetivar Registro'}
                                 </button>
                             </div>
                         </form>
