@@ -151,21 +151,18 @@ export default function LessonManagementClient() {
             // Supabase presigned upload: PUT /storage/v1/object/upload/sign/{bucket}/{path}?token={token}
             const uploadUrl = `${SUPABASE_URL}/storage/v1/object/upload/sign/videos/${fileName}?token=${token}`;
 
-            // Step 3: Upload using FormData — matches Supabase JS client behavior for presigned uploads
-            const formData = new FormData();
-            formData.append('cacheControl', '3600');
-            formData.append('', file);  // empty string key — required by Supabase Storage
-
+            // Step 3: Upload raw file body — Supabase presigned upload expects raw bytes + Content-Type
             await new Promise<void>((resolve, reject) => {
                 const xhr = new XMLHttpRequest();
                 xhr.open('PUT', uploadUrl);
-                // Do NOT set Content-Type — browser sets multipart/form-data with correct boundary
+                xhr.setRequestHeader('Content-Type', file.type || 'video/mp4');
+                xhr.setRequestHeader('x-upsert', 'false');
                 xhr.upload.onprogress = (event) => {
                     if (event.lengthComputable) setUploadProgress(Math.round((event.loaded / event.total) * 100));
                 };
                 xhr.onload = () => xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error(`Upload falhou: ${xhr.status} ${xhr.responseText}`));
                 xhr.onerror = () => reject(new Error('Erro de rede durante upload'));
-                xhr.send(formData);
+                xhr.send(file);
             });
 
             // Step 4: Get signed read URL from backend (1 year validity)
