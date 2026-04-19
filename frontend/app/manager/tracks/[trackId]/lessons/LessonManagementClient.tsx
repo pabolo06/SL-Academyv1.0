@@ -146,16 +146,21 @@ export default function LessonManagementClient() {
             }
             const { token } = await presignRes.json();
 
-            // Step 2: PUT directly via fetch — NO Authorization header
-            // supabase-js uploadToSignedUrl sends Authorization: Bearer {anonKey} which
-            // triggers the RLS policy check (anon has no INSERT on videos → 400).
-            // With only the token in the URL, Supabase uses the service-signed token
-            // (which already has permission baked in) and skips RLS entirely.
+            // Step 2: PUT to presigned URL with user's JWT in Authorization header.
+            // Supabase storage evaluates RLS even for presigned uploads. The presigned
+            // token validates the path, but auth.uid() is still resolved from the
+            // Authorization header to check the INSERT policy ("Managers can upload videos").
+            // - No Authorization → auth.uid() = null → RLS INSERT policy fails → 400
+            // - Authorization: Bearer {anonKey} → auth.uid() = null → same failure
+            // - Authorization: Bearer {userJWT} → auth.uid() = manager ID → RLS passes ✓
             const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL!;
             const uploadUrl = `${SUPABASE_URL}/storage/v1/object/upload/sign/videos/${fileName}?token=${token}`;
             const uploadRes = await fetch(uploadUrl, {
                 method: 'PUT',
-                headers: { 'Content-Type': file.type || 'video/mp4' },
+                headers: {
+                    'Content-Type': file.type || 'video/mp4',
+                    'Authorization': `Bearer ${session.access_token}`,
+                },
                 body: file,
             });
             if (!uploadRes.ok) {
