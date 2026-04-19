@@ -130,7 +130,6 @@ export default function LessonManagementClient() {
             const { data: { session } } = await supabase.auth.getSession();
             if (!session?.access_token) throw new Error('Sessão expirada. Faça login novamente.');
             const API_BASE = process.env.NEXT_PUBLIC_API_URL || '';
-            const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
 
             // Step 1: Get presigned upload token from backend (service client — bypasses RLS)
             const presignRes = await fetch(`${API_BASE}/api/upload/video-presigned`, {
@@ -147,23 +146,15 @@ export default function LessonManagementClient() {
             }
             const { token } = await presignRes.json();
 
-            // Step 2: Construct upload URL directly (avoids storage3 double-slash bug in signed_url)
-            // Supabase presigned upload: PUT /storage/v1/object/upload/sign/{bucket}/{path}?token={token}
-            const uploadUrl = `${SUPABASE_URL}/storage/v1/object/upload/sign/videos/${fileName}?token=${token}`;
-
-            // Step 3: Upload raw file body — Supabase presigned upload expects raw bytes + Content-Type
-            await new Promise<void>((resolve, reject) => {
-                const xhr = new XMLHttpRequest();
-                xhr.open('PUT', uploadUrl);
-                xhr.setRequestHeader('Content-Type', file.type || 'video/mp4');
-                xhr.setRequestHeader('x-upsert', 'false');
-                xhr.upload.onprogress = (event) => {
-                    if (event.lengthComputable) setUploadProgress(Math.round((event.loaded / event.total) * 100));
-                };
-                xhr.onload = () => xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error(`Upload falhou: ${xhr.status} ${xhr.responseText}`));
-                xhr.onerror = () => reject(new Error('Erro de rede durante upload'));
-                xhr.send(file);
-            });
+            // Step 2: Upload via supabase-js uploadToSignedUrl — the official presigned upload method
+            // This handles URL construction, Content-Type and method correctly
+            const { error: uploadError } = await supabase.storage
+                .from('videos')
+                .uploadToSignedUrl(fileName, token, file, {
+                    contentType: file.type || 'video/mp4',
+                });
+            if (uploadError) throw new Error(`Upload falhou: ${uploadError.message}`);
+            setUploadProgress(100);
 
             // Step 4: Get signed read URL from backend (1 year validity)
             const signRes = await fetch(`${API_BASE}/api/upload/sign-video`, {
