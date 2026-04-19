@@ -146,14 +146,22 @@ export default function LessonManagementClient() {
             }
             const { token } = await presignRes.json();
 
-            // Step 2: Upload via supabase-js uploadToSignedUrl — the official presigned upload method
-            // This handles URL construction, Content-Type and method correctly
-            const { error: uploadError } = await supabase.storage
-                .from('videos')
-                .uploadToSignedUrl(fileName, token, file, {
-                    contentType: file.type || 'video/mp4',
-                });
-            if (uploadError) throw new Error(`Upload falhou: ${uploadError.message}`);
+            // Step 2: PUT directly via fetch — NO Authorization header
+            // supabase-js uploadToSignedUrl sends Authorization: Bearer {anonKey} which
+            // triggers the RLS policy check (anon has no INSERT on videos → 400).
+            // With only the token in the URL, Supabase uses the service-signed token
+            // (which already has permission baked in) and skips RLS entirely.
+            const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL!;
+            const uploadUrl = `${SUPABASE_URL}/storage/v1/object/upload/sign/videos/${fileName}?token=${token}`;
+            const uploadRes = await fetch(uploadUrl, {
+                method: 'PUT',
+                headers: { 'Content-Type': file.type || 'video/mp4' },
+                body: file,
+            });
+            if (!uploadRes.ok) {
+                const errBody = await uploadRes.text();
+                throw new Error(`Upload falhou: ${uploadRes.status} — ${errBody}`);
+            }
             setUploadProgress(100);
 
             // Step 4: Get signed read URL from backend (1 year validity)
