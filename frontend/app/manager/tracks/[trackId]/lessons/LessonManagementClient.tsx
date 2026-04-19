@@ -130,8 +130,9 @@ export default function LessonManagementClient() {
             const { data: { session } } = await supabase.auth.getSession();
             if (!session?.access_token) throw new Error('Sessão expirada. Faça login novamente.');
             const API_BASE = process.env.NEXT_PUBLIC_API_URL || '';
+            const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
 
-            // Step 1: Get presigned upload URL from backend (service client — bypasses RLS)
+            // Step 1: Get presigned upload token from backend (service client — bypasses RLS)
             const presignRes = await fetch(`${API_BASE}/api/upload/video-presigned`, {
                 method: 'POST',
                 headers: {
@@ -142,24 +143,32 @@ export default function LessonManagementClient() {
             });
             if (!presignRes.ok) {
                 const err = await presignRes.text();
-                throw new Error(`Falha ao obter URL de upload: ${err}`);
+                throw new Error(`Falha ao obter token de upload: ${err}`);
             }
-            const { signed_url } = await presignRes.json();
+            const { token } = await presignRes.json();
 
-            // Step 2: PUT file directly to presigned URL (no Authorization header — Supabase signs it)
+            // Step 2: Construct upload URL directly (avoids storage3 double-slash bug in signed_url)
+            // Supabase presigned upload: PUT /storage/v1/object/upload/sign/{bucket}/{path}?token={token}
+            const uploadUrl = `${SUPABASE_URL}/storage/v1/object/upload/sign/videos/${fileName}?token=${token}`;
+
+            // Step 3: Upload using FormData — matches Supabase JS client behavior for presigned uploads
+            const formData = new FormData();
+            formData.append('cacheControl', '3600');
+            formData.append('', file);  // empty string key — required by Supabase Storage
+
             await new Promise<void>((resolve, reject) => {
                 const xhr = new XMLHttpRequest();
-                xhr.open('PUT', signed_url);
-                xhr.setRequestHeader('Content-Type', file.type || 'video/mp4');
+                xhr.open('PUT', uploadUrl);
+                // Do NOT set Content-Type — browser sets multipart/form-data with correct boundary
                 xhr.upload.onprogress = (event) => {
                     if (event.lengthComputable) setUploadProgress(Math.round((event.loaded / event.total) * 100));
                 };
                 xhr.onload = () => xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error(`Upload falhou: ${xhr.status} ${xhr.responseText}`));
                 xhr.onerror = () => reject(new Error('Erro de rede durante upload'));
-                xhr.send(file);
+                xhr.send(formData);
             });
 
-            // Step 3: Get signed read URL from backend
+            // Step 4: Get signed read URL from backend (1 year validity)
             const signRes = await fetch(`${API_BASE}/api/upload/sign-video`, {
                 method: 'POST',
                 headers: {

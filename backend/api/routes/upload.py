@@ -149,12 +149,20 @@ async def create_video_presigned_upload(
         from core.database import Database
         svc = Database.get_client()
         result = svc.storage.from_("videos").create_signed_upload_url(body.path)
-        # supabase-py returns dict with 'signedURL' and 'token'
+        # storage3 v0.9.0 returns TypedDict with snake_case keys: path, signed_url, token
+        # Older versions may use camelCase signedURL — check both
+        token = result.get("token")
         signed_url = result.get("signedURL") or result.get("signed_url") or result.get("url")
-        if not signed_url:
-            logger.error(f"create_signed_upload_url returned: {result}")
+        if not token:
+            # Extract token from signed_url as fallback
+            if signed_url and "token=" in signed_url:
+                token = signed_url.split("token=")[-1]
+        if not token:
+            logger.error(f"create_signed_upload_url returned no token: {result}")
             raise HTTPException(status_code=500, detail="Failed to generate presigned URL")
-        return {"signed_url": signed_url, "path": body.path}
+        # Return token + path so frontend can construct the URL itself
+        # (avoids double-slash bug in storage3 httpx base_url construction)
+        return {"token": token, "path": body.path}
     except HTTPException:
         raise
     except Exception as e:
