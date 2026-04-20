@@ -130,11 +130,18 @@ export default function LessonManagementClient() {
             // Upload directly using the Supabase SDK — the SDK automatically sends
             // Authorization: Bearer <userJWT>, which Supabase Storage uses to evaluate
             // the RLS INSERT policy ("videos_insert_managers_only").
-            // `duplex: 'half'` disables the TUS resumable-upload path (which requires a
-            // presigned token) and forces a standard single-request POST upload.
+            // Pass ArrayBuffer instead of File: the SDK wraps Blob/File in FormData
+            // (Content-Type: multipart/form-data), which Supabase Storage rejects when
+            // the bucket has allowed_mime_types set. ArrayBuffer goes as raw body with
+            // the correct Content-Type header.
+            const arrayBuffer = await file.arrayBuffer();
             const { error: uploadError } = await supabase.storage
                 .from('videos')
-                .upload(fileName, file, { cacheControl: '3600', upsert: false, duplex: 'half' });
+                .upload(fileName, arrayBuffer, {
+                    cacheControl: '3600',
+                    upsert: false,
+                    contentType: file.type || 'video/mp4',
+                });
 
             if (uploadError) throw new Error(`Upload falhou: ${uploadError.message}`);
             setUploadProgress(100);
