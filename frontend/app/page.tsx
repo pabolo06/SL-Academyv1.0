@@ -74,9 +74,9 @@ export default function Home() {
                 <Link href="/login" className="group flex items-center justify-center gap-3 bg-[#0d1c32] dark:bg-white text-white dark:text-[#041329] px-10 py-5 rounded-[2rem] font-bold text-lg hover:-translate-y-1 transition-all shadow-[0_20px_40px_-15px_rgba(4,19,41,0.2)] dark:shadow-[0_0_30px_rgba(255,255,255,0.15)]">
                   Acesso Médico
                 </Link>
-                <button className="group flex items-center justify-center gap-4 px-8 py-5 bg-[#00dce5]/10 dark:bg-white/5 text-[#041329] dark:text-[#00dce5] font-bold text-lg hover:bg-[#00dce5]/20 dark:hover:bg-white/10 rounded-[2rem] transition-colors">
+                <Link href="/login-gestor" className="group flex items-center justify-center gap-4 px-8 py-5 bg-[#00dce5]/10 dark:bg-white/5 text-[#041329] dark:text-[#00dce5] font-bold text-lg hover:bg-[#00dce5]/20 dark:hover:bg-white/10 rounded-[2rem] transition-colors">
                   Acesso Gestor
-                </button>
+                </Link>
               </div>
             </motion.div>
           </div>

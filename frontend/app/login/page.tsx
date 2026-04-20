@@ -84,8 +84,7 @@ function LoginPageContent() {
   const [regData, setRegData] = useState({ name: '', email: '', password: '', confirmPassword: '', acceptTerms: false });
   const [regErrors, setRegErrors] = useState<Record<string, string>>({});
 
-  const role = searchParams.get('role') || 'doctor';
-  const isManager = role === 'manager';
+  const role = 'doctor';
 
   // Redirect once AuthContext has resolved the user after login.
   // Uses loginCompleted (state) instead of a ref so the effect always
@@ -261,7 +260,7 @@ function LoginPageContent() {
 
           <div className="mb-12">
             <h1 className="text-3xl font-black text-white tracking-tighter uppercase mb-3">
-              {isManager ? 'Acesso Administrativo' : 'Portal do Médico'}
+              Portal do Médico
             </h1>
             <div className="h-1 w-12 bg-[#E9C349] mb-6" />
             <p className="text-[#D6E3FF]/40 font-bold uppercase tracking-widest text-[10px]">
@@ -441,14 +440,6 @@ function LoginPageContent() {
           </AnimatePresence>
 
           <div className="mt-16 pt-12 border-t border-white/5 flex flex-col gap-6">
-            <button
-              onClick={() => router.push(isManager ? '/login?role=doctor' : '/login?role=manager')}
-              className="text-[11px] font-black text-[#D6E3FF]/30 uppercase tracking-[0.4em] hover:text-[#E9C349] transition-all flex items-center gap-4 group"
-            >
-              <div className="w-1 h-1 bg-[#E9C349] group-hover:w-4 transition-all" />
-              {isManager ? 'Switch to Medical Access' : 'Switch to Management Access'}
-            </button>
-
             <Link href="/" className="text-[10px] font-black text-[#D6E3FF]/10 hover:text-white transition-all">
               ← Back to Operational Center
             </Link>
