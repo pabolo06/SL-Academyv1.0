@@ -56,14 +56,41 @@ async function fetchApi<T>(
   }
 }
 
-// Auth headers use supabase.auth only (initial login flow) — no supabase.from() calls
+// Token cache — avoids concurrent supabase.auth.getSession() calls that cause
+// "Lock stolen" errors when multiple API requests fire in parallel (Promise.all).
+// The token is cached for 4 seconds; on auth state change the cache is cleared.
+let _tokenCache: { token: string; expiresAt: number } | null = null;
+let _tokenPromise: Promise<string | null> | null = null;
+
+if (typeof window !== 'undefined' && isSupabaseConfigured()) {
+  supabase.auth.onAuthStateChange(() => { _tokenCache = null; });
+}
+
+async function getAccessToken(): Promise<string | null> {
+  const now = Date.now();
+  if (_tokenCache && now < _tokenCache.expiresAt) return _tokenCache.token;
+  // Deduplicate: if a fetch is already in-flight, wait for it
+  if (_tokenPromise) return _tokenPromise;
+  _tokenPromise = (async () => {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      const token = session?.access_token ?? null;
+      if (token) _tokenCache = { token, expiresAt: now + 4_000 };
+      return token;
+    } catch {
+      return null;
+    } finally {
+      _tokenPromise = null;
+    }
+  })();
+  return _tokenPromise;
+}
+
 async function getAuthHeaders(): Promise<Record<string, string>> {
   try {
     if (isSupabaseConfigured()) {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (session?.access_token) {
-        return { 'Authorization': `Bearer ${session.access_token}` };
-      }
+      const token = await getAccessToken();
+      if (token) return { 'Authorization': `Bearer ${token}` };
     }
   } catch (e) {
     if (process.env.NODE_ENV !== 'production') {
