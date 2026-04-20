@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { DashboardLayout } from '@/components/DashboardLayout';
 import { trackApi, lessonApi } from '@/lib/api';
@@ -8,7 +8,7 @@ import { Track, Lesson } from '@/types';
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
 import {
     Plus, Edit3, Trash2, Play, RefreshCw, Settings, ChevronLeft,
-    CheckCircle2, AlertCircle, Clock, Upload, X, Film,
+    CheckCircle2, AlertCircle, Clock, X, Film, Link,
 } from 'lucide-react';
 
 function SkeletonLesson() {
@@ -52,10 +52,6 @@ export default function LessonManagementClient() {
     const [successMsg, setSuccessMsg] = useState<string | null>(null);
     const [formError, setFormError] = useState<string | null>(null);
 
-    const [videoFile, setVideoFile] = useState<File | null>(null);
-    const [uploadProgress, setUploadProgress] = useState(0);
-    const [isUploading, setIsUploading] = useState(false);
-    const fileInputRef = useRef<HTMLInputElement>(null);
 
     useEffect(() => {
         if (!trackId) return;
@@ -100,8 +96,6 @@ export default function LessonManagementClient() {
         setEditingLesson(null);
         const nextPosition = lessons.length > 0 ? Math.max(...lessons.map(l => l.position)) + 1 : 1;
         setFormData({ title: '', description: '', video_url: '', duration_seconds: 0, position: nextPosition });
-        setVideoFile(null);
-        setUploadProgress(0);
         setFormError(null);
         setShowForm(true);
     };
@@ -115,74 +109,14 @@ export default function LessonManagementClient() {
             duration_seconds: lesson.duration_seconds,
             position: lesson.position,
         });
-        setVideoFile(null);
         setFormError(null);
         setShowForm(true);
-    };
-
-    const uploadVideoToSupabase = async (file: File): Promise<string> => {
-        if (!isSupabaseConfigured()) throw new Error('Supabase não está configurado.');
-        const fileExt = file.name.split('.').pop()?.toLowerCase() || 'mp4';
-        const fileName = `${trackId}/${Date.now()}_${Math.random().toString(36).slice(2)}.${fileExt}`;
-        setIsUploading(true);
-        setUploadProgress(0);
-        try {
-            // Verify session is active before attempting upload
-            const { data: { session } } = await supabase.auth.getSession();
-            if (!session?.access_token) throw new Error('Sessão expirada. Faça login novamente.');
-
-            // Use resumable (TUS) upload via signed URL — this bypasses the 50MB
-            // per-request limit on the Supabase free plan that blocks direct POST uploads.
-            // createSignedUploadUrl uses the user's JWT (already set on the supabase client)
-            // so RLS INSERT policy ("videos_insert_managers_only") is evaluated correctly.
-            const { data: signedData, error: signError } = await supabase.storage
-                .from('videos')
-                .createSignedUploadUrl(fileName);
-
-            if (signError) throw new Error(`Falha ao criar URL de upload: ${signError.message}`);
-
-            const { error: uploadError } = await supabase.storage
-                .from('videos')
-                .uploadToSignedUrl(fileName, signedData.token, file, {
-                    cacheControl: '3600',
-                    upsert: false,
-                    contentType: file.type || 'video/mp4',
-                });
-
-            if (uploadError) {
-                console.error('[upload] Supabase error:', JSON.stringify(uploadError));
-                throw new Error(`Upload falhou: ${uploadError.message}`);
-            }
-            setUploadProgress(100);
-
-            const { data } = supabase.storage.from('videos').getPublicUrl(fileName);
-            return data.publicUrl;
-        } finally {
-            setIsUploading(false);
-        }
-    };
-
-    const handleVideoFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-        const file = e.target.files?.[0];
-        if (!file) return;
-        if (!['video/mp4', 'video/webm', 'video/ogg'].includes(file.type)) {
-            setFormError('Formato inválido. Use .mp4, .webm ou .ogg');
-            return;
-        }
-        if (file.size > 700 * 1024 * 1024) {
-            setFormError('Ficheiro muito grande. Máximo: 700MB');
-            return;
-        }
-        setVideoFile(file);
-        setFormError(null);
     };
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!formData.title.trim()) { setFormError('Título é obrigatório'); return; }
-        if (!editingLesson && !videoFile && !formData.video_url.trim()) {
-            setFormError('Selecione um ficheiro de vídeo ou insira uma URL'); return;
-        }
+        if (!formData.video_url.trim()) { setFormError('Link do vídeo é obrigatório'); return; }
         if (formData.duration_seconds <= 0) { setFormError('Duração deve ser maior que zero'); return; }
         const duplicate = lessons.find(l => l.position === formData.position && l.id !== editingLesson?.id);
         if (duplicate) { setFormError(`Já existe uma aula na posição ${formData.position}`); return; }
@@ -190,8 +124,7 @@ export default function LessonManagementClient() {
         setIsSubmitting(true);
         setFormError(null);
         try {
-            let videoUrl = formData.video_url;
-            if (videoFile) videoUrl = await uploadVideoToSupabase(videoFile);
+            const videoUrl = formData.video_url.trim();
             const lessonData = {
                 track_id: String(trackId),
                 title: formData.title.trim(),
@@ -210,8 +143,6 @@ export default function LessonManagementClient() {
             setShowForm(false);
             setFormData({ title: '', description: '', video_url: '', duration_seconds: 0, position: 0 });
             setEditingLesson(null);
-            setVideoFile(null);
-            setUploadProgress(0);
             fetchTrackAndLessons();
             setTimeout(() => setSuccessMsg(null), 3000);
         } catch (err: any) {
@@ -238,7 +169,6 @@ export default function LessonManagementClient() {
         setShowForm(false);
         setFormData({ title: '', description: '', video_url: '', duration_seconds: 0, position: 0 });
         setEditingLesson(null);
-        setVideoFile(null);
         setFormError(null);
     };
 
@@ -477,86 +407,25 @@ export default function LessonManagementClient() {
                             {/* Vídeo */}
                             <div className="space-y-4">
                                 <label className="text-[9px] font-black text-[#D6E3FF]/30 uppercase tracking-[0.2em] block">
-                                    Arquivo de Vídeo <span className="text-[#C41E3A]">*</span>
+                                    Link do Vídeo (YouTube) <span className="text-[#C41E3A]">*</span>
                                 </label>
-
-                                {/* Upload zone */}
-                                <div
-                                    className={`border border-dashed p-8 text-center cursor-pointer transition-all ${
-                                        videoFile
-                                            ? 'border-[#E9C349]/40 bg-[#E9C349]/5'
-                                            : 'border-white/10 hover:border-[#E9C349]/20 hover:bg-[#E9C349]/5'
-                                    }`}
-                                    onClick={() => !isSubmitting && !isUploading && fileInputRef.current?.click()}
-                                >
+                                <div className="relative">
+                                    <div className="absolute inset-y-0 left-0 flex items-center pl-4 pointer-events-none">
+                                        <Link size={14} className="text-[#D6E3FF]/20" />
+                                    </div>
                                     <input
-                                        ref={fileInputRef}
-                                        type="file"
-                                        accept="video/mp4,video/webm,video/ogg"
-                                        onChange={handleVideoFileChange}
-                                        className="hidden"
-                                        disabled={isSubmitting || isUploading}
+                                        type="url"
+                                        value={formData.video_url}
+                                        onChange={(e) => setFormData({ ...formData, video_url: e.target.value })}
+                                        className="w-full bg-[#041329] border border-white/5 py-4 pl-10 pr-6 text-[10px] font-black text-white tracking-widest focus:ring-1 focus:ring-[#E9C349]/30 focus:outline-none transition-all"
+                                        placeholder="https://www.youtube.com/watch?v=..."
+                                        disabled={isSubmitting}
+                                        autoComplete="off"
                                     />
-                                    {videoFile ? (
-                                        <div className="space-y-2">
-                                            <div className="w-10 h-10 mx-auto bg-[#041329] border border-[#E9C349]/20 flex items-center justify-center">
-                                                <CheckCircle2 size={18} className="text-[#E9C349]" />
-                                            </div>
-                                            <p className="text-[10px] font-black text-[#E9C349] uppercase tracking-widest truncate max-w-xs mx-auto">{videoFile.name}</p>
-                                            <p className="text-[9px] font-black text-[#D6E3FF]/30 uppercase tracking-widest">{(videoFile.size / (1024 * 1024)).toFixed(1)} MB</p>
-                                            <button
-                                                type="button"
-                                                onClick={(e) => { e.stopPropagation(); setVideoFile(null); }}
-                                                className="text-[9px] font-black text-[#D6E3FF]/30 hover:text-[#C41E3A] uppercase tracking-widest transition-colors"
-                                            >
-                                                Remover Arquivo
-                                            </button>
-                                        </div>
-                                    ) : (
-                                        <div className="space-y-3">
-                                            <div className="w-10 h-10 mx-auto bg-[#041329] border border-white/10 flex items-center justify-center">
-                                                <Upload size={18} className="text-[#D6E3FF]/20" />
-                                            </div>
-                                            <p className="text-[10px] font-black text-white uppercase tracking-widest">
-                                                Selecionar Arquivo
-                                            </p>
-                                            <p className="text-[9px] font-black text-[#D6E3FF]/20 uppercase tracking-widest">.mp4 · .webm · .ogg — Máx. 700MB</p>
-                                        </div>
-                                    )}
                                 </div>
-
-                                {/* Upload progress */}
-                                {isUploading && (
-                                    <div className="space-y-2">
-                                        <div className="flex justify-between">
-                                            <span className="text-[9px] font-black text-[#D6E3FF]/30 uppercase tracking-widest">Transmitindo payload...</span>
-                                            <span className="text-[9px] font-black text-[#E9C349] uppercase tracking-widest">{uploadProgress}%</span>
-                                        </div>
-                                        <div className="w-full h-0.5 bg-[#041329]">
-                                            <div
-                                                className="h-full bg-[#E9C349] transition-all duration-300"
-                                                style={{ width: `${uploadProgress}%` }}
-                                            />
-                                        </div>
-                                    </div>
-                                )}
-
-                                {/* URL alternativa */}
-                                {!videoFile && (
-                                    <div className="space-y-4">
-                                        <label className="text-[9px] font-black text-[#D6E3FF]/20 uppercase tracking-[0.2em] block">
-                                            Ou URL Direta de Vídeo
-                                        </label>
-                                        <input
-                                            type="url"
-                                            value={formData.video_url}
-                                            onChange={(e) => setFormData({ ...formData, video_url: e.target.value })}
-                                            className="w-full bg-[#041329] border border-white/5 py-4 px-6 text-[10px] font-black text-white tracking-widest focus:ring-1 focus:ring-[#E9C349]/30 focus:outline-none transition-all"
-                                            placeholder="https://storage.example.com/video.mp4"
-                                            disabled={isSubmitting}
-                                        />
-                                    </div>
-                                )}
+                                <p className="text-[9px] font-bold text-[#D6E3FF]/20 uppercase tracking-widest">
+                                    Cole o link do YouTube não listado da aula
+                                </p>
                             </div>
 
                             {/* Duração + Posição */}
@@ -626,15 +495,13 @@ export default function LessonManagementClient() {
                                 </button>
                                 <button
                                     type="submit"
-                                    disabled={isSubmitting || isUploading}
+                                    disabled={isSubmitting}
                                     className="flex-1 px-8 py-4 bg-[#E9C349] text-[#041329] text-[9px] font-black uppercase tracking-widest hover:bg-[#F0D47A] transition-all flex items-center justify-center gap-3 disabled:opacity-50"
                                 >
-                                    {(isSubmitting || isUploading) && (
+                                    {isSubmitting && (
                                         <RefreshCw size={12} className="animate-spin" />
                                     )}
-                                    {isUploading
-                                        ? `Enviando ${uploadProgress}%`
-                                        : isSubmitting
+                                    {isSubmitting
                                         ? 'Processando...'
                                         : editingLesson
                                         ? 'Confirmar Updates'

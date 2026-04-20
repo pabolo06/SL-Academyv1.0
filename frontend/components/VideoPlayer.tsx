@@ -1,12 +1,11 @@
 /**
  * SL Academy Platform - Video Player Component
- * Native HTML5 video player with Supabase Storage support.
+ * Supports YouTube embeds and native HTML5 video.
  *
  * Features:
- * - Plays .mp4 files directly from Supabase Storage signed URLs
- * - Progress tracking with localStorage persistence
- * - Telemetry: calls onComplete when watched > 95%
- * - SSR Guard: uses dynamic import (this component is 'use client')
+ * - YouTube: renders optimized iframe embed with extracted video ID
+ * - Native: HTML5 video with progress tracking and localStorage persistence
+ * - Telemetry: calls onComplete at 95% watch for native video
  */
 
 'use client';
@@ -27,7 +26,51 @@ interface VideoProgress {
   updated_at: string;
 }
 
-export function VideoPlayer({ lessonId, videoUrl, onComplete }: VideoPlayerProps) {
+function extractYouTubeId(url: string): string | null {
+  const patterns = [
+    /(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/embed\/)([a-zA-Z0-9_-]{11})/,
+    /youtube\.com\/shorts\/([a-zA-Z0-9_-]{11})/,
+  ];
+  for (const pattern of patterns) {
+    const match = url.match(pattern);
+    if (match) return match[1];
+  }
+  return null;
+}
+
+function isYouTubeUrl(url: string): boolean {
+  return url.includes('youtube.com') || url.includes('youtu.be');
+}
+
+function YouTubePlayer({ videoUrl, lessonId, onComplete }: VideoPlayerProps) {
+  const videoId = extractYouTubeId(videoUrl);
+
+  if (!videoId) {
+    return (
+      <div className="aspect-video bg-[#041329] border border-white/5 flex items-center justify-center">
+        <p className="text-[10px] font-black text-[#C41E3A] uppercase tracking-widest">
+          URL do YouTube inválida
+        </p>
+      </div>
+    );
+  }
+
+  const embedUrl = `https://www.youtube.com/embed/${videoId}?rel=0&modestbranding=1`;
+
+  return (
+    <div className="aspect-video bg-black overflow-hidden">
+      <iframe
+        src={embedUrl}
+        className="w-full h-full"
+        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+        allowFullScreen
+        title="Vídeo da aula"
+      />
+    </div>
+  );
+}
+
+function NativeVideoPlayer({ lessonId, videoUrl, onComplete }: VideoPlayerProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [playing, setPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -36,7 +79,6 @@ export function VideoPlayer({ lessonId, videoUrl, onComplete }: VideoPlayerProps
   const [hasCompleted, setHasCompleted] = useState(false);
   const completionFired = useRef(false);
 
-  // Load saved progress on mount
   useEffect(() => {
     loadProgress();
     completionFired.current = false;
@@ -49,24 +91,18 @@ export function VideoPlayer({ lessonId, videoUrl, onComplete }: VideoPlayerProps
       const saved = localStorage.getItem(`video_progress_${lessonId}`);
       if (saved) {
         const data: VideoProgress = JSON.parse(saved);
-        if (data.last_position > 0 && !data.completed) {
-          setCurrentTime(data.last_position);
-          // Seek when video is ready
-          if (videoRef.current) {
-            videoRef.current.currentTime = data.last_position;
-          }
+        if (data.last_position > 0 && !data.completed && videoRef.current) {
+          videoRef.current.currentTime = data.last_position;
         }
         if (data.completed) {
           setHasCompleted(true);
           completionFired.current = true;
         }
       }
-    } catch (err) {
-      console.error('Error loading video progress:', err);
-    }
+    } catch { /* ignore */ }
   };
 
-  const saveProgress = useCallback((position: number, isCompleted: boolean = false) => {
+  const saveProgress = useCallback((position: number, isCompleted = false) => {
     if (typeof window === 'undefined') return;
     try {
       const data: VideoProgress = {
@@ -77,50 +113,30 @@ export function VideoPlayer({ lessonId, videoUrl, onComplete }: VideoPlayerProps
         updated_at: new Date().toISOString(),
       };
       localStorage.setItem(`video_progress_${lessonId}`, JSON.stringify(data));
-    } catch (err) {
-      console.error('Error saving video progress:', err);
-    }
+    } catch { /* ignore */ }
   }, [lessonId]);
 
   const handleTimeUpdate = useCallback(() => {
     const video = videoRef.current;
     if (!video || !video.duration) return;
-
     setCurrentTime(video.currentTime);
-
-    // Save progress every 5 seconds
-    if (Math.floor(video.currentTime) % 5 === 0) {
-      saveProgress(video.currentTime);
-    }
-
-    // Telemetry: fire completion at 95%
-    const percentWatched = video.currentTime / video.duration;
-    if (percentWatched >= 0.95 && !completionFired.current) {
+    if (Math.floor(video.currentTime) % 5 === 0) saveProgress(video.currentTime);
+    if (video.currentTime / video.duration >= 0.95 && !completionFired.current) {
       completionFired.current = true;
       setHasCompleted(true);
       saveProgress(video.currentTime, true);
-
-      if (onComplete) {
-        onComplete();
-      }
+      onComplete?.();
     }
   }, [saveProgress, onComplete]);
 
   const handleLoadedMetadata = () => {
     const video = videoRef.current;
     if (!video) return;
-
     setDuration(video.duration);
-
-    // Restore saved position
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem(`video_progress_${lessonId}`);
-      if (saved) {
-        const data = JSON.parse(saved);
-        if (data.last_position > 0 && !data.completed) {
-          video.currentTime = data.last_position;
-        }
-      }
+    const saved = typeof window !== 'undefined' && localStorage.getItem(`video_progress_${lessonId}`);
+    if (saved) {
+      const data = JSON.parse(saved);
+      if (data.last_position > 0 && !data.completed) video.currentTime = data.last_position;
     }
   };
 
@@ -129,45 +145,22 @@ export function VideoPlayer({ lessonId, videoUrl, onComplete }: VideoPlayerProps
       completionFired.current = true;
       setHasCompleted(true);
       saveProgress(duration, true);
-      if (onComplete) {
-        onComplete();
-      }
+      onComplete?.();
     }
   };
 
-  const handleError = () => {
-    console.error('Video player error');
-    setError('Erro ao carregar vídeo. Verifique se o ficheiro existe no storage.');
-  };
-
-  const handleRetry = () => {
-    setError('');
-    if (videoRef.current) {
-      videoRef.current.load();
-    }
-  };
-
-  const handlePlay = () => {
-    if (videoRef.current) {
-      videoRef.current.play();
-      setPlaying(true);
-    }
-  };
-
-  const formatTime = (seconds: number): string => {
-    const mins = Math.floor(seconds / 60);
-    const secs = Math.floor(seconds % 60);
-    return `${mins}:${secs.toString().padStart(2, '0')}`;
+  const formatTime = (seconds: number) => {
+    const m = Math.floor(seconds / 60);
+    const s = Math.floor(seconds % 60);
+    return `${m}:${s.toString().padStart(2, '0')}`;
   };
 
   if (error) {
     return (
-      <div className="aspect-video bg-gray-900 rounded-lg flex flex-col items-center justify-center p-8 border border-gray-700">
-        <p className="text-red-400 mb-4">{error}</p>
-        <button
-          onClick={handleRetry}
-          className="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700"
-        >
+      <div className="aspect-video bg-[#041329] border border-white/5 flex flex-col items-center justify-center p-8">
+        <p className="text-[10px] font-black text-[#C41E3A] uppercase tracking-widest mb-4">{error}</p>
+        <button onClick={() => { setError(''); videoRef.current?.load(); }}
+          className="px-4 py-2 bg-[#E9C349] text-[#041329] text-[9px] font-black uppercase tracking-widest">
           Tentar Novamente
         </button>
       </div>
@@ -176,7 +169,7 @@ export function VideoPlayer({ lessonId, videoUrl, onComplete }: VideoPlayerProps
 
   return (
     <div className="space-y-4">
-      <div className="aspect-video bg-black rounded-lg overflow-hidden relative">
+      <div className="aspect-video bg-black overflow-hidden">
         <video
           ref={videoRef}
           src={videoUrl}
@@ -188,31 +181,29 @@ export function VideoPlayer({ lessonId, videoUrl, onComplete }: VideoPlayerProps
           onTimeUpdate={handleTimeUpdate}
           onLoadedMetadata={handleLoadedMetadata}
           onEnded={handleEnded}
-          onError={handleError}
+          onError={() => setError('Erro ao carregar vídeo.')}
           onPlay={() => setPlaying(true)}
           onPause={() => setPlaying(false)}
         />
       </div>
-
       <div className="flex items-center justify-between text-sm text-gray-400">
-        <span>
-          {formatTime(currentTime)} / {formatTime(duration)}
-        </span>
+        <span>{formatTime(currentTime)} / {formatTime(duration)}</span>
         {hasCompleted && (
-          <span className="text-green-400 flex items-center gap-2">
-            ✓ Vídeo concluído
-          </span>
+          <span className="text-[#00F5FF] text-[9px] font-black uppercase tracking-widest">✓ Vídeo concluído</span>
         )}
       </div>
-
       {!playing && currentTime === 0 && (
-        <button
-          onClick={handlePlay}
-          className="w-full px-4 py-3 bg-blue-600 text-white rounded-md hover:bg-blue-700 font-medium"
-        >
+        <button onClick={() => { videoRef.current?.play(); setPlaying(true); }}
+          className="w-full px-4 py-3 bg-[#E9C349] text-[#041329] text-[9px] font-black uppercase tracking-widest hover:bg-[#F0D47A] transition-all">
           ▶ Iniciar Vídeo
         </button>
       )}
     </div>
   );
+}
+
+export function VideoPlayer(props: VideoPlayerProps) {
+  if (!props.videoUrl) return null;
+  if (isYouTubeUrl(props.videoUrl)) return <YouTubePlayer {...props} />;
+  return <NativeVideoPlayer {...props} />;
 }
