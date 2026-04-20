@@ -131,25 +131,27 @@ export default function LessonManagementClient() {
             const { data: { session } } = await supabase.auth.getSession();
             if (!session?.access_token) throw new Error('Sessão expirada. Faça login novamente.');
 
-            // Upload directly using the Supabase SDK — the SDK automatically sends
-            // Authorization: Bearer <userJWT>, which Supabase Storage uses to evaluate
-            // the RLS INSERT policy ("videos_insert_managers_only").
-            // Pass ArrayBuffer instead of File: the SDK wraps Blob/File in FormData
-            // (Content-Type: multipart/form-data). ArrayBuffer goes as raw body with
-            // the correct Content-Type header.
-            const arrayBuffer = await file.arrayBuffer();
+            // Use resumable (TUS) upload via signed URL — this bypasses the 50MB
+            // per-request limit on the Supabase free plan that blocks direct POST uploads.
+            // createSignedUploadUrl uses the user's JWT (already set on the supabase client)
+            // so RLS INSERT policy ("videos_insert_managers_only") is evaluated correctly.
+            const { data: signedData, error: signError } = await supabase.storage
+                .from('videos')
+                .createSignedUploadUrl(fileName);
+
+            if (signError) throw new Error(`Falha ao criar URL de upload: ${signError.message}`);
+
             const { error: uploadError } = await supabase.storage
                 .from('videos')
-                .upload(fileName, arrayBuffer, {
+                .uploadToSignedUrl(fileName, signedData.token, file, {
                     cacheControl: '3600',
                     upsert: false,
                     contentType: file.type || 'video/mp4',
                 });
 
             if (uploadError) {
-                // Log full error details to console for debugging
                 console.error('[upload] Supabase error:', JSON.stringify(uploadError));
-                throw new Error(`Upload falhou: ${uploadError.message} (status: ${(uploadError as any).status ?? 'unknown'}, cause: ${(uploadError as any).cause ?? (uploadError as any).statusCode ?? ''})`);
+                throw new Error(`Upload falhou: ${uploadError.message}`);
             }
             setUploadProgress(100);
 
