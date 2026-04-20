@@ -7,12 +7,12 @@ import { VideoPlayer } from '@/components/VideoPlayer';
 import { TestForm } from '@/components/TestForm';
 import { DoubtForm } from '@/components/DoubtForm';
 import { DoubtCard } from '@/components/DoubtCard';
-import { lessonApi, questionApi, testAttemptApi, doubtApi } from '@/lib/api';
+import { lessonApi, questionApi, testAttemptApi, doubtApi, feedbackApi } from '@/lib/api';
 import { LessonDetail, Question, TestAttemptAnswer, Doubt, Lesson } from '@/types';
 import { useAuth } from '@/lib/hooks/useAuth';
 import { useRouter } from 'next/navigation';
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
-import { ArrowLeft, Clock, Play, ChevronRight, CheckCircle2, AlertCircle, HelpCircle, MessageSquare, Trophy, Lock, RefreshCw } from 'lucide-react';
+import { ArrowLeft, Clock, ChevronRight, CheckCircle2, AlertCircle, HelpCircle, MessageSquare, Trophy, Star, RefreshCw } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 
 type WorkflowStep = 'pre-test' | 'video' | 'post-test' | 'completed';
@@ -49,6 +49,11 @@ export default function LessonDetailClient() {
     const [error, setError] = useState<string>('');
     const [doubts, setDoubts] = useState<Doubt[]>([]);
     const [showDoubtForm, setShowDoubtForm] = useState(false);
+    const [showFeedback, setShowFeedback] = useState(false);
+    const [feedbackRating, setFeedbackRating] = useState(0);
+    const [feedbackComment, setFeedbackComment] = useState('');
+    const [feedbackHover, setFeedbackHover] = useState(0);
+    const [feedbackSubmitting, setFeedbackSubmitting] = useState(false);
 
     useEffect(() => {
         if (!lessonId) return;
@@ -95,6 +100,22 @@ export default function LessonDetailClient() {
             const data = await doubtApi.getAll(undefined, lessonId);
             setDoubts(data);
         } catch { }
+    };
+
+    const advanceLesson = () => {
+        if (nextLesson) router.push(`./${nextLesson.id}`);
+        else router.push('/tracks');
+    };
+
+    const handleSubmitFeedback = async () => {
+        if (feedbackRating === 0) return;
+        setFeedbackSubmitting(true);
+        try {
+            await feedbackApi.submit(lessonId, feedbackRating, feedbackComment || undefined);
+        } catch { /* non-blocking — feedback failure must not block navigation */ } finally {
+            setFeedbackSubmitting(false);
+            advanceLesson();
+        }
     };
 
     const handlePreTestSubmit = async (answers: TestAttemptAnswer[]) => {
@@ -285,7 +306,7 @@ export default function LessonDetailClient() {
                                     )}
 
                                     {/* COMPLETION REPORT */}
-                                    {currentStep === 'completed' && (
+                                    {currentStep === 'completed' && !showFeedback && (
                                         <motion.div
                                             key="comp"
                                             initial={{ opacity: 0, scale: 0.98 }}
@@ -327,15 +348,83 @@ export default function LessonDetailClient() {
                                                 >
                                                     Portal de Trilhas
                                                 </button>
-                                                {nextLesson && (
+                                                <button
+                                                    onClick={() => setShowFeedback(true)}
+                                                    className="flex-[3] py-5 bg-[#00dce5] text-[#041329] rounded-2xl text-xs font-black uppercase tracking-widest shadow-[0_10px_20px_-10px_rgba(0,220,229,0.4)] hover:shadow-none hover:bg-[#0cc2c9] transition-all flex items-center justify-center gap-4"
+                                                >
+                                                    Concluir Aula
+                                                    <ChevronRight size={18} strokeWidth={2.5} />
+                                                </button>
+                                            </div>
+                                        </motion.div>
+                                    )}
+                                    {/* FEEDBACK CARD */}
+                                    {showFeedback && (
+                                        <motion.div
+                                            key="feedback"
+                                            initial={{ opacity: 0, scale: 0.98 }}
+                                            animate={{ opacity: 1, scale: 1 }}
+                                            className="bg-white dark:bg-[#0d1c32] rounded-[3rem] shadow-[0_30px_60px_-15px_rgba(4,19,41,0.05)] dark:shadow-none border border-transparent dark:border-white/5 p-12 lg:p-20 text-center space-y-10 relative overflow-hidden"
+                                        >
+                                            <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-[#00dce5] to-[#E9C349]" />
+
+                                            <div className="space-y-4">
+                                                <div className="w-20 h-20 bg-[#f7f9fb] dark:bg-[#041329] rounded-3xl flex items-center justify-center mx-auto shadow-inner border border-[#e2e8f0] dark:border-white/5">
+                                                    <Star size={36} strokeWidth={1.5} className="text-[#E9C349]" />
+                                                </div>
+                                                <h2 className="text-3xl md:text-4xl font-black text-[#041329] dark:text-white tracking-tighter">Avalie esta Aula</h2>
+                                                <p className="text-xs font-bold text-[#76849f] dark:text-slate-400 uppercase tracking-widest">Seu feedback melhora o conteúdo da plataforma</p>
+                                            </div>
+
+                                            {/* Star Selector */}
+                                            <div className="flex items-center justify-center gap-3">
+                                                {[1, 2, 3, 4, 5].map((star) => (
                                                     <button
-                                                        onClick={() => router.push(`./${nextLesson.id}`)}
-                                                        className="flex-[3] py-5 bg-[#00dce5] text-[#041329] rounded-2xl text-xs font-black uppercase tracking-widest shadow-[0_10px_20px_-10px_rgba(0,220,229,0.4)] hover:shadow-none hover:bg-[#0cc2c9] transition-all flex items-center justify-center gap-4"
+                                                        key={star}
+                                                        onClick={() => setFeedbackRating(star)}
+                                                        onMouseEnter={() => setFeedbackHover(star)}
+                                                        onMouseLeave={() => setFeedbackHover(0)}
+                                                        className="transition-transform hover:scale-110 active:scale-95"
                                                     >
-                                                        Avançar para Próximo Alvo
-                                                        <ChevronRight size={18} strokeWidth={2.5} />
+                                                        <Star
+                                                            size={40}
+                                                            strokeWidth={1.5}
+                                                            className={`transition-colors ${(feedbackHover || feedbackRating) >= star
+                                                                ? 'text-[#E9C349] fill-[#E9C349]'
+                                                                : 'text-[#e2e8f0] dark:text-white/10'
+                                                            }`}
+                                                        />
                                                     </button>
-                                                )}
+                                                ))}
+                                            </div>
+
+                                            {/* Comment */}
+                                            <div className="max-w-lg mx-auto">
+                                                <textarea
+                                                    value={feedbackComment}
+                                                    onChange={(e) => setFeedbackComment(e.target.value)}
+                                                    placeholder="Observações opcionais sobre o conteúdo..."
+                                                    rows={3}
+                                                    className="w-full bg-[#f7f9fb] dark:bg-[#041329] border border-[#e2e8f0] dark:border-white/5 rounded-2xl px-6 py-4 text-sm text-[#041329] dark:text-white placeholder:text-[#76849f] dark:placeholder:text-slate-500 focus:outline-none focus:ring-1 focus:ring-[#00dce5]/30 resize-none font-medium"
+                                                />
+                                            </div>
+
+                                            {/* Actions */}
+                                            <div className="flex flex-col sm:flex-row gap-4 max-w-lg mx-auto w-full">
+                                                <button
+                                                    onClick={advanceLesson}
+                                                    className="flex-1 py-5 bg-white dark:bg-[#041329] border border-[#e2e8f0] dark:border-white/10 text-[#76849f] dark:text-slate-400 rounded-2xl text-xs font-black uppercase tracking-widest hover:text-[#041329] dark:hover:text-white transition-all shadow-sm"
+                                                >
+                                                    Pular
+                                                </button>
+                                                <button
+                                                    onClick={handleSubmitFeedback}
+                                                    disabled={feedbackRating === 0 || feedbackSubmitting}
+                                                    className="flex-[2] py-5 bg-[#E9C349] text-[#041329] rounded-2xl text-xs font-black uppercase tracking-widest shadow-[0_10px_20px_-10px_rgba(233,195,73,0.4)] hover:shadow-none hover:brightness-105 transition-all disabled:opacity-40 flex items-center justify-center gap-3"
+                                                >
+                                                    {feedbackSubmitting ? 'Enviando...' : 'Enviar Feedback'}
+                                                    {!feedbackSubmitting && <Star size={14} className="fill-[#041329]" />}
+                                                </button>
                                             </div>
                                         </motion.div>
                                     )}

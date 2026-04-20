@@ -4,8 +4,9 @@ Handles lesson CRUD operations with ordering and RBAC
 """
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from typing import List
+from typing import List, Optional
 from uuid import UUID
+from pydantic import BaseModel, Field
 from models.tracks import Lesson, LessonCreate, LessonUpdate, LessonDetail
 from utils.session import get_current_user
 from middleware.auth import require_role
@@ -339,9 +340,9 @@ async def delete_lesson(
         await invalidate_cache(f"tracks:get_tracks:*")
         
         logger.info(f"Lesson soft deleted: {lesson_id} by {current_user['email']}")
-        
+
         return None
-    
+
     except HTTPException:
         raise
     except Exception as e:
@@ -349,4 +350,45 @@ async def delete_lesson(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="An error occurred while deleting lesson"
+        )
+
+
+class FeedbackCreate(BaseModel):
+    rating: int = Field(..., ge=1, le=5)
+    comment: Optional[str] = None
+
+
+@router.post("/{lesson_id}/feedback", status_code=status.HTTP_201_CREATED)
+async def submit_lesson_feedback(
+    lesson_id: UUID,
+    payload: FeedbackCreate,
+    current_user: dict = Depends(get_current_user),
+    db: Client = Depends(get_db)
+):
+    """Submit or update a rating (1-5) and optional comment for a lesson."""
+    try:
+        # Upsert — if the user already rated this lesson, update it
+        response = db.table("lesson_feedbacks").upsert({
+            "lesson_id": str(lesson_id),
+            "user_id": current_user["user_id"],
+            "rating": payload.rating,
+            "comment": payload.comment,
+        }, on_conflict="lesson_id,user_id").execute()
+
+        if not response.data:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to save feedback"
+            )
+
+        logger.info(f"Feedback saved: lesson={lesson_id} user={current_user['user_id']} rating={payload.rating}")
+        return {"id": response.data[0]["id"], "rating": payload.rating}
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error saving feedback for lesson {lesson_id}: {str(e)}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="An error occurred while saving feedback"
         )

@@ -338,4 +338,13 @@ export const userApi = {
   delete: (id: string) => fetchApi<void>(`/api/admin/users/${id}`, { method: 'DELETE' }),
 };
 
+// Feedback API
+export const feedbackApi = {
+  submit: (lessonId: string, rating: number, comment?: string) =>
+    fetchApi<{ id: string; rating: number }>(`/api/lessons/${lessonId}/feedback`, {
+      method: 'POST',
+      body: JSON.stringify({ rating, comment: comment ?? null }),
+    }),
+};
+
 export { ApiError };
