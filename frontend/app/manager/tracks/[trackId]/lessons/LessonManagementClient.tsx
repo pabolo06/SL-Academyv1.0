@@ -127,60 +127,20 @@ export default function LessonManagementClient() {
         setIsUploading(true);
         setUploadProgress(0);
         try {
-            const { data: { session } } = await supabase.auth.getSession();
-            if (!session?.access_token) throw new Error('Sessão expirada. Faça login novamente.');
-            const API_BASE = process.env.NEXT_PUBLIC_API_URL || '';
+            // Upload directly using the Supabase SDK — the SDK automatically sends
+            // Authorization: Bearer <userJWT>, which Supabase Storage uses to evaluate
+            // the RLS INSERT policy ("videos_insert_managers_only").
+            // `duplex: 'half'` disables the TUS resumable-upload path (which requires a
+            // presigned token) and forces a standard single-request POST upload.
+            const { error: uploadError } = await supabase.storage
+                .from('videos')
+                .upload(fileName, file, { cacheControl: '3600', upsert: false, duplex: 'half' });
 
-            // Step 1: Get presigned upload token from backend (service client — bypasses RLS)
-            const presignRes = await fetch(`${API_BASE}/api/upload/video-presigned`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${session.access_token}`,
-                },
-                body: JSON.stringify({ path: fileName }),
-            });
-            if (!presignRes.ok) {
-                const err = await presignRes.text();
-                throw new Error(`Falha ao obter token de upload: ${err}`);
-            }
-            const { token } = await presignRes.json();
-
-            // Step 2: PUT to presigned URL with user's JWT in Authorization header.
-            // Supabase storage evaluates RLS even for presigned uploads. The presigned
-            // token validates the path, but auth.uid() is still resolved from the
-            // Authorization header to check the INSERT policy ("Managers can upload videos").
-            // - No Authorization → auth.uid() = null → RLS INSERT policy fails → 400
-            // - Authorization: Bearer {anonKey} → auth.uid() = null → same failure
-            // - Authorization: Bearer {userJWT} → auth.uid() = manager ID → RLS passes ✓
-            const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-            const uploadUrl = `${SUPABASE_URL}/storage/v1/object/upload/sign/videos/${fileName}?token=${token}`;
-            const uploadRes = await fetch(uploadUrl, {
-                method: 'PUT',
-                headers: {
-                    'Content-Type': file.type || 'video/mp4',
-                    'Authorization': `Bearer ${session.access_token}`,
-                },
-                body: file,
-            });
-            if (!uploadRes.ok) {
-                const errBody = await uploadRes.text();
-                throw new Error(`Upload falhou: ${uploadRes.status} — ${errBody}`);
-            }
+            if (uploadError) throw new Error(`Upload falhou: ${uploadError.message}`);
             setUploadProgress(100);
 
-            // Step 4: Get signed read URL from backend (1 year validity)
-            const signRes = await fetch(`${API_BASE}/api/upload/sign-video`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${session.access_token}`,
-                },
-                body: JSON.stringify({ path: fileName }),
-            });
-            if (!signRes.ok) throw new Error('Falha ao gerar URL de leitura do vídeo');
-            const { url } = await signRes.json();
-            return url;
+            const { data } = supabase.storage.from('videos').getPublicUrl(fileName);
+            return data.publicUrl;
         } finally {
             setIsUploading(false);
         }
