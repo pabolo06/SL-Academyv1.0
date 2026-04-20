@@ -77,7 +77,20 @@ async function getAccessToken(): Promise<string | null> {
       const token = session?.access_token ?? null;
       if (token) _tokenCache = { token, expiresAt: now + 4_000 };
       return token;
-    } catch {
+    } catch (e: any) {
+      // Lock stolen by another request (React Strict Mode / parallel renders).
+      // Wait briefly and retry once — the winning request will have released the lock.
+      if (e?.name === 'AbortError') {
+        await new Promise((r) => setTimeout(r, 100));
+        try {
+          const { data: { session } } = await supabase.auth.getSession();
+          const token = session?.access_token ?? null;
+          if (token) _tokenCache = { token, expiresAt: Date.now() + 4_000 };
+          return token;
+        } catch {
+          return null;
+        }
+      }
       return null;
     } finally {
       _tokenPromise = null;
