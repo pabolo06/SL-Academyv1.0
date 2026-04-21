@@ -18,6 +18,7 @@ export function Sidebar() {
     { name: 'Área Clínica', href: '/dashboard', icon: LayoutDashboard },
     { name: 'Aprimoramento', href: '/tracks', icon: BookOpen },
     { name: 'Escala Cirúrgica', href: '/shifts', icon: Calendar },
+    { name: 'Troca de Plantão', href: '/shifts/swap', icon: ArrowLeftRight },
     { name: 'Casos Clínicos', href: '/doubts', icon: HelpCircle },
     { name: 'Decisão CDSS', href: '/cdss', icon: Stethoscope },
   ];
@@ -27,6 +28,7 @@ export function Sidebar() {
     { name: 'Gestão de Trilhas', href: '/manager/tracks', icon: Settings },
     { name: 'Painel de Dúvidas', href: '/manager/doubts', icon: MessageSquare },
     { name: 'Escala Operacional', href: '/manager/schedule', icon: Calendar },
+    { name: 'Trocas de Plantão', href: '/manager/shift-swaps', icon: ArrowLeftRight },
     { name: 'Rostering IA', href: '/manager/rostering', icon: ArrowLeftRight },
     { name: 'Saúde Ocupacional', href: '/manager/occupational', icon: Activity },
     { name: 'Monitor Clínico', href: '/manager/watcher', icon: Rss },

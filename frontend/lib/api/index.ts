@@ -11,3 +11,4 @@ export { uploadApi } from './upload';
 export { aiApi, cdssApi, rosteringApi } from './ai';
 export { trackApi, lessonApi, questionApi, testAttemptApi } from './tracks';
 export { indicatorApi, occupationalApi, watcherApi, feedbackApi } from './indicators';
+export { shiftSwapApi } from './shift_swap';
