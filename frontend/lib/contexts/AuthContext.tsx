@@ -31,7 +31,6 @@ function buildProfile(userId: string, email: string, profile: any): UserProfile 
     is_focal_point: profile?.is_focal_point,
     display_name: profile?.display_name || undefined,
     created_at: profile?.created_at,
-    updated_at: profile?.updated_at,
   } as UserProfile;
 }
 
