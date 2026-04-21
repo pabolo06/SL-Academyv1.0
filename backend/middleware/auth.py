@@ -176,18 +176,28 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
                     logger.warning(f"Local JWT decode error: {type(e).__name__}: {e}")
 
             if not user_id:
-                # Slow path: remote Supabase auth call (fallback when JWT secret wrong/missing)
-                # Use anon client — avoids issues with sb_secret_ format in service key
+                # Slow path: remote Supabase auth call via raw HTTP.
+                # supabase-py create_client() rejects sb_publishable_ keys in older versions,
+                # so we call the REST endpoint directly — works with any key format.
                 try:
-                    from supabase import create_client
+                    import urllib.request as _urllib
                     from core.config import settings as _s
-                    auth_client = create_client(_s.supabase_url, _anon_key)
-                    user_response = auth_client.auth.get_user(token)
-                    if not user_response.user:
-                        logger.warning("Bearer validation: Supabase remote auth returned no user")
+                    _auth_url = f"{_s.supabase_url}/auth/v1/user"
+                    _req = _urllib.Request(
+                        _auth_url,
+                        headers={
+                            "Authorization": f"Bearer {token}",
+                            "apikey": _anon_key,
+                        },
+                    )
+                    with _urllib.urlopen(_req, timeout=5) as _resp:
+                        import json as _json
+                        _data = _json.loads(_resp.read())
+                    user_id = str(_data.get("id") or "")
+                    user_email = _data.get("email") or ""
+                    if not user_id:
+                        logger.warning("Bearer validation: Supabase remote auth returned no user id")
                         return None
-                    user_id = str(user_response.user.id)
-                    user_email = user_response.user.email or ""
                 except Exception as e:
                     logger.warning(f"Bearer token remote validation failed: {type(e).__name__}: {e}")
                     return None

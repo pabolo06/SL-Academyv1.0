@@ -219,28 +219,27 @@ def clear_secrets_cache():
 
 def _probe_jwt_secret(secret: str) -> str | bytes:
     """
-    Detect the JWT secret format (raw string vs base64-encoded bytes) by
-    attempting a trial decode against a known-good Supabase JWT header.
+    Detect the JWT secret format (raw string vs base64-encoded bytes).
 
-    Returns the secret in the form that jose.jwt.decode() should receive:
-    - the raw string as-is if base64 decoding fails or the decoded result is
-      not printable ASCII (i.e. it *is* binary key material), OR
-    - the base64-decoded bytes object if the raw string is base64 and decoding
-      yields valid bytes.
+    Supabase stores the JWT secret as a base64-encoded string in the dashboard.
+    jose.jwt.decode() needs the raw bytes (HMAC key), not the base64 string.
 
-    This probe runs ONCE at module import; the result is stored in
-    JWT_SECRET_RESOLVED so auth.py can skip the per-request loop.
+    Tries standard base64 and base64url decoding; returns the decoded bytes
+    if either succeeds, otherwise returns the raw string.
     """
     if not secret:
         return secret
-    import base64
-    try:
-        decoded: bytes = base64.b64decode(secret + "=" * (-len(secret) % 4))
-        # If decoding succeeds and we got bytes, prefer bytes (binary key).
-        # We return the bytes object (jose accepts bytes as HMAC key).
-        return decoded  # type: ignore[return-value]
-    except Exception:
-        return secret
+    import base64 as _b64
+    # Try standard base64 first (Supabase dashboard shows +/ chars)
+    for decode_fn in (_b64.b64decode, _b64.urlsafe_b64decode):
+        try:
+            padded = secret + "=" * (-len(secret) % 4)
+            decoded: bytes = decode_fn(padded)
+            if len(decoded) >= 32:  # sane minimum for an HMAC-SHA256 key
+                return decoded  # type: ignore[return-value]
+        except Exception:
+            continue
+    return secret
 
 
 def _resolve_jwt_secret() -> str:
