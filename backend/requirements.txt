@@ -7,7 +7,7 @@ gunicorn==23.0.0
 python-multipart==0.0.20
 
 # Database & ORM
-supabase==2.10.0
+supabase>=2.15.0
 psycopg2-binary==2.9.10
 
 # Authentication & Security
