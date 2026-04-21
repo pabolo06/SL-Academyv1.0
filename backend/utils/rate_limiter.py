@@ -12,12 +12,12 @@ import asyncio
 
 class RateLimiter:
     """In-memory rate limiter with sliding window"""
-    
+
     def __init__(self):
         # Store: {identifier: [(timestamp, count)]}
         self._requests: Dict[str, list] = defaultdict(list)
         self._lock = asyncio.Lock()
-    
+
     async def check_rate_limit(
         self,
         identifier: str,
@@ -31,37 +31,37 @@ class RateLimiter:
         async with self._lock:
             now = datetime.utcnow()
             window_start = now - timedelta(seconds=window_seconds)
-            
+
             # Clean old requests
             self._requests[identifier] = [
                 req_time for req_time in self._requests[identifier]
                 if req_time > window_start
             ]
-            
+
             # Check limit
             current_count = len(self._requests[identifier])
-            
+
             if current_count >= max_requests:
                 # Calculate retry after
                 oldest_request = min(self._requests[identifier])
                 retry_after = int((oldest_request + timedelta(seconds=window_seconds) - now).total_seconds())
                 return False, max(retry_after, 1)
-            
+
             # Add current request
             self._requests[identifier].append(now)
             return True, 0
-    
+
     async def cleanup_old_entries(self, max_age_hours: int = 24):
         """Cleanup old entries to prevent memory leak"""
         async with self._lock:
             cutoff = datetime.utcnow() - timedelta(hours=max_age_hours)
-            
+
             for identifier in list(self._requests.keys()):
                 self._requests[identifier] = [
                     req_time for req_time in self._requests[identifier]
                     if req_time > cutoff
                 ]
-                
+
                 if not self._requests[identifier]:
                     del self._requests[identifier]
 
@@ -81,161 +81,98 @@ def _get_client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
-async def check_login_rate_limit(request: Request):
-    """Rate limit dependency for login endpoint"""
-    client_ip = _get_client_ip(request)
-    identifier = f"login:{client_ip}"
-    
-    # 5 attempts per 15 minutes
-    is_allowed, retry_after = await rate_limiter.check_rate_limit(
-        identifier=identifier,
-        max_requests=5,
-        window_seconds=15 * 60
-    )
-    
-    if not is_allowed:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many login attempts. Please try again later.",
-            headers={"Retry-After": str(retry_after)}
+def rate_limit(
+    max_requests: int,
+    window_seconds: int,
+    prefix: str,
+    message: str = "",
+    use_ip: bool = False,
+):
+    """
+    Factory that returns a FastAPI dependency enforcing the given rate limit.
+
+    Args:
+        max_requests: Maximum number of requests allowed in the window.
+        window_seconds: Sliding window duration in seconds.
+        prefix: Key prefix used to namespace the rate-limit bucket.
+        message: Custom 429 detail message. Defaults to a generic one.
+        use_ip: If True, identify the caller by IP (e.g. unauthenticated routes).
+                If False (default), identify by authenticated user_id — requires
+                the request to have an active session.
+    """
+    default_message = message or "Too many requests. Please try again later."
+
+    async def _dependency(request: Request):
+        if use_ip:
+            client_ip = _get_client_ip(request)
+            identifier = f"{prefix}:{client_ip}"
+        else:
+            from utils.session import session_manager
+            session = getattr(request.state, "session", None) or session_manager.get_session(request)
+            if not session:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Not authenticated",
+                )
+            identifier = f"{prefix}:{session['user_id']}"
+
+        is_allowed, retry_after = await rate_limiter.check_rate_limit(
+            identifier=identifier,
+            max_requests=max_requests,
+            window_seconds=window_seconds,
         )
 
+        if not is_allowed:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=default_message,
+                headers={"Retry-After": str(retry_after)},
+            )
 
-async def check_test_submission_rate_limit(request: Request):
-    """Rate limit dependency for test submission endpoint"""
-    from utils.session import session_manager
-
-    session = getattr(request.state, "session", None) or session_manager.get_session(request)
-    if not session:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Not authenticated"
-        )
-    
-    identifier = f"test_submission:{session['user_id']}"
-    
-    # 20 submissions per hour
-    is_allowed, retry_after = await rate_limiter.check_rate_limit(
-        identifier=identifier,
-        max_requests=20,
-        window_seconds=60 * 60
-    )
-    
-    if not is_allowed:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many test submissions. Please try again later.",
-            headers={"Retry-After": str(retry_after)}
-        )
+    return _dependency
 
 
-async def check_doubt_submission_rate_limit(request: Request):
-    """Rate limit dependency for doubt submission endpoint"""
-    from utils.session import session_manager
+# ── Pre-built dependencies (backward-compatible names) ────────────────────────
 
-    session = getattr(request.state, "session", None) or session_manager.get_session(request)
-    if not session:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Not authenticated"
-        )
-    
-    identifier = f"doubt_submission:{session['user_id']}"
-    
-    # 10 submissions per hour
-    is_allowed, retry_after = await rate_limiter.check_rate_limit(
-        identifier=identifier,
-        max_requests=10,
-        window_seconds=60 * 60
-    )
-    
-    if not is_allowed:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many doubt submissions. Please try again later.",
-            headers={"Retry-After": str(retry_after)}
-        )
+check_login_rate_limit = rate_limit(
+    max_requests=5,
+    window_seconds=15 * 60,
+    prefix="login",
+    message="Too many login attempts. Please try again later.",
+    use_ip=True,
+)
 
+check_test_submission_rate_limit = rate_limit(
+    max_requests=20,
+    window_seconds=60 * 60,
+    prefix="test_submission",
+    message="Too many test submissions. Please try again later.",
+)
 
-async def check_indicator_import_rate_limit(request: Request):
-    """Rate limit dependency for indicator import endpoint"""
-    from utils.session import session_manager
+check_doubt_submission_rate_limit = rate_limit(
+    max_requests=10,
+    window_seconds=60 * 60,
+    prefix="doubt_submission",
+    message="Too many doubt submissions. Please try again later.",
+)
 
-    session = getattr(request.state, "session", None) or session_manager.get_session(request)
-    if not session:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Not authenticated"
-        )
-    
-    identifier = f"indicator_import:{session['user_id']}"
-    
-    # 1 import per minute
-    is_allowed, retry_after = await rate_limiter.check_rate_limit(
-        identifier=identifier,
-        max_requests=1,
-        window_seconds=60
-    )
-    
-    if not is_allowed:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many indicator imports. Please try again later.",
-            headers={"Retry-After": str(retry_after)}
-        )
+check_indicator_import_rate_limit = rate_limit(
+    max_requests=1,
+    window_seconds=60,
+    prefix="indicator_import",
+    message="Too many indicator imports. Please try again later.",
+)
 
+check_ai_request_rate_limit = rate_limit(
+    max_requests=5,
+    window_seconds=60 * 60,
+    prefix="ai_request",
+    message="Too many AI requests. Please try again later.",
+)
 
-async def check_ai_request_rate_limit(request: Request):
-    """Rate limit dependency for AI requests"""
-    from utils.session import session_manager
-
-    session = getattr(request.state, "session", None) or session_manager.get_session(request)
-    if not session:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Not authenticated"
-        )
-
-    identifier = f"ai_request:{session['user_id']}"
-
-    # 5 requests per hour
-    is_allowed, retry_after = await rate_limiter.check_rate_limit(
-        identifier=identifier,
-        max_requests=5,
-        window_seconds=60 * 60
-    )
-
-    if not is_allowed:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many AI requests. Please try again later.",
-            headers={"Retry-After": str(retry_after)}
-        )
-
-
-async def check_chat_rate_limit(request: Request):
-    """Rate limit dependency for chat/assistant endpoint - more permissive than generic AI"""
-    from utils.session import session_manager
-
-    session = getattr(request.state, "session", None) or session_manager.get_session(request)
-    if not session:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Not authenticated"
-        )
-
-    identifier = f"chat_request:{session['user_id']}"
-
-    # 30 requests per hour for chat conversations
-    is_allowed, retry_after = await rate_limiter.check_rate_limit(
-        identifier=identifier,
-        max_requests=30,
-        window_seconds=60 * 60
-    )
-
-    if not is_allowed:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Limite de mensagens atingido. Tente novamente mais tarde.",
-            headers={"Retry-After": str(retry_after)}
-        )
+check_chat_rate_limit = rate_limit(
+    max_requests=30,
+    window_seconds=60 * 60,
+    prefix="chat_request",
+    message="Limite de mensagens atingido. Tente novamente mais tarde.",
+)

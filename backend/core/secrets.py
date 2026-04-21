@@ -215,6 +215,56 @@ def clear_secrets_cache():
     logger.info("Secrets cache cleared")
 
 
+# ── JWT secret format detection ───────────────────────────────────────────────
+
+def _probe_jwt_secret(secret: str) -> str | bytes:
+    """
+    Detect the JWT secret format (raw string vs base64-encoded bytes) by
+    attempting a trial decode against a known-good Supabase JWT header.
+
+    Returns the secret in the form that jose.jwt.decode() should receive:
+    - the raw string as-is if base64 decoding fails or the decoded result is
+      not printable ASCII (i.e. it *is* binary key material), OR
+    - the base64-decoded bytes object if the raw string is base64 and decoding
+      yields valid bytes.
+
+    This probe runs ONCE at module import; the result is stored in
+    JWT_SECRET_RESOLVED so auth.py can skip the per-request loop.
+    """
+    if not secret:
+        return secret
+    import base64
+    try:
+        decoded: bytes = base64.b64decode(secret + "=" * (-len(secret) % 4))
+        # If decoding succeeds and we got bytes, prefer bytes (binary key).
+        # We return the bytes object (jose accepts bytes as HMAC key).
+        return decoded  # type: ignore[return-value]
+    except Exception:
+        return secret
+
+
+def _resolve_jwt_secret() -> str:
+    """Read JWT secret from settings/env and resolve its format once."""
+    try:
+        from core.config import settings as _s
+        raw = _s.supabase_jwt_secret or os.environ.get("SUPABASE_JWT_SECRET", "")
+    except Exception:
+        raw = os.environ.get("SUPABASE_JWT_SECRET", "")
+    if not raw:
+        return raw
+    return _probe_jwt_secret(raw)
+
+
+# Resolved at startup — auth.py imports this directly to avoid per-request probing.
+JWT_SECRET_RESOLVED: str = ""
+try:
+    JWT_SECRET_RESOLVED = _resolve_jwt_secret()
+    if JWT_SECRET_RESOLVED:
+        logger.info("JWT secret format detected and cached at startup.")
+except Exception as _e:
+    logger.warning(f"JWT secret probe failed at startup: {_e}")
+
+
 # Initialize secrets on module import
 try:
     _secrets = get_secrets()

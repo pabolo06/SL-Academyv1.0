@@ -7,6 +7,7 @@
 import { Track, Lesson, LessonDetail, Question, TestAttemptCreate, TestAttempt, Doubt, DoubtCreate, Indicator, RecommendationRequest, RecommendationResponse, AssistantRequest, AssistantResponse, Schedule, ScheduleSlotCreate, ScheduleSlot, OccupationalAlert, MicroLearningTask, WatcherAlert, ShiftSwapRequest, RosteringChatMessage, RosteringChatResponse, CdssResponse, User, CreateUserRequest } from '@/types';
 import { API_URL } from './config';
 import { supabase, isSupabaseConfigured } from './supabase';
+import { apiFetch, ApiError as ApiFetchError } from './fetch';
 
 class ApiError extends Error {
   constructor(public status: number, message: string, public details?: any) {
@@ -209,26 +210,20 @@ export const aiApi = {
     fetchApi<AssistantResponse>('/api/assistant', { method: 'POST', body: JSON.stringify(data) }),
 };
 
-// Upload API — uses raw fetch to allow multipart/form-data (no Content-Type override)
+// Upload API — uses apiFetch with 30 s timeout; no Content-Type override (multipart)
 export const uploadApi = {
   image: async (file: File): Promise<{ url: string; filename: string }> => {
     const formData = new FormData();
     formData.append('file', file);
     const authHeaders = await getAuthHeaders();
 
-    const response = await fetch(`${API_URL}/api/upload/image`, {
+    return apiFetch<{ url: string; filename: string }>(`${API_URL}/api/upload/image`, {
       method: 'POST',
       credentials: 'include',
       headers: authHeaders,
       body: formData,
+      timeoutMs: 30000,
     });
-
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({ message: 'Upload failed' }));
-      throw new ApiError(response.status, error.error?.message || 'Upload failed');
-    }
-
-    return response.json();
   },
 
   spreadsheet: async (file: File): Promise<any> => {
@@ -236,19 +231,13 @@ export const uploadApi = {
     formData.append('file', file);
     const authHeaders = await getAuthHeaders();
 
-    const response = await fetch(`${API_URL}/api/upload/spreadsheet`, {
+    return apiFetch<any>(`${API_URL}/api/upload/spreadsheet`, {
       method: 'POST',
       credentials: 'include',
       headers: authHeaders,
       body: formData,
+      timeoutMs: 30000,
     });
-
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({ message: 'Upload failed' }));
-      throw new ApiError(response.status, error.error?.message || 'Upload failed');
-    }
-
-    return response.json();
   },
 };
 

@@ -1,0 +1,37 @@
+import { Track, Lesson, LessonDetail, Question, TestAttemptCreate, TestAttempt } from '@/types';
+import { fetchApi } from './client';
+
+export const trackApi = {
+  getAll: () => fetchApi<Track[]>('/api/tracks'),
+  getById: (id: string) => fetchApi<Track>(`/api/tracks/${id}`),
+  create: (data: Partial<Track>) =>
+    fetchApi<Track>('/api/tracks', { method: 'POST', body: JSON.stringify(data) }),
+  update: (id: string, data: Partial<Track>) =>
+    fetchApi<Track>(`/api/tracks/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  delete: (id: string) => fetchApi<void>(`/api/tracks/${id}`, { method: 'DELETE' }),
+};
+
+export const lessonApi = {
+  getAll: () => fetchApi<Lesson[]>('/api/lessons'),
+  getByTrack: (trackId: string) => fetchApi<Lesson[]>(`/api/lessons/tracks/${trackId}/lessons`),
+  getById: (id: string) => fetchApi<LessonDetail>(`/api/lessons/${id}`),
+  create: (data: Partial<Lesson>) =>
+    fetchApi<Lesson>('/api/lessons', { method: 'POST', body: JSON.stringify(data) }),
+  update: (id: string, data: Partial<Lesson>) =>
+    fetchApi<Lesson>(`/api/lessons/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  delete: (id: string) => fetchApi<void>(`/api/lessons/${id}`, { method: 'DELETE' }),
+};
+
+export const questionApi = {
+  getByLesson: (lessonId: string, type?: 'pre' | 'post') => {
+    const params = type ? `?type=${type}` : '';
+    return fetchApi<Question[]>(`/api/lessons/${lessonId}/questions${params}`);
+  },
+};
+
+export const testAttemptApi = {
+  submit: (data: TestAttemptCreate) =>
+    fetchApi<TestAttempt>('/api/test-attempts', { method: 'POST', body: JSON.stringify(data) }),
+  getByLesson: (lessonId: string) =>
+    fetchApi<TestAttempt[]>(`/api/test-attempts/lessons/${lessonId}/attempts`),
+};

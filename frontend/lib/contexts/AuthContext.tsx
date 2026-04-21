@@ -16,7 +16,7 @@ interface AuthContextValue {
   isDoctor: boolean;
   isAuthenticated: boolean;
   updateDisplayName: (name: string) => Promise<void>;
-  refresh: () => void;
+  refresh: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -35,17 +35,75 @@ function buildProfile(userId: string, email: string, profile: any): UserProfile 
   } as UserProfile;
 }
 
+/** Exponential backoff delays: 500 ms, 1 s, 2 s */
+const RETRY_DELAYS = [500, 1000, 2000];
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const router = useRouter();
   const [user, setUser] = useState<UserProfile | null>(null);
   // initializing = true while the very first INITIAL_SESSION event is being
   // processed. Stays true until the first resolution (success or failure).
-  // This is separate from `loading` so that subsequent profile re-fetches
-  // (SIGNED_IN after token revoke, USER_UPDATED) don't hide the UI.
   const [initializing, setInitializing] = useState(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const initializedRef = useRef(false);
+
+  /**
+   * Fetch the Supabase profile for *userId* with up to *retries* attempts,
+   * using exponential backoff (500 ms → 1 s → 2 s).
+   *
+   * Returns the raw profile row on success, or throws after all retries fail.
+   */
+  const fetchProfileWithRetry = useCallback(
+    async (userId: string, retries = 3): Promise<any> => {
+      let lastError: unknown;
+      for (let attempt = 0; attempt < retries; attempt++) {
+        try {
+          const result = await Promise.race([
+            supabase.from('profiles').select('*, hospitals(name)').eq('id', userId).single(),
+            new Promise<never>((_, reject) =>
+              setTimeout(() => reject(new Error('timeout')), 15000)
+            ),
+          ]);
+          // result is { data, error } from supabase-js
+          const { data, error: sbError } = result as { data: any; error: any };
+          if (sbError) throw sbError;
+          return data;
+        } catch (err) {
+          lastError = err;
+          if (attempt < retries - 1) {
+            await new Promise((r) => setTimeout(r, RETRY_DELAYS[attempt] ?? 2000));
+          }
+        }
+      }
+      throw lastError;
+    },
+    []
+  );
+
+  /** Re-fetch the current user's profile and update context state. */
+  const refresh = useCallback(async () => {
+    if (!isSupabaseConfigured()) return;
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.user) return;
+      setLoading(true);
+      try {
+        const profile = await fetchProfileWithRetry(session.user.id);
+        setUser(buildProfile(session.user.id, session.user.email || '', profile));
+      } catch (err) {
+        console.error('[AuthContext] refresh: profile fetch failed after retries', err);
+        // Persistent failure — log out to prevent stale state.
+        await logoutUser().catch(() => {});
+        setUser(null);
+        router.push('/login');
+      } finally {
+        setLoading(false);
+      }
+    } catch (err) {
+      console.error('[AuthContext] refresh: getSession failed', err);
+    }
+  }, [fetchProfileWithRetry, router]);
 
   useEffect(() => {
     if (!isSupabaseConfigured()) {
@@ -53,27 +111,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return;
     }
 
-    const fetchProfile = (uid: string) =>
-      Promise.race([
-        supabase.from('profiles').select('*, hospitals(name)').eq('id', uid).single(),
-        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), 15000)),
-      ]);
-
-    // onAuthStateChange fires INITIAL_SESSION on mount — use it as the single
-    // source of truth for session state. Avoids the init()/INITIAL_SESSION race
-    // that caused double profile fetches and intermittent logouts.
     const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
       // JWT rotation — profile data hasn't changed, nothing to do.
-      // Without this guard every token refresh (every ~1 h) re-fetched the
-      // profile and, if it timed out, logged the user out mid-navigation.
       if (event === 'TOKEN_REFRESHED') return;
 
       if (event === 'SIGNED_OUT') {
-        // Supabase fires SIGNED_OUT when the background token refresh fails
-        // (e.g. returning from an inactive tab). Verify the session is truly
-        // gone before logging the user out.
         const { data: { session: current } } = await supabase.auth.getSession();
-        if (current?.user) return; // session recovered — ignore
+        if (current?.user) return;
         setUser(null);
         setLoading(false);
         if (!initializedRef.current) {
@@ -93,14 +137,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return;
       }
 
-      // INITIAL_SESSION, SIGNED_IN, USER_UPDATED — fetch profile.
-      // loading=true signals the login page to wait for the profile fetch.
-      // initializing=true blocks ProtectedRoute only on the very first check.
       setLoading(true);
       try {
-        const { data: profile } = await fetchProfile(session.user.id);
+        const profile = await fetchProfileWithRetry(session.user.id);
         setUser(buildProfile(session.user.id, session.user.email || '', profile));
-      } catch {
+      } catch (err) {
+        console.error('[AuthContext] onAuthStateChange: profile fetch failed after retries', err);
+        // Persistent failure — log out to prevent stale / broken state.
+        await logoutUser().catch(() => {});
         setUser(null);
       } finally {
         setLoading(false);
@@ -112,7 +156,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     });
 
     return () => subscription.unsubscribe();
-  }, []);
+  }, [fetchProfileWithRetry]);
 
   const logout = async () => {
     try {
@@ -141,7 +185,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isDoctor: user?.role === 'doctor',
       isAuthenticated: user !== null,
       updateDisplayName,
-      refresh: () => {},
+      refresh,
     }}>
       {children}
     </AuthContext.Provider>

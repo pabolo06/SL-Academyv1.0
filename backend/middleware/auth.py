@@ -117,15 +117,12 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
 
         def _validate_sync() -> Optional[dict]:
             from core.config import settings
-            import base64, json, os as _os
+            from core.secrets import JWT_SECRET_RESOLVED
+            import json, os as _os
 
             user_id: Optional[str] = None
             user_email: str = ""
 
-            # pydantic-settings v2 ignores Field(env="...") — read critical auth
-            # vars directly from os.environ so they always work regardless of the
-            # pydantic-settings alias resolution behaviour.
-            _jwt_secret = settings.supabase_jwt_secret or _os.environ.get('SUPABASE_JWT_SECRET', '')
             _anon_key = settings.supabase_anon_key
             if not _anon_key or _anon_key == 'placeholder':
                 _anon_key = (_os.environ.get('SUPABASE_KEY', '')
@@ -134,6 +131,7 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
             # Detect JWT algorithm from header — skip local decode for non-HS256
             jwt_alg = "HS256"
             try:
+                import base64
                 header_b64 = token.split('.')[0]
                 header_b64 += '=' * (-len(header_b64) % 4)
                 _hdr = json.loads(base64.urlsafe_b64decode(header_b64))
@@ -141,47 +139,30 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
             except Exception:
                 pass
 
-            if _jwt_secret and jwt_alg == "HS256":
-                # Fast path: validate locally — no network round-trip
+            if JWT_SECRET_RESOLVED and jwt_alg == "HS256":
+                # Fast path: validate locally using the pre-resolved secret format.
+                # No loop — format was detected once at startup by core.secrets.
                 try:
-                    import base64
                     from jose import jwt as jose_jwt
-
-                    # Supabase newer projects store the JWT secret as base64.
-                    # Try raw string first, then base64-decoded bytes.
-                    raw_secret = _jwt_secret
-                    try:
-                        decoded_secret: bytes = base64.b64decode(
-                            raw_secret + "=" * (-len(raw_secret) % 4)
-                        )
-                    except Exception:
-                        decoded_secret = None
-
-                    secrets_to_try = [raw_secret]
-                    if decoded_secret:
-                        secrets_to_try.append(decoded_secret)
 
                     payload = None
                     last_err = None
-                    for secret in secrets_to_try:
-                        for opts in [
-                            {"audience": "authenticated"},
-                            {"options": {"verify_aud": False}},
-                            {"options": {"verify_aud": False, "verify_exp": False, "verify_iss": False}},
-                        ]:
-                            try:
-                                payload = jose_jwt.decode(
-                                    token,
-                                    secret,
-                                    algorithms=["HS256"],
-                                    **opts,
-                                )
-                                break
-                            except Exception as e:
-                                last_err = e
-                                continue
-                        if payload is not None:
+                    for opts in [
+                        {"audience": "authenticated"},
+                        {"options": {"verify_aud": False}},
+                        {"options": {"verify_aud": False, "verify_exp": False, "verify_iss": False}},
+                    ]:
+                        try:
+                            payload = jose_jwt.decode(
+                                token,
+                                JWT_SECRET_RESOLVED,
+                                algorithms=["HS256"],
+                                **opts,
+                            )
                             break
+                        except Exception as e:
+                            last_err = e
+                            continue
 
                     if payload is None:
                         logger.warning(f"Local JWT decode TOTAL FAIL (last error: {type(last_err).__name__}: {last_err}) — falling back to remote validation")

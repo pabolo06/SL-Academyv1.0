@@ -225,32 +225,10 @@ async def get_task_status(
     - FAILURE:    Task failed — error message in 'error' field
     - RETRY:      Task is being retried after transient error
     """
-    from celery.result import AsyncResult
-    from core.celery_app import celery_app
+    from utils.celery_status import poll_task
 
-    try:
-        result = AsyncResult(task_id, app=celery_app)
-        response = TaskStatusResponse(task_id=task_id, status=result.status)
-
-        if result.ready():
-            if result.successful():
-                response.result = result.result
-            else:
-                try:
-                    response.error = str(result.result)
-                except Exception:
-                    response.error = "Unknown error occurred."
-        elif result.status == "PROCESSING":
-            response.result = result.info if isinstance(result.info, dict) else None
-
-        logger.info(
-            f"Task status polled: {task_id} → {result.status} (user: {current_user['email']})"
-        )
-        return response
-
-    except Exception as e:
-        logger.error(f"Error polling task status: {str(e)}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to retrieve task status"
-        )
+    data = poll_task(task_id, owner_user_id=current_user["user_id"])
+    logger.info(
+        f"Task status polled: {task_id} → {data['status']} (user: {current_user['email']})"
+    )
+    return TaskStatusResponse(**data)

@@ -9,6 +9,7 @@ from utils.purge_deleted import purge_service
 from core.database import get_db
 from core.cache import get_cache_stats
 from core.config import settings
+from services.admin_supabase import get_admin_supabase
 from supabase import Client
 from pydantic import BaseModel
 from typing import Optional
@@ -148,12 +149,14 @@ async def invite_user(
 
     try:
         # Use Supabase Admin HTTP API to invite user by email
+        _admin_svc = get_admin_supabase()
+        _svc_key = _admin_svc.supabase_key
         async with httpx.AsyncClient(timeout=30.0) as client:
             resp = await client.post(
                 f"{settings.supabase_url}/auth/v1/admin/users",
                 headers={
-                    "apikey": settings.supabase_service_key,
-                    "Authorization": f"Bearer {settings.supabase_service_key}",
+                    "apikey": _svc_key,
+                    "Authorization": f"Bearer {_svc_key}",
                     "Content-Type": "application/json",
                 },
                 json={"email": request.email, "invite": True},
