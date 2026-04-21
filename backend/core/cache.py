@@ -44,11 +44,11 @@ async def _get_redis() -> Optional[redis.Redis]:
         )
         await client.ping()
         _redis_client = client
-        logger.info("Redis conectado com sucesso.")
+        logger.info("Redis connected successfully.")
         return _redis_client
 
     except Exception as e:
-        logger.warning(f"Redis indisponível, cache desabilitado: {e}")
+        logger.warning(f"Redis unavailable, cache disabled: {e}")
         _redis_disabled = True  # persists across calls — read at the top of this function
         return None
 

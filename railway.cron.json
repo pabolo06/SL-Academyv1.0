@@ -6,7 +6,7 @@
   },
   "deploy": {
     "startCommand": "python scripts/occupational_cron.py",
-    "restartPolicyType": "ON_FAILURE",
+    "restartPolicyType": "NEVER",
     "restartPolicyMaxRetries": 3
   }
 }

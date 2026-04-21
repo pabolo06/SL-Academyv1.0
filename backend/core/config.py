@@ -43,14 +43,14 @@ class Settings(BaseSettings):
     api_port: int = Field(default=8000)
     api_reload: bool = Field(default=False)
 
-    # CORS Configuration — valor bruto separado por vírgulas, use cors_origins_list para obter a lista
+    # CORS Configuration — raw comma-separated string; use cors_origins_list to get the parsed list
     cors_origins: str = Field(
         default="http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:3003,http://localhost:3004,http://localhost:3005,http://localhost:3006,http://localhost:3007,http://localhost:3008,http://localhost:3009,http://localhost:3010,https://sl-academy.vercel.app",
     )
 
     @property
     def cors_origins_list(self) -> List[str]:
-        """Retorna a lista de origens CORS parseada."""
+        """Returns the parsed list of CORS origins."""
         if not self.cors_origins:
             return ["http://localhost:3000"]
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]

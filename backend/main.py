@@ -140,7 +140,7 @@ async def root():
     })
 
 # Import routers — fail-fast: missing module must never silently produce a broken app
-from api.routes import auth, tracks, lessons, questions, test_attempts, doubts, indicators, ai, upload, admin, youtube, schedule, monitoring, cdss, rostering, watcher, occupational
+from api.routes import auth, tracks, lessons, questions, test_attempts, doubts, indicators, ai, upload, admin, youtube, schedule, monitoring, cdss, rostering, watcher, occupational, health
 
 app.include_router(auth.router, prefix="/api/auth", tags=["Authentication"])
 app.include_router(tracks.router, prefix="/api/tracks", tags=["Tracks"])
@@ -159,6 +159,7 @@ app.include_router(cdss.router)        # prefix="/api/cdss" already set in route
 app.include_router(rostering.router)   # prefix="/api/rostering" already set in router
 app.include_router(watcher.router)     # prefix="/api/watcher" already set in router
 app.include_router(occupational.router) # prefix="/api/occupational" already set in router
+app.include_router(health.router)       # /healthz/worker
 
 logger.info("All routers imported and registered successfully")
 

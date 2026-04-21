@@ -181,14 +181,64 @@ jobs:
           vercel build --token=$VERCEL_TOKEN
           vercel deploy --prebuilt --token=$VERCEL_TOKEN
 
+      - name: Capture migration diff
+        id: migration_diff
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: |
+          OUTPUT=$(npx supabase@latest db push \
+            --db-url "${{ secrets.DATABASE_URL_STAGING }}" \
+            --project-id "${{ secrets.SUPABASE_PROJECT_ID_STAGING }}" \
+            --dry-run 2>&1 || true)
+          echo "diff<<EOF" >> $GITHUB_OUTPUT
+          echo "$OUTPUT" >> $GITHUB_OUTPUT
+          echo "EOF" >> $GITHUB_OUTPUT
+
+      - name: Comment migration diff on PR
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const diff = `${{ steps.migration_diff.outputs.diff }}`
+            const body = `## Migration Diff\n\`\`\`sql\n${diff}\n\`\`\``
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner, repo: context.repo.repo,
+              issue_number: context.issue.number
+            })
+            const existing = comments.find(c => c.body.startsWith('## Migration Diff'))
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner, repo: context.repo.repo,
+                comment_id: existing.id, body
+              })
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner, repo: context.repo.repo,
+                issue_number: context.issue.number, body
+              })
+            }
+
+      - name: Require migration-reviewed label for ALTER statements
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const diff = `${{ steps.migration_diff.outputs.diff }}`
+            const hasAlter = /ALTER\s+TABLE/i.test(diff)
+            if (!hasAlter) { console.log('No ALTER TABLE — skip label check'); return }
+            const { data: pr } = await github.rest.pulls.get({
+              owner: context.repo.owner, repo: context.repo.repo,
+              pull_number: context.issue.number
+            })
+            const hasLabel = pr.labels.some(l => l.name === 'migration-reviewed')
+            if (!hasLabel) {
+              core.setFailed('PR contains ALTER TABLE but is missing label "migration-reviewed"')
+            }
+
       - name: Run database migrations
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
         run: |
-          npx supabase@latest db push \
-            --db-url "${{ secrets.DATABASE_URL_STAGING }}" \
-            --project-id "${{ secrets.SUPABASE_PROJECT_ID_STAGING }}" \
-            --dry-run
           npx supabase@latest db push \
             --db-url "${{ secrets.DATABASE_URL_STAGING }}" \
             --project-id "${{ secrets.SUPABASE_PROJECT_ID_STAGING }}"

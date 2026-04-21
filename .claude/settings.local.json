@@ -3,7 +3,12 @@
     "allow": [
       "Bash(railway login:*)",
       "mcp__railway__list-services",
-      "mcp__railway__list-variables"
+      "mcp__railway__list-variables",
+      "mcp__supabase__apply_migration"
     ]
-  }
+  },
+  "enableAllProjectMcpServers": true,
+  "enabledMcpjsonServers": [
+    "supabase"
+  ]
 }

@@ -141,7 +141,7 @@ async def login_medico(
     logger_service: AuditLogger = Depends(get_audit_logger)
 ):
     """
-    Authenticate a doctor user via the médico domain.
+    Authenticate a doctor user via the doctor domain.
 
     - **email**: User email address
     - **password**: User password
@@ -223,10 +223,10 @@ async def login(
 
     .. deprecated::
         Use ``POST /login/medico`` or ``POST /login/gestor`` instead.
-        Este endpoint faz pré-autenticação para descobrir o role e delega
-        ao handler correto. Mantido por compatibilidade.
+        This endpoint pre-authenticates to discover the role and delegates
+        to the correct handler. Kept for backward compatibility.
     """
-    # Faz login sem restrição de role para descobrir o role do usuário
+    # Login without role restriction to discover the user's role
     role_redirect_map = {
         "doctor": settings.doctor_frontend_url,
         "manager": settings.manager_frontend_url,
@@ -246,9 +246,9 @@ async def login(
                 )
             except HTTPException as e:
                 if e.status_code == status.HTTP_403_FORBIDDEN:
-                    continue  # Tenta o próximo role
+                    continue  # Try the next role
                 raise
-        # Se nenhum role funcionou, credenciais inválidas ou role desconhecido
+        # If no role matched, credentials are invalid or role is unknown
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password"

@@ -1,0 +1,1 @@
+(function(){try{var stored=localStorage.getItem('oslo-theme');if(stored==='dark'||(stored===null&&window.matchMedia('(prefers-color-scheme: dark)').matches)){document.documentElement.classList.add('dark');}}catch(e){}})();

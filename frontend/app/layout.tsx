@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next"
 import { Inter, Space_Mono } from "next/font/google"
+import Script from "next/script"
 import "./globals.css"
 import { AuthProvider } from "@/lib/contexts/AuthContext"
 
@@ -29,7 +30,7 @@ export default function RootLayout({
     <html lang="pt-BR" className={`${geist.variable} ${geistMono.variable}`} suppressHydrationWarning>
       <head>
         {/* Apply saved theme before first paint to prevent flash */}
-        <script dangerouslySetInnerHTML={{ __html: `(function(){try{var t=localStorage.getItem('oslo-theme')||'dark';if(t==='dark')document.documentElement.classList.add('dark');}catch(e){}})();` }} />
+        <Script strategy="beforeInteractive" src="/theme-init.js" />
       </head>
       <body className="font-sans"><AuthProvider>{children}</AuthProvider></body>
     </html>
