@@ -83,16 +83,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   /** Re-fetch the current user's profile and update context state. */
   const refresh = useCallback(async () => {
     if (!isSupabaseConfigured()) return;
+    // Use getUser() (network call) instead of getSession() (IndexedDB lock)
+    // to avoid lock contention with the SDK's internal auto-refresh.
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session?.user) return;
+      const { data: { user: authUser } } = await supabase.auth.getUser();
+      if (!authUser) return;
       setLoading(true);
       try {
-        const profile = await fetchProfileWithRetry(session.user.id);
-        setUser(buildProfile(session.user.id, session.user.email || '', profile));
+        const profile = await fetchProfileWithRetry(authUser.id);
+        setUser(buildProfile(authUser.id, authUser.email || '', profile));
       } catch (err) {
         console.error('[AuthContext] refresh: profile fetch failed after retries', err);
-        // Persistent failure — log out to prevent stale state.
         await logoutUser().catch(() => {});
         setUser(null);
         router.push('/login');
@@ -100,7 +101,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setLoading(false);
       }
     } catch (err) {
-      console.error('[AuthContext] refresh: getSession failed', err);
+      console.error('[AuthContext] refresh: getUser failed', err);
     }
   }, [fetchProfileWithRetry, router]);
 
@@ -115,8 +116,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (event === 'TOKEN_REFRESHED') return;
 
       if (event === 'SIGNED_OUT') {
-        const { data: { session: current } } = await supabase.auth.getSession();
-        if (current?.user) return;
         setUser(null);
         setLoading(false);
         if (!initializedRef.current) {
