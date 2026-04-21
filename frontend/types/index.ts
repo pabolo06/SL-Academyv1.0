@@ -14,8 +14,8 @@ export interface UserProfile {
   hospital_name?: string;
   is_focal_point?: boolean;
   display_name?: string;
-  created_at: string;
-  updated_at: string;
+  created_at?: string;
+  updated_at?: string;
 }
 
 export interface LoginCredentials {

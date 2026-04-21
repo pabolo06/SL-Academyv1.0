@@ -31,7 +31,6 @@ export async function getCurrentUser(): Promise<UserProfile | null> {
         hospital_name: profile?.hospitals?.name,
         is_focal_point: profile?.is_focal_point,
         created_at: profile?.created_at,
-        updated_at: profile?.updated_at
       } as UserProfile;
     }
 
