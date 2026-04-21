@@ -18,7 +18,7 @@ class SessionManager:
     """Manages encrypted session cookies"""
     
     SESSION_COOKIE_NAME = "sl_academy_session"
-    SESSION_MAX_AGE = 24 * 60 * 60  # 24 hours in seconds
+    SESSION_MAX_AGE = 60 * 60 * 4  # 4h
     
     def __init__(self):
         import hashlib
@@ -128,6 +128,13 @@ class SessionManager:
 
 # Global session manager instance
 session_manager = SessionManager()
+
+
+def get_session_safe(request: Request) -> dict | None:
+    try:
+        return getattr(request.state, "session", None) or session_manager.get_session(request)
+    except Exception:
+        return None
 
 
 def get_current_user(request: Request) -> dict:

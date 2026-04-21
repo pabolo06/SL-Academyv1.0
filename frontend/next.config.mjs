@@ -1,5 +1,8 @@
-const SUPABASE_HOST = 'joewhfllvdaygffsosor.supabase.co'
-const RAILWAY_URL = 'https://web-production-e40b7.up.railway.app'
+const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL
+const API_URL = process.env.NEXT_PUBLIC_API_URL
+if (!SUPABASE_URL) throw new Error('NEXT_PUBLIC_SUPABASE_URL is required')
+if (!API_URL) throw new Error('NEXT_PUBLIC_API_URL is required')
+const SUPABASE_HOST = new URL(SUPABASE_URL).host
 
 const securityHeaders = [
   { key: 'X-DNS-Prefetch-Control', value: 'on' },
@@ -19,8 +22,8 @@ const securityHeaders = [
       "font-src 'self' https://fonts.gstatic.com",
       `img-src 'self' data: blob: https://${SUPABASE_HOST} https://i.ytimg.com`,
       process.env.NODE_ENV === 'development'
-        ? `connect-src 'self' http://localhost:8000 https://${SUPABASE_HOST} ${RAILWAY_URL} wss://${SUPABASE_HOST}`
-        : `connect-src 'self' https://${SUPABASE_HOST} ${RAILWAY_URL} wss://${SUPABASE_HOST}`,
+        ? `connect-src 'self' http://localhost:8000 https://${SUPABASE_HOST} ${API_URL} wss://${SUPABASE_HOST}`
+        : `connect-src 'self' https://${SUPABASE_HOST} ${API_URL} wss://${SUPABASE_HOST}`,
       "frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com",
       "frame-ancestors 'none'",
     ].join('; '),
@@ -49,16 +52,16 @@ const nextConfig = {
   // Image optimization
   images: {
     unoptimized: process.env.NODE_ENV === 'development',
-    domains: [
-      'localhost',
-      'joewhfllvdaygffsosor.supabase.co'
+    remotePatterns: [
+      { protocol: 'https', hostname: SUPABASE_HOST },
+      { protocol: 'http', hostname: 'localhost' },
     ],
     formats: ['image/avif', 'image/webp'],
   },
 
   // Environment variables exposed to the browser
   env: {
-    NEXT_PUBLIC_API_URL: process.env.NEXT_PUBLIC_API_URL || 'https://web-production-e40b7.up.railway.app',
+    NEXT_PUBLIC_API_URL: process.env.NEXT_PUBLIC_API_URL,
     NEXT_PUBLIC_SUPABASE_URL: process.env.NEXT_PUBLIC_SUPABASE_URL,
     NEXT_PUBLIC_SUPABASE_ANON_KEY: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
   },
