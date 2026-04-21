@@ -134,6 +134,16 @@ export default function ShiftSwapPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedSlot || !selectedTarget) return;
+
+    // Duplicate request guard
+    const hasPending = requests.some(
+      (r) => r.slot_id === selectedSlot.id && r.status === 'pending'
+    );
+    if (hasPending) {
+      showToast('error', 'Solicitação duplicada', 'Já existe uma solicitação pendente para este plantão');
+      return;
+    }
+
     setIsSubmitting(true);
     try {
       await shiftSwapApi.createRequest({
@@ -221,7 +231,16 @@ export default function ShiftSwapPage() {
               ) : slotsError ? (
                 <div className="flex items-center gap-4 p-5 bg-[#ba1a1a]/5 border border-[#ba1a1a]/20 rounded-2xl">
                   <AlertCircle size={20} className="text-[#ba1a1a] flex-shrink-0" />
-                  <span className="text-sm font-semibold text-[#ba1a1a]">{slotsError}</span>
+                  <div className="flex-1 min-w-0">
+                    <span className="text-sm font-semibold text-[#ba1a1a]">{slotsError}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={loadSlots}
+                    className="flex-shrink-0 px-4 py-2 bg-[#ba1a1a] text-white rounded-xl text-xs font-black uppercase tracking-widest hover:opacity-90 transition-all"
+                  >
+                    Tentar novamente
+                  </button>
                 </div>
               ) : slots.length === 0 ? (
                 <div className="flex flex-col items-center gap-4 py-12 text-center">
@@ -379,13 +398,19 @@ export default function ShiftSwapPage() {
                     </div>
                   </div>
 
-                  <textarea
-                    value={reason}
-                    onChange={(e) => setReason(e.target.value)}
-                    placeholder="Motivo da troca (opcional)..."
-                    rows={3}
-                    className="w-full px-5 py-4 bg-[#f7f9fb] dark:bg-[#041329] border border-transparent dark:border-white/5 rounded-2xl text-sm font-semibold text-[#041329] dark:text-white placeholder:text-[#76849f] dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 ring-[#E9C349]/50 transition-all resize-none"
-                  />
+                  <div className="relative">
+                    <textarea
+                      value={reason}
+                      onChange={(e) => setReason(e.target.value)}
+                      placeholder="Motivo da troca (opcional)..."
+                      rows={3}
+                      maxLength={500}
+                      className="w-full px-5 py-4 bg-[#f7f9fb] dark:bg-[#041329] border border-transparent dark:border-white/5 rounded-2xl text-sm font-semibold text-[#041329] dark:text-white placeholder:text-[#76849f] dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 ring-[#E9C349]/50 transition-all resize-none"
+                    />
+                    <span className="absolute bottom-3 right-4 text-[11px] font-bold text-[#76849f] dark:text-slate-500 pointer-events-none">
+                      {reason.length}/500
+                    </span>
+                  </div>
 
                   <button
                     type="submit"
@@ -431,7 +456,16 @@ export default function ShiftSwapPage() {
             ) : historyError ? (
               <div className="flex items-center gap-4 p-5 bg-[#ba1a1a]/5 border border-[#ba1a1a]/20 rounded-2xl">
                 <AlertCircle size={18} className="text-[#ba1a1a] flex-shrink-0" />
-                <span className="text-sm font-semibold text-[#ba1a1a]">{historyError}</span>
+                <div className="flex-1 min-w-0">
+                  <span className="text-sm font-semibold text-[#ba1a1a]">{historyError}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={loadHistory}
+                  className="flex-shrink-0 px-4 py-2 bg-[#ba1a1a] text-white rounded-xl text-xs font-black uppercase tracking-widest hover:opacity-90 transition-all"
+                >
+                  Tentar novamente
+                </button>
               </div>
             ) : requests.length === 0 ? (
               <div className="flex flex-col items-center gap-4 py-12 text-center">

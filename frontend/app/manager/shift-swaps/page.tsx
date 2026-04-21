@@ -55,12 +55,23 @@ export default function ManagerShiftSwapsPage() {
   }, [loadRequests]);
 
   const handleApprove = async (id: string) => {
+    // Optimistic removal
+    const idx = requests.findIndex((r) => r.id === id);
+    const removed = requests[idx];
+    setRequests((prev) => prev.filter((r) => r.id !== id));
     setApprovingId(id);
     try {
       await shiftSwapApi.approve(id);
       showToast('success', 'Troca aprovada', 'A solicitação de troca foi aprovada com sucesso.');
-      setRequests((prev) => prev.filter((r) => r.id !== id));
     } catch (e: unknown) {
+      // Rollback on failure — restore at original position
+      if (removed) {
+        setRequests((prev) => {
+          const next = [...prev];
+          next.splice(idx, 0, removed);
+          return next;
+        });
+      }
       const msg = e instanceof Error ? e.message : 'Falha ao aprovar';
       showToast('error', 'Erro ao aprovar', msg);
     } finally {
@@ -240,7 +251,7 @@ export default function ManagerShiftSwapsPage() {
                         onChange={(e) =>
                           setRejectState((prev) => prev ? { ...prev, reason: e.target.value } : prev)
                         }
-                        placeholder="Motivo da rejeição (opcional)..."
+                        placeholder="Informe o motivo da rejeição..."
                         rows={2}
                         className="w-full px-4 py-3 bg-[#f7f9fb] dark:bg-[#041329] border border-[#ba1a1a]/30 rounded-xl text-sm font-semibold text-[#041329] dark:text-white placeholder:text-[#76849f] dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 ring-[#ba1a1a]/40 transition-all resize-none"
                       />

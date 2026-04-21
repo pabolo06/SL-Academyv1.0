@@ -27,18 +27,4 @@ export const rosteringApi = {
       method: 'POST',
       body: JSON.stringify({ messages }),
     }),
-  getSwaps: (status?: string) => {
-    const q = status ? `?status=${status}` : '';
-    return fetchApi<any[]>(`/api/rostering/swaps${q}`);
-  },
-  approveSwap: (swapId: string) =>
-    fetchApi<{ swap_id: string; status: string }>(
-      `/api/rostering/swaps/${swapId}/approve`,
-      { method: 'PATCH' }
-    ),
-  rejectSwap: (swapId: string) =>
-    fetchApi<{ swap_id: string; status: string }>(
-      `/api/rostering/swaps/${swapId}/reject`,
-      { method: 'PATCH' }
-    ),
 };
