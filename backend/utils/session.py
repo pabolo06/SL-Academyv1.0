@@ -58,14 +58,16 @@ class SessionManager:
         encrypted = self.cipher.encrypt(json_data.encode())
         cookie_value = base64.urlsafe_b64encode(encrypted).decode()
         
-        # Set secure cookie
+        # SameSite=None is required for cross-origin cookie delivery
+        # (Vercel frontend → Railway backend). Must be paired with Secure=True.
+        is_prod = settings.environment == "production"
         response.set_cookie(
             key=self.SESSION_COOKIE_NAME,
             value=cookie_value,
             max_age=self.SESSION_MAX_AGE,
             httponly=True,
-            secure=settings.environment == "production",
-            samesite="lax",
+            secure=is_prod,
+            samesite="none" if is_prod else "lax",
             path="/"
         )
     
@@ -106,23 +108,27 @@ class SessionManager:
         encrypted = self.cipher.encrypt(json_data.encode())
         cookie_value = base64.urlsafe_b64encode(encrypted).decode()
         
+        is_prod = settings.environment == "production"
         response.set_cookie(
             key=self.SESSION_COOKIE_NAME,
             value=cookie_value,
             max_age=self.SESSION_MAX_AGE,
             httponly=True,
-            secure=settings.environment == "production",
-            samesite="lax",
+            secure=is_prod,
+            samesite="none" if is_prod else "lax",
             path="/"
         )
-        
+
         return True
     
     def destroy_session(self, response: Response) -> None:
         """Destroy session cookie"""
+        is_prod = settings.environment == "production"
         response.delete_cookie(
             key=self.SESSION_COOKIE_NAME,
-            path="/"
+            path="/",
+            secure=is_prod,
+            samesite="none" if is_prod else "lax",
         )
 
 
