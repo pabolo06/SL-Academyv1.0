@@ -16,6 +16,7 @@ import logging
 import json
 import urllib.request
 import urllib.error
+import urllib.parse
 
 logger = logging.getLogger(__name__)
 
@@ -92,7 +93,6 @@ async def _domain_login(
 
     # Fetch profile via Supabase REST API using the user's own access token.
     # This avoids supabase-py passing the legacy anon key (now disabled).
-    import urllib.parse
     profile_url = (
         f"{settings.supabase_url}/rest/v1/profiles"
         f"?select=id,hospital_id,role,consent_timestamp,hospitals(name)"
