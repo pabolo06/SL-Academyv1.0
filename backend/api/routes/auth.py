@@ -152,13 +152,14 @@ async def _domain_login(
             pass  # Non-critical — consent timestamp update failure doesn't block login
         logger.info(f"Consent recorded for user: {user_email}")
 
-    # Create encrypted session cookie
+    # Create encrypted session cookie (access_token stored for /me profile queries)
     session_manager.create_session(
         response=response,
         user_id=user_id,
         email=user_email,
         hospital_id=str(profile["hospital_id"]),
-        role=profile["role"]
+        role=profile["role"],
+        access_token=access_token,
     )
 
     # Log successful login
@@ -364,8 +365,10 @@ async def get_current_user_info(
     # Refresh session activity timestamp
     session_manager.refresh_session(request, response)
 
-    # Fetch profile + hospital via REST API using service key (bypasses supabase-py key issues)
+    # Fetch profile + hospital via REST API using the user's own access_token
+    # stored in the session cookie — no service key needed, works with any key format.
     user_id = current_user["user_id"]
+    access_token = current_user.get("access_token", "")
     me_url = (
         f"{settings.supabase_url}/rest/v1/profiles"
         f"?select=display_name,is_focal_point,hospitals!inner(name)"
@@ -376,7 +379,7 @@ async def get_current_user_info(
         me_url,
         headers={
             "apikey": settings.supabase_anon_key,
-            "Authorization": f"Bearer {settings.supabase_service_key}",
+            "Authorization": f"Bearer {access_token}",
             "Accept": "application/json",
         },
     )

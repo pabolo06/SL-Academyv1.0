@@ -40,7 +40,8 @@ class SessionManager:
         user_id: str,
         email: str,
         hospital_id: str,
-        role: str
+        role: str,
+        access_token: str = "",
     ) -> None:
         """Create encrypted session cookie"""
         now = datetime.utcnow()
@@ -49,6 +50,7 @@ class SessionManager:
             "email": email,
             "hospital_id": hospital_id,
             "role": role,
+            "access_token": access_token,
             "created_at": now.isoformat(),
             "last_activity": now.isoformat()
         }
