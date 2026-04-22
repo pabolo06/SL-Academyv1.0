@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { UserProfile } from '@/types';
 import { logout as logoutUser } from '@/lib/auth';
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
+import { API_URL } from '@/lib/config';
 
 interface AuthContextValue {
   user: UserProfile | null;
@@ -21,89 +22,71 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-function buildProfile(userId: string, email: string, profile: any): UserProfile {
-  return {
-    id: userId,
-    email,
-    role: profile?.role || 'doctor',
-    hospital_id: profile?.hospital_id,
-    hospital_name: profile?.hospitals?.name,
-    is_focal_point: profile?.is_focal_point,
-    display_name: profile?.display_name || undefined,
-    created_at: profile?.created_at,
-  } as UserProfile;
-}
-
-/** Exponential backoff delays: 500 ms, 1 s, 2 s */
+/** Retry delays: 500 ms, 1 s, 2 s */
 const RETRY_DELAYS = [500, 1000, 2000];
+
+/**
+ * Fetch user profile from the backend /api/me endpoint.
+ * Uses the session cookie — no Supabase client calls, no IndexedDB lock contention.
+ */
+async function fetchMeFromBackend(retries = 3): Promise<UserProfile | null> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < retries; attempt++) {
+    try {
+      const res = await fetch(`${API_URL}/api/auth/me`, {
+        credentials: 'include',
+        signal: AbortSignal.timeout(10000),
+      });
+      if (res.status === 401) return null;
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const json = await res.json();
+      const u = json.user;
+      return {
+        id: u.id,
+        email: u.email,
+        role: u.role,
+        hospital_id: u.hospital_id,
+        hospital_name: u.hospital_name,
+        display_name: u.display_name ?? undefined,
+        is_focal_point: u.is_focal_point ?? undefined,
+      } as UserProfile;
+    } catch (err) {
+      lastError = err;
+      if (attempt < retries - 1) {
+        await new Promise((r) => setTimeout(r, RETRY_DELAYS[attempt] ?? 2000));
+      }
+    }
+  }
+  throw lastError;
+}
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const router = useRouter();
   const [user, setUser] = useState<UserProfile | null>(null);
-  // initializing = true while the very first INITIAL_SESSION event is being
-  // processed. Stays true until the first resolution (success or failure).
   const [initializing, setInitializing] = useState(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const initializedRef = useRef(false);
 
-  /**
-   * Fetch the Supabase profile for *userId* with up to *retries* attempts,
-   * using exponential backoff (500 ms → 1 s → 2 s).
-   *
-   * Returns the raw profile row on success, or throws after all retries fail.
-   */
-  const fetchProfileWithRetry = useCallback(
-    async (userId: string, retries = 3): Promise<any> => {
-      let lastError: unknown;
-      for (let attempt = 0; attempt < retries; attempt++) {
-        try {
-          const result = await Promise.race([
-            supabase.from('profiles').select('*, hospitals(name)').eq('id', userId).single(),
-            new Promise<never>((_, reject) =>
-              setTimeout(() => reject(new Error('timeout')), 15000)
-            ),
-          ]);
-          // result is { data, error } from supabase-js
-          const { data, error: sbError } = result as { data: any; error: any };
-          if (sbError) throw sbError;
-          return data;
-        } catch (err) {
-          lastError = err;
-          if (attempt < retries - 1) {
-            await new Promise((r) => setTimeout(r, RETRY_DELAYS[attempt] ?? 2000));
-          }
-        }
-      }
-      throw lastError;
-    },
-    []
-  );
-
-  /** Re-fetch the current user's profile and update context state. */
-  const refresh = useCallback(async () => {
-    if (!isSupabaseConfigured()) return;
-    // Use getUser() (network call) instead of getSession() (IndexedDB lock)
-    // to avoid lock contention with the SDK's internal auto-refresh.
-    try {
-      const { data: { user: authUser } } = await supabase.auth.getUser();
-      if (!authUser) return;
-      setLoading(true);
-      try {
-        const profile = await fetchProfileWithRetry(authUser.id);
-        setUser(buildProfile(authUser.id, authUser.email || '', profile));
-      } catch (err) {
-        console.error('[AuthContext] refresh: profile fetch failed after retries', err);
-        await logoutUser().catch(() => {});
-        setUser(null);
-        router.push('/login');
-      } finally {
-        setLoading(false);
-      }
-    } catch (err) {
-      console.error('[AuthContext] refresh: getUser failed', err);
+  const markInitialized = () => {
+    if (!initializedRef.current) {
+      initializedRef.current = true;
+      setInitializing(false);
     }
-  }, [fetchProfileWithRetry, router]);
+  };
+
+  /** Re-fetch user from backend and sync state. */
+  const refresh = useCallback(async () => {
+    try {
+      setLoading(true);
+      const profile = await fetchMeFromBackend();
+      setUser(profile);
+    } catch (err) {
+      console.error('[AuthContext] refresh failed', err);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     if (!isSupabaseConfigured()) {
@@ -111,50 +94,50 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return;
     }
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
-      // JWT rotation — profile data hasn't changed, nothing to do.
+    // On mount, immediately try to load session from backend cookie.
+    // This is the primary auth path — no Supabase IndexedDB involved.
+    fetchMeFromBackend()
+      .then((profile) => {
+        setUser(profile);
+        markInitialized();
+      })
+      .catch(() => {
+        markInitialized();
+      });
+
+    // Also subscribe to Supabase auth events to catch sign-in/sign-out
+    // that happens via the Supabase JS SDK (e.g. signInWithPassword on login pages).
+    // We do NOT call getSession() here — we trust the backend cookie instead.
+    const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event) => {
       if (event === 'TOKEN_REFRESHED') return;
 
       if (event === 'SIGNED_OUT') {
         setUser(null);
         setLoading(false);
-        if (!initializedRef.current) {
-          initializedRef.current = true;
-          setInitializing(false);
-        }
+        markInitialized();
         return;
       }
 
-      if (!session?.user) {
-        setUser(null);
-        setLoading(false);
-        if (!initializedRef.current) {
-          initializedRef.current = true;
-          setInitializing(false);
-        }
-        return;
-      }
-
-      setLoading(true);
-      try {
-        const profile = await fetchProfileWithRetry(session.user.id);
-        setUser(buildProfile(session.user.id, session.user.email || '', profile));
-      } catch (err) {
-        console.error('[AuthContext] onAuthStateChange: profile fetch failed after retries', err);
-        // Persistent failure — log out to prevent stale / broken state.
-        await logoutUser().catch(() => {});
-        setUser(null);
-      } finally {
-        setLoading(false);
-        if (!initializedRef.current) {
-          initializedRef.current = true;
-          setInitializing(false);
+      if (event === 'SIGNED_IN' || event === 'INITIAL_SESSION') {
+        // Backend session cookie is set by the login endpoint before the
+        // Supabase SIGNED_IN event fires — /api/me is immediately available.
+        setLoading(true);
+        try {
+          const profile = await fetchMeFromBackend();
+          if (profile) {
+            setUser(profile);
+          }
+        } catch (err) {
+          console.error('[AuthContext] onAuthStateChange: /api/me failed', err);
+        } finally {
+          setLoading(false);
+          markInitialized();
         }
       }
     });
 
     return () => subscription.unsubscribe();
-  }, [fetchProfileWithRetry]);
+  }, []);
 
   const logout = async () => {
     try {

@@ -310,19 +310,18 @@ async def get_current_user_info(
     # Refresh session activity timestamp
     session_manager.refresh_session(request, response)
 
-    # Revalidate hospital still exists — destroy session if not (deleted hospital edge case)
+    # Fetch profile + hospital in one query
     try:
-        hospital_response = db.table("hospitals").select("name").eq(
-            "id", current_user["hospital_id"]
-        ).is_("deleted_at", "null").single().execute()
+        profile_response = db.table("profiles").select(
+            "display_name, is_focal_point, hospitals!inner(name)"
+        ).eq("id", current_user["user_id"]).is_("deleted_at", "null").single().execute()
     except Exception as e:
-        logger.error(f"Error fetching hospital in /me: {str(e)}")
-        hospital_response = None
+        logger.error(f"Error fetching profile in /me: {str(e)}")
+        profile_response = None
 
-    if not hospital_response or not hospital_response.data:
+    if not profile_response or not profile_response.data:
         logger.warning(
-            f"User {current_user['user_id']} belongs to missing/deleted hospital "
-            f"{current_user['hospital_id']} — destroying session"
+            f"User {current_user['user_id']} profile missing or hospital deleted — destroying session"
         )
         session_manager.destroy_session(response)
         raise HTTPException(
@@ -330,13 +329,17 @@ async def get_current_user_info(
             detail="Your hospital account is no longer active"
         )
 
+    profile = profile_response.data
+
     return {
         "user": {
             "id": current_user["user_id"],
             "email": current_user["email"],
             "role": current_user["role"],
             "hospital_id": current_user["hospital_id"],
-            "hospital_name": hospital_response.data["name"]
+            "hospital_name": profile["hospitals"]["name"],
+            "display_name": profile.get("display_name"),
+            "is_focal_point": profile.get("is_focal_point"),
         }
     }
 
