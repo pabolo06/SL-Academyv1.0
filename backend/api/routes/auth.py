@@ -13,6 +13,9 @@ from core.config import settings
 from supabase import Client
 from datetime import datetime
 import logging
+import json
+import urllib.request
+import urllib.error
 
 logger = logging.getLogger(__name__)
 
@@ -49,31 +52,47 @@ async def _domain_login(
             detail="You must accept the terms of service and privacy policy"
         )
 
-    # Authenticate with Supabase Auth
-    auth_response = db.auth.sign_in_with_password({
-        "email": credentials.email,
-        "password": credentials.password
-    })
-
-    if not auth_response.user:
+    # Authenticate via Supabase Auth REST API directly (avoids supabase-py
+    # key-format issues — works with both legacy JWT and sb_publishable_ keys).
+    auth_url = f"{settings.supabase_url}/auth/v1/token?grant_type=password"
+    payload = json.dumps({"email": credentials.email, "password": credentials.password}).encode()
+    auth_req = urllib.request.Request(
+        auth_url,
+        data=payload,
+        headers={
+            "Content-Type": "application/json",
+            "apikey": settings.supabase_anon_key,
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(auth_req, timeout=10) as resp:
+            auth_data = json.loads(resp.read().decode())
+    except urllib.error.HTTPError as e:
+        body = e.read().decode()
+        try:
+            err = json.loads(body)
+            msg = err.get("error_description") or err.get("msg") or "Invalid email or password"
+        except Exception:
+            msg = "Invalid email or password"
         await logger_service.log_auth_failure(
             db=db,
             email=credentials.email,
-            reason="Invalid credentials",
+            reason=msg,
             ip_address=request.client.host if request.client else "unknown",
             user_agent=request.headers.get("user-agent", "unknown")
         )
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid email or password"
-        )
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
 
-    user = auth_response.user
+    user_id = auth_data.get("user", {}).get("id")
+    user_email = auth_data.get("user", {}).get("email") or credentials.email
+    if not user_id:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
 
     # Get user profile with hospital and role
     profile_response = db.table("profiles").select(
         "id, hospital_id, role, consent_timestamp, hospitals(name)"
-    ).eq("id", user.id).is_("deleted_at", "null").single().execute()
+    ).eq("id", user_id).is_("deleted_at", "null").single().execute()
 
     if not profile_response.data:
         raise HTTPException(
@@ -94,14 +113,14 @@ async def _domain_login(
     if not profile.get("consent_timestamp"):
         db.table("profiles").update({
             "consent_timestamp": datetime.utcnow().isoformat()
-        }).eq("id", user.id).execute()
-        logger.info(f"Consent recorded for user: {user.email}")
+        }).eq("id", user_id).execute()
+        logger.info(f"Consent recorded for user: {user_email}")
 
     # Create encrypted session cookie
     session_manager.create_session(
         response=response,
-        user_id=str(user.id),
-        email=user.email,
+        user_id=user_id,
+        email=user_email,
         hospital_id=str(profile["hospital_id"]),
         role=profile["role"]
     )
@@ -109,21 +128,21 @@ async def _domain_login(
     # Log successful login
     await logger_service.log_auth_success(
         db=db,
-        user_id=str(user.id),
+        user_id=user_id,
         hospital_id=str(profile["hospital_id"]),
-        email=user.email,
+        email=user_email,
         role=profile["role"],
         ip_address=request.client.host if request.client else "unknown",
         user_agent=request.headers.get("user-agent", "unknown")
     )
-    logger.info(f"User logged in: {user.email} (role: {profile['role']}, domain: {expected_role})")
+    logger.info(f"User logged in: {user_email} (role: {profile['role']}, domain: {expected_role})")
 
     return LoginResponse(
         success=True,
         message="Login successful",
         user={
-            "id": str(user.id),
-            "email": user.email,
+            "id": user_id,
+            "email": user_email,
             "role": profile["role"],
             "hospital_id": str(profile["hospital_id"]),
             "hospital_name": profile["hospitals"]["name"] if profile.get("hospitals") else None
