@@ -353,7 +353,6 @@ async def get_current_user_info(
     request: Request,
     response: Response,
     current_user: dict = Depends(get_current_user),
-    db: Client = Depends(get_db)
 ):
     """
     Get current authenticated user information
@@ -365,30 +364,42 @@ async def get_current_user_info(
     # Refresh session activity timestamp
     session_manager.refresh_session(request, response)
 
-    # Fetch profile + hospital in one query
+    # Fetch profile + hospital via REST API using service key (bypasses supabase-py key issues)
+    user_id = current_user["user_id"]
+    me_url = (
+        f"{settings.supabase_url}/rest/v1/profiles"
+        f"?select=display_name,is_focal_point,hospitals!inner(name)"
+        f"&id=eq.{urllib.parse.quote(user_id)}"
+        f"&deleted_at=is.null"
+    )
+    me_req = urllib.request.Request(
+        me_url,
+        headers={
+            "apikey": settings.supabase_anon_key,
+            "Authorization": f"Bearer {settings.supabase_service_key}",
+            "Accept": "application/json",
+        },
+    )
     try:
-        profile_response = db.table("profiles").select(
-            "display_name, is_focal_point, hospitals!inner(name)"
-        ).eq("id", current_user["user_id"]).is_("deleted_at", "null").single().execute()
+        with urllib.request.urlopen(me_req, timeout=10) as resp:
+            profiles = json.loads(resp.read().decode())
     except Exception as e:
         logger.error(f"Error fetching profile in /me: {str(e)}")
-        profile_response = None
+        profiles = []
 
-    if not profile_response or not profile_response.data:
-        logger.warning(
-            f"User {current_user['user_id']} profile missing or hospital deleted — destroying session"
-        )
+    if not profiles:
+        logger.warning(f"User {user_id} profile missing or hospital deleted — destroying session")
         session_manager.destroy_session(response)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Your hospital account is no longer active"
         )
 
-    profile = profile_response.data
+    profile = profiles[0]
 
     return {
         "user": {
-            "id": current_user["user_id"],
+            "id": user_id,
             "email": current_user["email"],
             "role": current_user["role"],
             "hospital_id": current_user["hospital_id"],
