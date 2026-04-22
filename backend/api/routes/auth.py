@@ -86,21 +86,39 @@ async def _domain_login(
 
     user_id = auth_data.get("user", {}).get("id")
     user_email = auth_data.get("user", {}).get("email") or credentials.email
+    access_token = auth_data.get("access_token", "")
     if not user_id:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
 
-    # Get user profile with hospital and role
-    profile_response = db.table("profiles").select(
-        "id, hospital_id, role, consent_timestamp, hospitals(name)"
-    ).eq("id", user_id).is_("deleted_at", "null").single().execute()
+    # Fetch profile via Supabase REST API using the user's own access token.
+    # This avoids supabase-py passing the legacy anon key (now disabled).
+    import urllib.parse
+    profile_url = (
+        f"{settings.supabase_url}/rest/v1/profiles"
+        f"?select=id,hospital_id,role,consent_timestamp,hospitals(name)"
+        f"&id=eq.{urllib.parse.quote(user_id)}"
+        f"&deleted_at=is.null"
+    )
+    profile_req = urllib.request.Request(
+        profile_url,
+        headers={
+            "apikey": settings.supabase_anon_key,
+            "Authorization": f"Bearer {access_token}",
+            "Accept": "application/json",
+            "Prefer": "return=representation",
+        },
+    )
+    try:
+        with urllib.request.urlopen(profile_req, timeout=10) as resp:
+            profiles = json.loads(resp.read().decode())
+    except Exception as e:
+        logger.error(f"Profile fetch error: {e}")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Error fetching user profile")
 
-    if not profile_response.data:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="User profile not found"
-        )
+    if not profiles:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User profile not found")
 
-    profile = profile_response.data
+    profile = profiles[0]
 
     # Domain validation — reject if role does not match the expected domain role
     if profile["role"] != expected_role:
@@ -109,11 +127,29 @@ async def _domain_login(
             detail="Access denied for this login domain"
         )
 
-    # Update consent timestamp if not already set
+    # Update consent timestamp if not already set via REST PATCH
     if not profile.get("consent_timestamp"):
-        db.table("profiles").update({
-            "consent_timestamp": datetime.utcnow().isoformat()
-        }).eq("id", user_id).execute()
+        patch_url = (
+            f"{settings.supabase_url}/rest/v1/profiles"
+            f"?id=eq.{urllib.parse.quote(user_id)}"
+        )
+        patch_data = json.dumps({"consent_timestamp": datetime.utcnow().isoformat()}).encode()
+        patch_req = urllib.request.Request(
+            patch_url,
+            data=patch_data,
+            headers={
+                "apikey": settings.supabase_anon_key,
+                "Authorization": f"Bearer {access_token}",
+                "Content-Type": "application/json",
+                "Prefer": "return=minimal",
+            },
+            method="PATCH",
+        )
+        try:
+            with urllib.request.urlopen(patch_req, timeout=10):
+                pass
+        except Exception:
+            pass  # Non-critical — consent timestamp update failure doesn't block login
         logger.info(f"Consent recorded for user: {user_email}")
 
     # Create encrypted session cookie
