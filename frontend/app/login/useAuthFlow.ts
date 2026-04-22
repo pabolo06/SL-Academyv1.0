@@ -2,9 +2,7 @@
 
 import { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { useAuthContext } from '@/lib/contexts/AuthContext';
 import { z } from 'zod';
-import { useEffect } from 'react';
 
 export const loginSchema = z.object({
   email: z.string().email('Email inválido'),
@@ -28,74 +26,35 @@ export const registerSchema = z
 
 export function useAuthFlow() {
   const router = useRouter();
-  const { user, loading: authLoading } = useAuthContext();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
-  const [loginCompleted, setLoginCompleted] = useState(false);
   const loginSuccessRef = useRef(false);
-  const authLoadingStartedRef = useRef(false);
-
-  // Redirect once AuthContext has resolved the user after login.
-  useEffect(() => {
-    if (!loginCompleted) {
-      authLoadingStartedRef.current = false;
-      return;
-    }
-    if (authLoading) {
-      authLoadingStartedRef.current = true;
-      return;
-    }
-    if (user) {
-      router.push(user.role === 'manager' ? '/manager/dashboard' : '/dashboard');
-      return;
-    }
-    if (!authLoadingStartedRef.current) {
-      return;
-    }
-    loginSuccessRef.current = false;
-    authLoadingStartedRef.current = false;
-    setLoginCompleted(false);
-    setLoading(false);
-    setError('Erro ao carregar perfil. Tente novamente.');
-  }, [user, authLoading, loginCompleted, router]);
-
-  // Safety net: unblock user after 8 s if nothing resolves.
-  useEffect(() => {
-    if (!loginCompleted) return;
-    const timer = setTimeout(() => {
-      loginSuccessRef.current = false;
-      authLoadingStartedRef.current = false;
-      setLoginCompleted(false);
-      setLoading(false);
-      setError('Tempo esgotado. Verifique sua conexão e tente novamente.');
-    }, 8000);
-    return () => clearTimeout(timer);
-  }, [loginCompleted]);
 
   const login = async (data: z.infer<typeof loginSchema>) => {
     setError('');
     setLoading(true);
     try {
-      const { supabase, isSupabaseConfigured } = await import('@/lib/supabase');
-      if (isSupabaseConfigured()) {
-        const { error: sbError } = await supabase.auth.signInWithPassword({
-          email: data.email,
-          password: data.password,
-        });
-        if (sbError) {
-          setError(
-            sbError.message === 'Invalid login credentials'
-              ? 'Email ou senha incorretos'
-              : sbError.message
-          );
-          return;
-        }
-        loginSuccessRef.current = true;
-        setLoginCompleted(true);
+      const { API_URL } = await import('@/lib/config');
+      const res = await fetch(`${API_URL}/api/auth/login/medico`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ email: data.email, password: data.password, accept_terms: true }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        const msg: string = json?.detail ?? 'Erro ao autenticar.';
+        setError(
+          msg.toLowerCase().includes('invalid') || msg.toLowerCase().includes('incorrect')
+            ? 'Email ou senha incorretos'
+            : msg
+        );
         return;
       }
-      setError('Supabase não configurado.');
+      // Cookie is set by the backend. Navigate directly — AuthContext hydrates on the next page.
+      loginSuccessRef.current = true;
+      router.push(json.user?.role === 'manager' ? '/manager/dashboard' : '/dashboard');
     } catch {
       setError('Erro de conexão. Tente novamente.');
     } finally {

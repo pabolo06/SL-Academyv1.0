@@ -1,9 +1,8 @@
 'use client';
 
-import { useState, useEffect, useRef, Suspense } from 'react';
+import { useState, Suspense } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { useAuthContext } from '@/lib/contexts/AuthContext';
 import { z } from 'zod';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -30,59 +29,13 @@ function FieldError({ msg }: { msg?: string }) {
 
 function GestorLoginContent() {
   const router = useRouter();
-  const { user, loading: authLoading } = useAuthContext();
   const [isLoading, setIsLoading] = useState(false);
   const [apiError, setApiError] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [loginCompleted, setLoginCompleted] = useState(false);
-  const loginSuccessRef = useRef(false);
-  const authLoadingStartedRef = useRef(false);
+  const loginSuccessRef = { current: false };
 
   const [loginData, setLoginData] = useState({ email: '', password: '' });
   const [loginErrors, setLoginErrors] = useState<Record<string, string>>({});
-
-  useEffect(() => {
-    if (!loginCompleted) {
-      authLoadingStartedRef.current = false;
-      return;
-    }
-    if (authLoading) {
-      authLoadingStartedRef.current = true;
-      return;
-    }
-    if (user) {
-      if (user.role !== 'manager') {
-        loginSuccessRef.current = false;
-        authLoadingStartedRef.current = false;
-        setLoginCompleted(false);
-        setIsLoading(false);
-        setApiError('Acesso negado. Este portal é exclusivo para gestores.');
-        // Sign out the non-manager user
-        import('@/lib/supabase').then(({ supabase }) => supabase.auth.signOut());
-        return;
-      }
-      router.push('/manager/dashboard');
-      return;
-    }
-    if (!authLoadingStartedRef.current) return;
-    loginSuccessRef.current = false;
-    authLoadingStartedRef.current = false;
-    setLoginCompleted(false);
-    setIsLoading(false);
-    setApiError('Erro ao carregar perfil. Tente novamente.');
-  }, [user, authLoading, loginCompleted, router]);
-
-  useEffect(() => {
-    if (!loginCompleted) return;
-    const timer = setTimeout(() => {
-      loginSuccessRef.current = false;
-      authLoadingStartedRef.current = false;
-      setLoginCompleted(false);
-      setIsLoading(false);
-      setApiError('Tempo esgotado. Verifique sua conexão e tente novamente.');
-    }, 8000);
-    return () => clearTimeout(timer);
-  }, [loginCompleted]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -99,21 +52,28 @@ function GestorLoginContent() {
 
     setIsLoading(true);
     try {
-      const { supabase, isSupabaseConfigured } = await import('@/lib/supabase');
-      if (isSupabaseConfigured()) {
-        const { error } = await supabase.auth.signInWithPassword({
-          email: loginData.email,
-          password: loginData.password,
-        });
-        if (error) {
-          setApiError(error.message === 'Invalid login credentials' ? 'Email ou senha incorretos' : error.message);
-          return;
-        }
-        loginSuccessRef.current = true;
-        setLoginCompleted(true);
+      const { API_URL } = await import('@/lib/config');
+      const res = await fetch(`${API_URL}/api/auth/login/gestor`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ email: loginData.email, password: loginData.password, accept_terms: true }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        const msg: string = json?.detail ?? 'Erro ao autenticar.';
+        setApiError(
+          res.status === 403
+            ? 'Acesso negado. Este portal é exclusivo para gestores.'
+            : msg.toLowerCase().includes('invalid') || msg.toLowerCase().includes('incorrect')
+            ? 'Email ou senha incorretos'
+            : msg
+        );
         return;
       }
-      setApiError('Supabase não configurado.');
+      // Cookie set by backend. Navigate directly.
+      loginSuccessRef.current = true;
+      router.push('/manager/dashboard');
     } catch {
       setApiError('Erro de conexão. Tente novamente.');
     } finally {
