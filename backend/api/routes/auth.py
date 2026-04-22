@@ -95,7 +95,7 @@ async def _domain_login(
     # This avoids supabase-py passing the legacy anon key (now disabled).
     profile_url = (
         f"{settings.supabase_url}/rest/v1/profiles"
-        f"?select=id,hospital_id,role,consent_timestamp,hospitals(name)"
+        f"?select=id,hospital_id,role,full_name,is_focal_point,consent_timestamp,hospitals(name)"
         f"&id=eq.{urllib.parse.quote(user_id)}"
         f"&deleted_at=is.null"
     )
@@ -152,7 +152,8 @@ async def _domain_login(
             pass  # Non-critical — consent timestamp update failure doesn't block login
         logger.info(f"Consent recorded for user: {user_email}")
 
-    # Create encrypted session cookie (access_token stored for /me profile queries)
+    # Create encrypted session cookie (all /me fields stored at login time)
+    hospital_name = profile["hospitals"]["name"] if profile.get("hospitals") else None
     session_manager.create_session(
         response=response,
         user_id=user_id,
@@ -160,6 +161,9 @@ async def _domain_login(
         hospital_id=str(profile["hospital_id"]),
         role=profile["role"],
         access_token=access_token,
+        hospital_name=hospital_name,
+        display_name=profile.get("full_name"),
+        is_focal_point=profile.get("is_focal_point"),
     )
 
     # Log successful login
@@ -182,7 +186,7 @@ async def _domain_login(
             "email": user_email,
             "role": profile["role"],
             "hospital_id": str(profile["hospital_id"]),
-            "hospital_name": profile["hospitals"]["name"] if profile.get("hospitals") else None
+            "hospital_name": hospital_name,
         },
         redirect_url=redirect_url
     )
@@ -365,40 +369,10 @@ async def get_current_user_info(
     # Refresh session activity timestamp
     session_manager.refresh_session(request, response)
 
-    # Fetch profile + hospital via REST API using the user's own access_token
-    # stored in the session cookie — no service key needed, works with any key format.
+    # All essential user data is already in the encrypted session cookie.
+    # Return it directly — no Supabase query needed for /me.
+    # display_name and is_focal_point are non-critical; return None if absent.
     user_id = current_user["user_id"]
-    access_token = current_user.get("access_token", "")
-    me_url = (
-        f"{settings.supabase_url}/rest/v1/profiles"
-        f"?select=display_name,is_focal_point,hospitals!inner(name)"
-        f"&id=eq.{urllib.parse.quote(user_id)}"
-        f"&deleted_at=is.null"
-    )
-    me_req = urllib.request.Request(
-        me_url,
-        headers={
-            "apikey": settings.supabase_anon_key,
-            "Authorization": f"Bearer {access_token}",
-            "Accept": "application/json",
-        },
-    )
-    try:
-        with urllib.request.urlopen(me_req, timeout=10) as resp:
-            profiles = json.loads(resp.read().decode())
-    except Exception as e:
-        logger.error(f"Error fetching profile in /me: {str(e)}")
-        profiles = []
-
-    if not profiles:
-        logger.warning(f"User {user_id} profile missing or hospital deleted — destroying session")
-        session_manager.destroy_session(response)
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Your hospital account is no longer active"
-        )
-
-    profile = profiles[0]
 
     return {
         "user": {
@@ -406,9 +380,9 @@ async def get_current_user_info(
             "email": current_user["email"],
             "role": current_user["role"],
             "hospital_id": current_user["hospital_id"],
-            "hospital_name": profile["hospitals"]["name"],
-            "display_name": profile.get("display_name"),
-            "is_focal_point": profile.get("is_focal_point"),
+            "hospital_name": current_user.get("hospital_name"),
+            "display_name": current_user.get("display_name"),
+            "is_focal_point": current_user.get("is_focal_point"),
         }
     }
 

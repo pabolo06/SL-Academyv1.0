@@ -42,6 +42,9 @@ class SessionManager:
         hospital_id: str,
         role: str,
         access_token: str = "",
+        hospital_name: str | None = None,
+        display_name: str | None = None,
+        is_focal_point: bool | None = None,
     ) -> None:
         """Create encrypted session cookie"""
         now = datetime.utcnow()
@@ -51,6 +54,9 @@ class SessionManager:
             "hospital_id": hospital_id,
             "role": role,
             "access_token": access_token,
+            "hospital_name": hospital_name,
+            "display_name": display_name,
+            "is_focal_point": is_focal_point,
             "created_at": now.isoformat(),
             "last_activity": now.isoformat()
         }
