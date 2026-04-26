@@ -71,6 +71,7 @@ async def _domain_login(
             auth_data = json.loads(resp.read().decode())
     except urllib.error.HTTPError as e:
         body = e.read().decode()
+        logger.error(f"Supabase auth error {e.code}: {body}")
         try:
             err = json.loads(body)
             msg = err.get("error_description") or err.get("msg") or "Invalid email or password"
