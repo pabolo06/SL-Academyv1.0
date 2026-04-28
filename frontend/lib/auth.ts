@@ -49,10 +49,6 @@ export async function getCurrentUser(): Promise<UserProfile | null> {
  */
 export async function logout(): Promise<void> {
   try {
-    if (isSupabaseConfigured()) {
-      await supabase.auth.signOut();
-      return;
-    }
     await fetch(`${API_URL}/api/auth/logout`, {
       method: 'POST',
       credentials: 'include',
@@ -61,6 +57,9 @@ export async function logout(): Promise<void> {
     if (process.env.NODE_ENV !== 'production') {
       console.error('Error logging out:', error);
     }
+  } finally {
+    // Clear the Vercel-domain presence cookie regardless of backend response
+    document.cookie = 'sl_session_presence=; path=/; max-age=0; samesite=lax; secure';
   }
 }
 

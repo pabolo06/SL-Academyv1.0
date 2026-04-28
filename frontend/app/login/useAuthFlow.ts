@@ -52,7 +52,10 @@ export function useAuthFlow() {
         );
         return;
       }
-      // Cookie is set by the backend. Navigate directly — AuthContext hydrates on the next page.
+      // Backend sets the httpOnly session cookie on the Railway domain.
+      // We also set a lightweight presence cookie on the Vercel domain so
+      // Next.js middleware can detect the authenticated state.
+      document.cookie = `sl_session_presence=1; path=/; max-age=14400; samesite=lax; secure`;
       loginSuccessRef.current = true;
       router.push(json.user?.role === 'manager' ? '/manager/dashboard' : '/dashboard');
     } catch {

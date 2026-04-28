@@ -71,7 +71,9 @@ function GestorLoginContent() {
         );
         return;
       }
-      // Cookie set by backend. Navigate directly.
+      // Backend sets the httpOnly session cookie on the Railway domain.
+      // Presence cookie on Vercel domain so middleware detects auth state.
+      document.cookie = `sl_session_presence=1; path=/; max-age=14400; samesite=lax; secure`;
       loginSuccessRef.current = true;
       router.push('/manager/dashboard');
     } catch {
