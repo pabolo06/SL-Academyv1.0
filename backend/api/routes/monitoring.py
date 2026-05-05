@@ -4,13 +4,14 @@ Monitoring and health check endpoints.
 
 import os
 import time
+from typing import Any, Dict
+
 import psutil
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
-from typing import Any, Dict
 
-from core.monitoring import metrics
 from core.database import Database
+from core.monitoring import metrics
 from middleware.auth import require_role
 
 router = APIRouter(prefix="/api/monitoring", tags=["monitoring"])
@@ -18,6 +19,7 @@ router = APIRouter(prefix="/api/monitoring", tags=["monitoring"])
 
 class HealthResponse(BaseModel):
     """Health check response."""
+
     status: str
     timestamp: float
     version: str
@@ -27,12 +29,14 @@ class HealthResponse(BaseModel):
 
 class MetricsResponse(BaseModel):
     """Metrics response."""
+
     metrics: Dict[str, Any]
     timestamp: float
 
 
 class SystemMetricsResponse(BaseModel):
     """System metrics response."""
+
     cpu_percent: float
     memory_percent: float
     memory_used_mb: float
@@ -49,7 +53,7 @@ async def health_check():
     Returns the health status of the application and its dependencies.
     """
     checks = {}
-    
+
     # Check database connection
     try:
         supabase = Database.get_client()
@@ -58,13 +62,13 @@ async def health_check():
         checks["database"] = True
     except Exception as e:
         checks["database"] = False
-    
+
     # Check Sentry (if configured)
     checks["sentry"] = bool(os.getenv("SENTRY_DSN"))
-    
+
     # Overall status
     status = "healthy" if all(checks.values()) else "degraded"
-    
+
     return HealthResponse(
         status=status,
         timestamp=time.time(),
@@ -74,7 +78,9 @@ async def health_check():
     )
 
 
-@router.get("/metrics", response_model=MetricsResponse, dependencies=[Depends(require_role("manager"))])
+@router.get(
+    "/metrics", response_model=MetricsResponse, dependencies=[Depends(require_role("manager"))]
+)
 async def get_metrics():
     """
     Get application metrics.
@@ -86,7 +92,9 @@ async def get_metrics():
     )
 
 
-@router.get("/system", response_model=SystemMetricsResponse, dependencies=[Depends(require_role("manager"))])
+@router.get(
+    "/system", response_model=SystemMetricsResponse, dependencies=[Depends(require_role("manager"))]
+)
 async def get_system_metrics():
     """
     Get system resource metrics.
@@ -94,19 +102,19 @@ async def get_system_metrics():
     """
     # CPU usage
     cpu_percent = psutil.cpu_percent(interval=1)
-    
+
     # Memory usage
     memory = psutil.virtual_memory()
     memory_percent = memory.percent
     memory_used_mb = memory.used / (1024 * 1024)
     memory_total_mb = memory.total / (1024 * 1024)
-    
+
     # Disk usage
-    disk = psutil.disk_usage('/')
+    disk = psutil.disk_usage("/")
     disk_percent = disk.percent
     disk_used_gb = disk.used / (1024 * 1024 * 1024)
     disk_total_gb = disk.total / (1024 * 1024 * 1024)
-    
+
     return SystemMetricsResponse(
         cpu_percent=cpu_percent,
         memory_percent=memory_percent,
@@ -138,7 +146,7 @@ async def readiness_check():
         # Check database connection
         supabase = Database.get_client()
         supabase.table("hospitals").select("id").limit(1).execute()
-        
+
         return {"status": "ready"}
     except Exception as e:
         raise HTTPException(status_code=503, detail="Service not ready")

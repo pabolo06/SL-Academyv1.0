@@ -3,18 +3,21 @@ SL Academy Platform - File Upload Routes
 Handles secure file uploads to Supabase Storage
 """
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Request, status
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
 from pydantic import BaseModel
-from utils.session import get_current_user
+
 from utils.file_validation import file_validator
-from utils.rate_limiter import rate_limiter, _get_client_ip
+from utils.rate_limiter import _get_client_ip, rate_limiter
+from utils.session import get_current_user
 
 UPLOAD_MAX_PER_HOUR = 20
 UPLOAD_WINDOW_SECONDS = 60 * 60
-from core.database import get_db
-from supabase import Client
 import logging
 from io import BytesIO
+
+from supabase import Client
+
+from core.database import get_db
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +26,7 @@ router = APIRouter()
 
 class UploadResponse(BaseModel):
     """File upload response"""
+
     url: str
     filename: str
 
@@ -32,7 +36,7 @@ async def upload_image(
     request: Request,
     file: UploadFile = File(...),
     current_user: dict = Depends(get_current_user),
-    db: Client = Depends(get_db)
+    db: Client = Depends(get_db),
 ):
     """
     Upload image file to Supabase Storage
@@ -59,73 +63,66 @@ async def upload_image(
             )
         # Validate image
         mime_type, random_filename = await file_validator.validate_image(file)
-        
+
         # Read file content
         file_content = await file.read()
-        
+
         # Upload to Supabase Storage
         # Storage bucket: 'images'
         # Path: {hospital_id}/{random_filename}
         storage_path = f"{current_user['hospital_id']}/{random_filename}"
-        
+
         # Use service client for storage — user JWT client hits RLS on storage.objects
         from core.database import Database
+
         svc = Database.get_client()
 
         try:
             svc.storage.from_("images").upload(
-                path=storage_path,
-                file=file_content,
-                file_options={"content-type": mime_type}
+                path=storage_path, file=file_content, file_options={"content-type": mime_type}
             )
         except Exception as e:
             logger.error(f"Supabase storage upload failed: {str(e)}")
             raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Failed to upload image"
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to upload image"
             )
 
         # Log file upload
         from utils.audit_logger import audit_logger
+
         await audit_logger.log_file_upload(
             db=db,
             user_id=current_user["user_id"],
             hospital_id=current_user["hospital_id"],
             filename=random_filename,
             file_type=mime_type,
-            file_size=len(file_content)
+            file_size=len(file_content),
         )
 
         # Get signed URL (valid for 1 year)
         signed_url_response = svc.storage.from_("images").create_signed_url(
-            path=storage_path,
-            expires_in=31536000  # 1 year in seconds
+            path=storage_path, expires_in=31536000  # 1 year in seconds
         )
-        
+
         signed_url = signed_url_response.get("signedURL")
-        
+
         if not signed_url:
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Failed to generate signed URL"
+                detail="Failed to generate signed URL",
             )
-        
-        logger.info(
-            f"Image uploaded: {random_filename} by {current_user['email']}"
-        )
-        
-        return UploadResponse(
-            url=signed_url,
-            filename=random_filename
-        )
-    
+
+        logger.info(f"Image uploaded: {random_filename} by {current_user['email']}")
+
+        return UploadResponse(url=signed_url, filename=random_filename)
+
     except HTTPException:
         raise
     except Exception as e:
         logger.error(f"Error uploading image: {str(e)}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="An error occurred while uploading image"
+            detail="An error occurred while uploading image",
         )
 
 
@@ -147,6 +144,7 @@ async def create_video_presigned_upload(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Managers only")
     try:
         from core.database import Database
+
         svc = Database.get_client()
         result = svc.storage.from_("videos").create_signed_upload_url(body.path)
         # storage3 v0.9.0 returns TypedDict with snake_case keys: path, signed_url, token
@@ -183,6 +181,7 @@ async def sign_video_url(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Managers only")
     try:
         from core.database import Database
+
         svc = Database.get_client()
         response = svc.storage.from_("videos").create_signed_url(
             path=body.path,
@@ -201,9 +200,7 @@ async def sign_video_url(
 
 @router.post("/spreadsheet")
 async def upload_spreadsheet(
-    request: Request,
-    file: UploadFile = File(...),
-    current_user: dict = Depends(get_current_user)
+    request: Request, file: UploadFile = File(...), current_user: dict = Depends(get_current_user)
 ):
     """
     Upload and parse spreadsheet file
@@ -230,13 +227,14 @@ async def upload_spreadsheet(
             )
         # Validate spreadsheet
         mime_type, random_filename = await file_validator.validate_spreadsheet(file)
-        
+
         # Read file content
         file_content = await file.read()
-        
+
         # Parse spreadsheet based on type
         try:
             import pandas as pd
+
             if mime_type == "text/csv":
                 df = pd.read_csv(BytesIO(file_content))
             else:  # Excel files
@@ -245,34 +243,28 @@ async def upload_spreadsheet(
             logger.error(f"Failed to parse spreadsheet: {str(e)}")
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Failed to parse spreadsheet. Please check file format."
+                detail="Failed to parse spreadsheet. Please check file format.",
             )
-        
+
         # Limit to 10,000 rows
         if len(df) > 10000:
             raise HTTPException(
                 status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                detail="Spreadsheet exceeds 10,000 row limit"
+                detail="Spreadsheet exceeds 10,000 row limit",
             )
-        
+
         # Convert to list of dicts
         data = df.to_dict(orient="records")
-        
-        logger.info(
-            f"Spreadsheet parsed: {len(data)} rows by {current_user['email']}"
-        )
-        
-        return {
-            "rows": len(data),
-            "columns": list(df.columns),
-            "data": data
-        }
-    
+
+        logger.info(f"Spreadsheet parsed: {len(data)} rows by {current_user['email']}")
+
+        return {"rows": len(data), "columns": list(df.columns), "data": data}
+
     except HTTPException:
         raise
     except Exception as e:
         logger.error(f"Error processing spreadsheet: {str(e)}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="An error occurred while processing spreadsheet"
+            detail="An error occurred while processing spreadsheet",
         )

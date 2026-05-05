@@ -3,12 +3,13 @@ Alerting system for critical events.
 Sends alerts via email, Slack, or other channels.
 """
 
-import os
-import logging
-import time
-from typing import Optional, List
-from enum import Enum
 import json
+import logging
+import os
+import time
+from enum import Enum
+from typing import List, Optional
+
 import aiohttp
 
 logger = logging.getLogger(__name__)
@@ -16,6 +17,7 @@ logger = logging.getLogger(__name__)
 
 class AlertSeverity(str, Enum):
     """Alert severity levels."""
+
     INFO = "info"
     WARNING = "warning"
     ERROR = "error"
@@ -24,6 +26,7 @@ class AlertSeverity(str, Enum):
 
 class AlertChannel(str, Enum):
     """Alert delivery channels."""
+
     EMAIL = "email"
     SLACK = "slack"
     WEBHOOK = "webhook"
@@ -32,7 +35,7 @@ class AlertChannel(str, Enum):
 
 class Alert:
     """Alert message."""
-    
+
     def __init__(
         self,
         title: str,
@@ -46,7 +49,7 @@ class Alert:
         self.severity = severity
         self.tags = tags or {}
         self.metadata = metadata or {}
-    
+
     def to_dict(self) -> dict:
         """Convert alert to dictionary."""
         return {
@@ -60,32 +63,32 @@ class Alert:
 
 class AlertManager:
     """Manages alert delivery to various channels."""
-    
+
     def __init__(self):
         self.slack_webhook_url = os.getenv("SLACK_WEBHOOK_URL")
         self.alert_email = os.getenv("ALERT_EMAIL")
         self.custom_webhook_url = os.getenv("ALERT_WEBHOOK_URL")
         self.enabled_channels = self._get_enabled_channels()
-    
+
     def _get_enabled_channels(self) -> List[AlertChannel]:
         """Get list of enabled alert channels."""
         channels = [AlertChannel.LOG]  # Always log
-        
+
         if self.slack_webhook_url:
             channels.append(AlertChannel.SLACK)
-        
+
         if self.alert_email:
             channels.append(AlertChannel.EMAIL)
-        
+
         if self.custom_webhook_url:
             channels.append(AlertChannel.WEBHOOK)
-        
+
         return channels
-    
+
     async def send_alert(self, alert: Alert):
         """
         Send alert to all enabled channels.
-        
+
         Args:
             alert: Alert to send
         """
@@ -101,7 +104,7 @@ class AlertManager:
                     await self._send_to_webhook(alert)
             except Exception as e:
                 logger.error(f"Failed to send alert via {channel}: {e}")
-    
+
     async def _send_to_log(self, alert: Alert):
         """Log the alert."""
         log_level = {
@@ -110,18 +113,18 @@ class AlertManager:
             AlertSeverity.ERROR: logging.ERROR,
             AlertSeverity.CRITICAL: logging.CRITICAL,
         }.get(alert.severity, logging.INFO)
-        
+
         logger.log(
             log_level,
             f"ALERT [{alert.severity.value.upper()}] {alert.title}: {alert.message}",
-            extra={"tags": alert.tags, "metadata": alert.metadata}
+            extra={"tags": alert.tags, "metadata": alert.metadata},
         )
-    
+
     async def _send_to_slack(self, alert: Alert):
         """Send alert to Slack."""
         if not self.slack_webhook_url:
             return
-        
+
         # Map severity to Slack color
         color_map = {
             AlertSeverity.INFO: "#36a64f",  # Green
@@ -129,7 +132,7 @@ class AlertManager:
             AlertSeverity.ERROR: "#ff0000",  # Red
             AlertSeverity.CRITICAL: "#8b0000",  # Dark red
         }
-        
+
         # Build Slack message
         payload = {
             "attachments": [
@@ -138,52 +141,44 @@ class AlertManager:
                     "title": f"🚨 {alert.title}",
                     "text": alert.message,
                     "fields": [
-                        {
-                            "title": "Severity",
-                            "value": alert.severity.value.upper(),
-                            "short": True
-                        }
+                        {"title": "Severity", "value": alert.severity.value.upper(), "short": True}
                     ],
                     "footer": "SL Academy Platform",
-                    "ts": int(time.time())
+                    "ts": int(time.time()),
                 }
             ]
         }
-        
+
         # Add tags as fields
         for key, value in alert.tags.items():
-            payload["attachments"][0]["fields"].append({
-                "title": key.replace("_", " ").title(),
-                "value": str(value),
-                "short": True
-            })
-        
+            payload["attachments"][0]["fields"].append(
+                {"title": key.replace("_", " ").title(), "value": str(value), "short": True}
+            )
+
         # Send to Slack
         async with aiohttp.ClientSession() as session:
             async with session.post(
-                self.slack_webhook_url,
-                json=payload,
-                timeout=aiohttp.ClientTimeout(total=5)
+                self.slack_webhook_url, json=payload, timeout=aiohttp.ClientTimeout(total=5)
             ) as response:
                 if response.status != 200:
                     logger.error(f"Failed to send Slack alert: {response.status}")
-    
+
     async def _send_to_email(self, alert: Alert):
         """Send alert via email."""
         # Email sending would require SMTP configuration
         # This is a placeholder for email integration
         logger.info(f"Email alert would be sent to {self.alert_email}: {alert.title}")
-    
+
     async def _send_to_webhook(self, alert: Alert):
         """Send alert to custom webhook."""
         if not self.custom_webhook_url:
             return
-        
+
         async with aiohttp.ClientSession() as session:
             async with session.post(
                 self.custom_webhook_url,
                 json=alert.to_dict(),
-                timeout=aiohttp.ClientTimeout(total=5)
+                timeout=aiohttp.ClientTimeout(total=5),
             ) as response:
                 if response.status != 200:
                     logger.error(f"Failed to send webhook alert: {response.status}")
@@ -221,7 +216,7 @@ async def send_critical_alert(title: str, message: str, **kwargs):
 # Alert rules
 class AlertRule:
     """Defines conditions for triggering alerts."""
-    
+
     def __init__(
         self,
         name: str,
@@ -236,22 +231,22 @@ class AlertRule:
         self.message_template = message_template
         self.cooldown_seconds = cooldown_seconds
         self.last_triggered = 0
-    
+
     def should_trigger(self, metrics: dict) -> bool:
         """Check if alert should be triggered."""
         import time
-        
+
         # Check cooldown
         if time.time() - self.last_triggered < self.cooldown_seconds:
             return False
-        
+
         # Check condition
         if self.condition(metrics):
             self.last_triggered = time.time()
             return True
-        
+
         return False
-    
+
     def format_message(self, metrics: dict) -> str:
         """Format alert message with metrics."""
         return self.message_template.format(**metrics)
@@ -291,7 +286,7 @@ ALERT_RULES = [
 async def check_alert_rules(metrics: dict):
     """
     Check all alert rules and send alerts if triggered.
-    
+
     Args:
         metrics: Dictionary of current metrics
     """

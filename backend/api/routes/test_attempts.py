@@ -3,16 +3,18 @@ SL Academy Platform - Test Attempt Routes
 Handles test submission and scoring
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+import logging
 from typing import List
 from uuid import UUID
-from models.tests import TestAttemptCreate, TestAttemptResponse
-from utils.session import get_current_user
-from utils.rate_limiter import check_test_submission_rate_limit
-from services.scoring import scoring_service
-from core.database import get_db
+
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from supabase import Client
-import logging
+
+from core.database import get_db
+from models.tests import TestAttemptCreate, TestAttemptResponse
+from services.scoring import scoring_service
+from utils.rate_limiter import check_test_submission_rate_limit
+from utils.session import get_current_user
 
 logger = logging.getLogger(__name__)
 
@@ -25,81 +27,82 @@ def submit_test_attempt(
     attempt: TestAttemptCreate,
     _rate_limit: None = Depends(check_test_submission_rate_limit),
     current_user: dict = Depends(get_current_user),
-    db: Client = Depends(get_db)
+    db: Client = Depends(get_db),
 ):
     """
     Submit test attempt and calculate score
-    
+
     - **lesson_id**: Lesson UUID
     - **type**: Question type (pre or post)
     - **answers**: List of answers with question_id and selected_option_index
-    
+
     Validates all questions are answered and calculates score
     Automatically assigns profile_id from session
     """
     try:
         # Verify lesson exists and belongs to user's hospital
-        lesson_response = db.table("lessons").select(
-            "id, track_id, tracks(hospital_id)"
-        ).eq("id", str(attempt.lesson_id)).is_("deleted_at", "null").single().execute()
-        
+        lesson_response = (
+            db.table("lessons")
+            .select("id, track_id, tracks(hospital_id)")
+            .eq("id", str(attempt.lesson_id))
+            .is_("deleted_at", "null")
+            .single()
+            .execute()
+        )
+
         if not lesson_response.data:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Lesson not found"
-            )
-        
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lesson not found")
+
         # Get correct answers for the lesson
         correct_answers = scoring_service.get_correct_answers(
-            db=db,
-            lesson_id=attempt.lesson_id,
-            question_type=attempt.type.value
+            db=db, lesson_id=attempt.lesson_id, question_type=attempt.type.value
         )
-        
+
         if not correct_answers:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"No {attempt.type.value}-test questions found for this lesson"
+                detail=f"No {attempt.type.value}-test questions found for this lesson",
             )
-        
+
         # Validate and calculate score
         try:
             test_score = scoring_service.calculate_score(
-                answers=attempt.answers,
-                correct_answers=correct_answers
+                answers=attempt.answers, correct_answers=correct_answers
             )
         except ValueError as e:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=str(e)
-            )
-        
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
         # Prepare answers dict for storage
         answers_dict = {
-            str(answer.question_id): answer.selected_option_index
-            for answer in attempt.answers
+            str(answer.question_id): answer.selected_option_index for answer in attempt.answers
         }
-        
+
         # Store test attempt
-        response = db.table("test_attempts").insert({
-            "profile_id": current_user["user_id"],
-            "lesson_id": str(attempt.lesson_id),
-            "type": attempt.type.value,
-            "score": test_score.score,
-            "answers": answers_dict
-        }).execute()
-        
+        response = (
+            db.table("test_attempts")
+            .insert(
+                {
+                    "profile_id": current_user["user_id"],
+                    "lesson_id": str(attempt.lesson_id),
+                    "type": attempt.type.value,
+                    "score": test_score.score,
+                    "answers": answers_dict,
+                }
+            )
+            .execute()
+        )
+
         if not response.data:
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Failed to save test attempt"
+                detail="Failed to save test attempt",
             )
-        
+
         logger.info(
             f"Test attempt submitted: {response.data[0]['id']} "
             f"by {current_user['email']} - Score: {test_score.score}"
         )
-        
+
         row = response.data[0]
         return TestAttemptResponse(
             id=UUID(row["id"]),
@@ -108,24 +111,22 @@ def submit_test_attempt(
             type=attempt.type,
             score=test_score.score,
             answers=answers_dict,
-            created_at=row.get("created_at") or row.get("started_at") or ""
+            created_at=row.get("created_at") or row.get("started_at") or "",
         )
-    
+
     except HTTPException:
         raise
     except Exception as e:
         logger.error(f"Error submitting test attempt: {str(e)}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="An error occurred while submitting test attempt"
+            detail="An error occurred while submitting test attempt",
         )
 
 
 @router.get("/lessons/{lesson_id}/attempts", response_model=List[TestAttemptResponse])
 def get_lesson_attempts(
-    lesson_id: UUID,
-    current_user: dict = Depends(get_current_user),
-    db: Client = Depends(get_db)
+    lesson_id: UUID, current_user: dict = Depends(get_current_user), db: Client = Depends(get_db)
 ):
     """
     Get user's test attempts for a lesson
@@ -136,11 +137,14 @@ def get_lesson_attempts(
     import json as _json
 
     try:
-        response = db.table("test_attempts").select("*").eq(
-            "lesson_id", str(lesson_id)
-        ).eq("profile_id", current_user["user_id"]).order(
-            "started_at", desc=True
-        ).execute()
+        response = (
+            db.table("test_attempts")
+            .select("*")
+            .eq("lesson_id", str(lesson_id))
+            .eq("profile_id", current_user["user_id"])
+            .order("started_at", desc=True)
+            .execute()
+        )
 
         attempts = []
         for attempt_data in response.data:
@@ -153,35 +157,36 @@ def get_lesson_attempts(
                 except (ValueError, TypeError):
                     raw_answers = {}
             # Ensure values are ints (JSONB numbers sometimes come back as floats)
-            answers_dict: dict = {
-                str(k): int(v)
-                for k, v in raw_answers.items()
-                if v is not None
-            }
+            answers_dict: dict = {str(k): int(v) for k, v in raw_answers.items() if v is not None}
 
             attempt_type = attempt_data.get("type") or "pre"
 
-            attempts.append(TestAttemptResponse(
-                id=UUID(attempt_data["id"]),
-                profile_id=UUID(attempt_data["profile_id"]),
-                lesson_id=UUID(attempt_data["lesson_id"]),
-                type=attempt_type,
-                score=float(attempt_data.get("score") or 0),
-                answers=answers_dict,
-                created_at=(
-                    attempt_data.get("created_at")
-                    or attempt_data.get("started_at")
-                    or ""
+            attempts.append(
+                TestAttemptResponse(
+                    id=UUID(attempt_data["id"]),
+                    profile_id=UUID(attempt_data["profile_id"]),
+                    lesson_id=UUID(attempt_data["lesson_id"]),
+                    type=attempt_type,
+                    score=float(attempt_data.get("score") or 0),
+                    answers=answers_dict,
+                    created_at=(
+                        attempt_data.get("created_at") or attempt_data.get("started_at") or ""
+                    ),
                 )
-            ))
+            )
 
         return attempts
 
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error fetching test attempts for lesson {lesson_id}: {str(e)}")
+        err_msg = str(e)
+        logger.error(f"Error fetching test attempts for lesson {lesson_id}: {err_msg}")
+        # Transient Supabase connection errors — return empty list so the
+        # dashboard doesn't fail hard when multiple requests hit simultaneously.
+        if "server disconnected" in err_msg.lower() or "connection" in err_msg.lower():
+            return []
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="An error occurred while fetching test attempts"
+            detail="An error occurred while fetching test attempts",
         )

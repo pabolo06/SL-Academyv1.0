@@ -26,27 +26,26 @@ _CPF_RAW = re.compile(r"\b\d{11}\b")
 # Brazilian phone numbers:
 #   +55 (11) 91234-5678 | (11) 91234-5678 | 11 912345678 | +5511912345678
 _PHONE_BR = re.compile(
-    r"(?:\+55\s?)?"          # optional country code
-    r"(?:\(?\d{2}\)?\s?)"   # area code (with or without parens)
-    r"(?:9\s?)?"             # optional leading 9 for mobile
-    r"\d{4}[\s-]?\d{4}\b"   # 8 digits with optional separator
+    r"(?:\+55\s?)?"  # optional country code
+    r"(?:\(?\d{2}\)?\s?)"  # area code (with or without parens)
+    r"(?:9\s?)?"  # optional leading 9 for mobile
+    r"\d{4}[\s-]?\d{4}\b"  # 8 digits with optional separator
 )
 
 # Email: standard RFC-like pattern (good enough for scrubbing, not validation)
-_EMAIL = re.compile(
-    r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"
-)
+_EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 
 # Order matters: more specific patterns first to avoid partial matches
 _PATTERNS: list[re.Pattern] = [
     _EMAIL,
     _CPF_FORMATTED,
-    _CPF_RAW,       # 11-digit raw CPF — BEFORE phone to avoid partial match
+    _CPF_RAW,  # 11-digit raw CPF — BEFORE phone to avoid partial match
     _PHONE_BR,
 ]
 
 
 # ── Public API ─────────────────────────────────────────────────────────────────
+
 
 def scrub_pii(text: str) -> str:
     """

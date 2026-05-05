@@ -11,6 +11,7 @@ import asyncio
 import logging
 
 from celery import states
+
 from core.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
@@ -62,7 +63,7 @@ def embed_single_lesson_task(self, lesson_id: str) -> dict:
     max_retries=2,
     default_retry_delay=120,
     acks_late=True,
-    time_limit=600,       # hard kill after 10 minutes
+    time_limit=600,  # hard kill after 10 minutes
     soft_time_limit=540,  # soft warning at 9 minutes
 )
 def embed_all_lessons_task(self, hospital_id: str) -> dict:
@@ -159,62 +160,6 @@ def cdss_ask_task(
 
 @celery_app.task(
     bind=True,
-    name="tasks.rostering_chat",
-    max_retries=2,
-    default_retry_delay=30,
-    acks_late=True,
-    time_limit=120,
-    soft_time_limit=100,
-)
-def rostering_chat_task(
-    self,
-    messages: list,
-    hospital_id: str,
-    requester_id: str,
-) -> dict:
-    """
-    Run one AI rostering chat turn (function-calling loop) in the background.
-
-    Args:
-        messages:     Conversation history [{"role": ..., "content": ...}].
-        hospital_id:  Hospital UUID for data isolation.
-        requester_id: Doctor UUID making the request.
-
-    Returns:
-        {"reply": str, "tool_calls_made": [...], "swap_created": bool}
-    """
-    try:
-        logger.info(
-            f"Celery task: rostering chat for hospital {hospital_id} "
-            f"requester={requester_id}"
-        )
-        self.update_state(
-            state="PROCESSING",
-            meta={"hospital_id": hospital_id, "message": "Processing rostering request…"},
-        )
-
-        from services.ai_rostering import ai_rostering_service
-
-        result = _run_async(
-            ai_rostering_service.chat(
-                messages=messages,
-                hospital_id=hospital_id,
-                requester_id=requester_id,
-            )
-        )
-        logger.info(
-            f"Celery task: rostering chat completed — "
-            f"tools={result.get('tool_calls_made')} swap={result.get('swap_created')}"
-        )
-        return result
-
-    except Exception as exc:
-        logger.error(f"Celery task rostering_chat failed: {exc}")
-        raise self.retry(exc=exc)
-
-
-@celery_app.task(
-    bind=True,
     name="tasks.recommend_lessons",
     max_retries=2,
     default_retry_delay=10,
@@ -269,11 +214,13 @@ def recommend_lessons_task(
                 None,
             )
             if lesson_data:
-                recommendation_items.append({
-                    "lesson_id": rec["lesson_id"],
-                    "lesson_title": lesson_data["title"],
-                    "reason": rec.get("reason", "Recommended based on your performance."),
-                })
+                recommendation_items.append(
+                    {
+                        "lesson_id": rec["lesson_id"],
+                        "lesson_title": lesson_data["title"],
+                        "reason": rec.get("reason", "Recommended based on your performance."),
+                    }
+                )
 
         logger.info(
             f"Celery task: generated {len(recommendation_items)} recommendations for lesson {lesson_id}"
@@ -291,7 +238,9 @@ def recommend_lessons_task(
             }
             for l in (available_lessons or [])[:3]
         ]
-        logger.info(f"Celery task recommend_lessons: using fallback with {len(fallback_recommendations)} items")
+        logger.info(
+            f"Celery task recommend_lessons: using fallback with {len(fallback_recommendations)} items"
+        )
         return {"recommendations": fallback_recommendations}
 
 

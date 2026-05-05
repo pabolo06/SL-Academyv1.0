@@ -101,13 +101,15 @@ class MicroLearningService:
 
                 # 5. Create pending micro-learning task
                 due = (date.today() + timedelta(days=30)).isoformat()
-                db.table("micro_learning_tasks").insert({
-                    "hospital_id": hospital_id,
-                    "doctor_id": doc_id,
-                    "track_id": track_id,
-                    "status": "pending",
-                    "due_date": due,
-                }).execute()
+                db.table("micro_learning_tasks").insert(
+                    {
+                        "hospital_id": hospital_id,
+                        "doctor_id": doc_id,
+                        "track_id": track_id,
+                        "status": "pending",
+                        "due_date": due,
+                    }
+                ).execute()
                 tasks_created += 1
 
         logger.info(

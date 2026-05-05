@@ -3,6 +3,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
 import { DashboardLayout } from '@/components/DashboardLayout';
+import { useAuthContext } from '@/lib/contexts/AuthContext';
 import { indicatorApi, occupationalApi, trackApi, testAttemptApi, lessonApi } from '@/lib/api';
 import { cacheGet, cacheSet, TTL } from '@/lib/cache';
 import { Indicator, OccupationalAlert } from '@/types';
@@ -153,6 +154,7 @@ function CurrencyTooltip({ active, payload, label }: any) {
 // ── Page ───────────────────────────────────────────────────────────────────────
 
 export default function ManagerDashboardPage() {
+  const { user } = useAuthContext();
   const [kpi, setKpi] = useState<KpiData>({ economiaTotal: 0, burnoutReduction: 0, engagementScore: 0, totalAlerts: 0, ackedAlerts: 0 });
   const [economyData, setEconomyData] = useState<EconomyPoint[]>(ECONOMY_SEED);
   const [scatterData, setScatterData] = useState<ScatterPoint[]>(SCATTER_SEED);
@@ -160,8 +162,8 @@ export default function ManagerDashboardPage() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    load();
-  }, []);
+    if (user) load();
+  }, [user?.id]);
 
   async function load() {
     try {

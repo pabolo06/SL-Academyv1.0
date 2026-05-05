@@ -5,9 +5,9 @@ Groq-powered AI features: lesson recommendations, doubt summaries, assistant cha
 Graceful degradation: returns safe fallbacks when GROQ_API_KEY is not set.
 """
 
-from typing import List, Dict, Optional
-import logging
 import json
+import logging
+from typing import Dict, List, Optional
 
 from core.config import settings
 
@@ -34,6 +34,7 @@ class AIService:
     def _get_client(self):
         if self._client is None:
             from groq import AsyncGroq
+
             self._client = AsyncGroq(api_key=settings.groq_api_key)
         return self._client
 
@@ -55,8 +56,7 @@ class AIService:
 
         try:
             lessons_list = "\n".join(
-                f"- id={l['id']} title={l.get('title', '')}"
-                for l in available_lessons[:20]
+                f"- id={l['id']} title={l.get('title', '')}" for l in available_lessons[:20]
             )
             prompt = (
                 f"A doctor completed lesson '{lesson_title}'. "
@@ -96,12 +96,14 @@ class AIService:
                 model=settings.ai_model,
                 temperature=0.2,
                 max_tokens=120,
-                messages=[{
-                    "role": "user",
-                    "content": (
-                        f"Resuma em uma frase (max 25 palavras) a seguinte duvida medica: {doubt_text}"
-                    ),
-                }],
+                messages=[
+                    {
+                        "role": "user",
+                        "content": (
+                            f"Resuma em uma frase (max 25 palavras) a seguinte duvida medica: {doubt_text}"
+                        ),
+                    }
+                ],
             )
             return response.choices[0].message.content.strip()
         except Exception as exc:

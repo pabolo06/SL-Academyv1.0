@@ -3,9 +3,10 @@ SL Academy Platform - Shared Celery Task Status Polling
 Centralises AsyncResult polling so ai.py and cdss.py don't duplicate logic.
 """
 
-from fastapi import HTTPException, status
-from typing import Any, Dict, Optional
 import logging
+from typing import Any, Dict, Optional
+
+from fastapi import HTTPException, status
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +32,7 @@ def poll_task(task_id: str, owner_user_id: str) -> Dict[str, Any]:
         HTTPException 500 — unexpected error reading task state.
     """
     from celery.result import AsyncResult
+
     from core.celery_app import celery_app
 
     try:

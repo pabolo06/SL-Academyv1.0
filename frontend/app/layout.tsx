@@ -11,6 +11,7 @@ export const metadata: Metadata = {
   title: "SL Academy Platform",
   description: "B2B Hospital Education and Management Platform",
   manifest: "/manifest.json",
+  icons: { icon: '/favicon.svg' },
 }
 
 // themeColor and viewport must be exported separately in Next.js 14+

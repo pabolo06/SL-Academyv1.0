@@ -21,16 +21,13 @@ def weekly_watcher(self):
     Capped at 10 tracks per run to respect external API rate limits.
     Individual hospital checks are still available on-demand via /api/watcher.
     """
-    from services.scrapling_watcher import scrapling_watcher
     from core.database import Database
+    from services.scrapling_watcher import scrapling_watcher
 
     try:
         db = Database.get_client()
         tracks_resp = (
-            db.table("tracks")
-            .select("id, title, hospital_id")
-            .is_("deleted_at", "null")
-            .execute()
+            db.table("tracks").select("id, title, hospital_id").is_("deleted_at", "null").execute()
         )
         tracks = tracks_resp.data or []
         if not tracks:

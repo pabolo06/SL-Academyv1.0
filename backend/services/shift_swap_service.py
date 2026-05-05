@@ -5,8 +5,9 @@ Business logic for shift swap requests.
 
 import logging
 from datetime import date
-from supabase import Client
 from typing import List
+
+from supabase import Client
 
 logger = logging.getLogger(__name__)
 

@@ -6,16 +6,18 @@ All endpoints enforce hospital_id isolation via session validation.
 """
 
 from fastapi import APIRouter, Depends, HTTPException
+from supabase import Client
+
 from core.database import get_db
 from services.burnout_analyzer import burnout_analyzer
 from services.micro_learning_service import micro_learning_service
 from utils.session import get_current_user
-from supabase import Client
 
 router = APIRouter(prefix="/api/occupational", tags=["Occupational Health"])
 
 
 # ── Burnout Alerts ─────────────────────────────────────────────────────────────
+
 
 @router.get("/alerts")
 async def list_burnout_alerts(
@@ -77,14 +79,13 @@ async def acknowledge_alert(
     if not alert_resp.data:
         raise HTTPException(status_code=404, detail="Alerta não encontrado.")
 
-    db.table("burnout_alerts").update(
-        {"is_acknowledged": True}
-    ).eq("id", alert_id).execute()
+    db.table("burnout_alerts").update({"is_acknowledged": True}).eq("id", alert_id).execute()
 
     return {"status": "acknowledged", "alert_id": alert_id}
 
 
 # ── Burnout Scan ───────────────────────────────────────────────────────────────
+
 
 @router.post("/scan/burnout")
 async def run_burnout_scan(
@@ -111,6 +112,7 @@ async def run_burnout_scan(
 
 
 # ── Micro-Learning ─────────────────────────────────────────────────────────────
+
 
 @router.get("/micro-learning")
 async def list_micro_learning_tasks(

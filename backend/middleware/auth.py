@@ -3,14 +3,16 @@ SL Academy Platform - Authentication Middleware
 Validates sessions on protected routes and handles automatic refresh
 """
 
-from fastapi import Request, Response, HTTPException, status
-from starlette.middleware.base import BaseHTTPMiddleware
-from utils.session import session_manager
-from core.database import Database
-from datetime import datetime, timedelta
-from typing import Optional
 import asyncio
 import logging
+from datetime import datetime, timedelta
+from typing import Optional
+
+from fastapi import HTTPException, Request, Response, status
+from starlette.middleware.base import BaseHTTPMiddleware
+
+from core.database import Database
+from utils.session import session_manager
 
 logger = logging.getLogger(__name__)
 
@@ -20,7 +22,7 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
     Middleware to validate session on protected routes
     Automatically refreshes session on activity
     """
-    
+
     # Routes that don't require authentication
     PUBLIC_ROUTES = [
         "/",
@@ -32,7 +34,7 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
         "/api/auth/login/medico",
         "/api/auth/login/gestor",
     ]
-    
+
     # Routes that start with these prefixes are public
     PUBLIC_PREFIXES = [
         "/docs",
@@ -40,7 +42,7 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
         "/openapi",
         "/api/youtube",  # YouTube metadata endpoints (public)
     ]
-    
+
     def _cors_error(self, request: Request, status_code: int, detail: str) -> Response:
         """Return an error response with CORS headers so the browser can read it."""
         origin = request.headers.get("origin", "")
@@ -97,8 +99,13 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
             return response
 
         except Exception as e:
-            logger.error(f"Unhandled exception in SessionValidationMiddleware: {type(e).__name__}: {e}", exc_info=True)
-            return self._cors_error(request, status.HTTP_500_INTERNAL_SERVER_ERROR, "Internal server error")
+            logger.error(
+                f"Unhandled exception in SessionValidationMiddleware: {type(e).__name__}: {e}",
+                exc_info=True,
+            )
+            return self._cors_error(
+                request, status.HTTP_500_INTERNAL_SERVER_ERROR, "Internal server error"
+            )
 
     async def _get_session_from_bearer(self, request: Request) -> Optional[dict]:
         """Validate a Supabase JWT from the Authorization header.
@@ -106,7 +113,9 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
         Primary path: local JWT decode with python-jose (instant, no network).
         Fallback: remote Supabase get_user() when JWT secret is not configured.
         """
-        auth_header = request.headers.get("Authorization") or request.headers.get("authorization", "")
+        auth_header = request.headers.get("Authorization") or request.headers.get(
+            "authorization", ""
+        )
 
         if not auth_header.startswith("Bearer "):
             return None
@@ -116,24 +125,28 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
             return None
 
         def _validate_sync() -> Optional[dict]:
+            import json
+            import os as _os
+
             from core.config import settings
             from core.secrets import JWT_SECRET_RESOLVED
-            import json, os as _os
 
             user_id: Optional[str] = None
             user_email: str = ""
 
             _anon_key = settings.supabase_anon_key
-            if not _anon_key or _anon_key == 'placeholder':
-                _anon_key = (_os.environ.get('SUPABASE_KEY', '')
-                             or _os.environ.get('SUPABASE_ANON_KEY', ''))
+            if not _anon_key or _anon_key == "placeholder":
+                _anon_key = _os.environ.get("SUPABASE_KEY", "") or _os.environ.get(
+                    "SUPABASE_ANON_KEY", ""
+                )
 
             # Detect JWT algorithm from header — skip local decode for non-HS256
             jwt_alg = "HS256"
             try:
                 import base64
-                header_b64 = token.split('.')[0]
-                header_b64 += '=' * (-len(header_b64) % 4)
+
+                header_b64 = token.split(".")[0]
+                header_b64 += "=" * (-len(header_b64) % 4)
                 _hdr = json.loads(base64.urlsafe_b64decode(header_b64))
                 jwt_alg = _hdr.get("alg", "HS256")
             except Exception:
@@ -150,7 +163,13 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
                     for opts in [
                         {"audience": "authenticated"},
                         {"options": {"verify_aud": False}},
-                        {"options": {"verify_aud": False, "verify_exp": False, "verify_iss": False}},
+                        {
+                            "options": {
+                                "verify_aud": False,
+                                "verify_exp": False,
+                                "verify_iss": False,
+                            }
+                        },
                     ]:
                         try:
                             payload = jose_jwt.decode(
@@ -165,9 +184,13 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
                             continue
 
                     if payload is None:
-                        logger.warning(f"Local JWT decode TOTAL FAIL (last error: {type(last_err).__name__}: {last_err}) — falling back to remote validation")
+                        logger.warning(
+                            f"Local JWT decode TOTAL FAIL (last error: {type(last_err).__name__}: {last_err}) — falling back to remote validation"
+                        )
                     else:
-                        logger.info(f"Local JWT decode SUCCESS: sub={payload.get('sub')}, exp={payload.get('exp')}")
+                        logger.info(
+                            f"Local JWT decode SUCCESS: sub={payload.get('sub')}, exp={payload.get('exp')}"
+                        )
                         user_id = payload.get("sub")
                         user_email = payload.get("email", "")
                         if not user_id:
@@ -181,7 +204,9 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
                 # so we call the REST endpoint directly — works with any key format.
                 try:
                     import urllib.request as _urllib
+
                     from core.config import settings as _s
+
                     _auth_url = f"{_s.supabase_url}/auth/v1/user"
                     _req = _urllib.Request(
                         _auth_url,
@@ -192,23 +217,33 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
                     )
                     with _urllib.urlopen(_req, timeout=5) as _resp:
                         import json as _json
+
                         _data = _json.loads(_resp.read())
                     user_id = str(_data.get("id") or "")
                     user_email = _data.get("email") or ""
                     if not user_id:
-                        logger.warning("Bearer validation: Supabase remote auth returned no user id")
+                        logger.warning(
+                            "Bearer validation: Supabase remote auth returned no user id"
+                        )
                         return None
                 except Exception as e:
-                    logger.warning(f"Bearer token remote validation failed: {type(e).__name__}: {e}")
+                    logger.warning(
+                        f"Bearer token remote validation failed: {type(e).__name__}: {e}"
+                    )
                     return None
 
             # ── Redis profile cache (avoids N+1 DB queries per request) ───────
             _cache_key = f"user_profile:{user_id}"
             _redis_client = None
             try:
-                import redis as _redis_lib, json as _json
+                import json as _json
+
+                import redis as _redis_lib
+
                 if settings.redis_url:
-                    _redis_client = _redis_lib.from_url(settings.redis_url, decode_responses=True, socket_connect_timeout=1)
+                    _redis_client = _redis_lib.from_url(
+                        settings.redis_url, decode_responses=True, socket_connect_timeout=1
+                    )
                     _raw = _redis_client.get(_cache_key)
                     if _raw:
                         _cached = _json.loads(_raw)
@@ -249,10 +284,13 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
             try:
                 if _redis_client:
                     import json as _json
+
                     _redis_client.setex(
                         _cache_key,
                         900,
-                        _json.dumps({"hospital_id": str(profile["hospital_id"]), "role": profile["role"]}),
+                        _json.dumps(
+                            {"hospital_id": str(profile["hospital_id"]), "role": profile["role"]}
+                        ),
                     )
             except Exception as _e:
                 logger.debug(f"Redis cache write skipped: {type(_e).__name__}: {_e}")
@@ -278,40 +316,40 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
         except Exception as e:
             logger.warning(f"Bearer token validation error: {type(e).__name__}: {e}")
             return None
-    
+
     def _is_public_route(self, path: str) -> bool:
         """Check if route is public"""
         # Exact match
         if path in self.PUBLIC_ROUTES:
             return True
-        
+
         # Prefix match
         for prefix in self.PUBLIC_PREFIXES:
             if path.startswith(prefix):
                 return True
-        
+
         return False
 
 
 def require_role(*allowed_roles: str):
     """
     Dependency to require specific role(s) for endpoint access
-    
+
     Usage:
         @router.get("/admin", dependencies=[Depends(require_role("manager"))])
     """
+
     def role_checker(request: Request):
         # Prefer session injected by middleware (supports both cookie and Bearer)
         session = getattr(request.state, "session", None) or session_manager.get_session(request)
 
         if not session:
             raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Not authenticated"
+                status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated"
             )
-        
+
         user_role = session.get("role")
-        
+
         if user_role not in allowed_roles:
             logger.warning(
                 f"Forbidden access attempt: user {session['email']} "
@@ -319,9 +357,9 @@ def require_role(*allowed_roles: str):
             )
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Access denied. Required role: {', '.join(allowed_roles)}"
+                detail=f"Access denied. Required role: {', '.join(allowed_roles)}",
             )
-        
+
         return session
-    
+
     return role_checker

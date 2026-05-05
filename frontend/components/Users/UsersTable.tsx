@@ -10,7 +10,7 @@ import {
 import { User, CreateUserRequest } from '@/types';
 import { userApi } from '@/lib/api';
 import { useAuth } from '@/lib/hooks/useAuth';
-import { supabase } from '@/lib/supabase';
+import { API_URL } from '@/lib/config';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -276,17 +276,16 @@ function ActivityModal({ user, onClose }: { user: User; onClose: () => void }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    Promise.all([
-      supabase.from('doubts').select('id', { count: 'exact', head: true }).eq('profile_id', user.id),
-      supabase.from('test_attempts').select('id', { count: 'exact', head: true }).eq('profile_id', user.id),
-      supabase.from('micro_learning_tasks').select('id', { count: 'exact', head: true }).eq('doctor_id', user.id),
-    ]).then(([doubts, attempts, tasks]) => {
-      setStats({
-        doubts: doubts.count ?? 0,
-        testAttempts: attempts.count ?? 0,
-        mlTasks: tasks.count ?? 0,
-      });
-    }).catch(() => setStats({ doubts: 0, testAttempts: 0, mlTasks: 0 }))
+    fetch(`${API_URL}/api/admin/stats/users/${user.id}`, { credentials: 'include' })
+      .then(r => r.ok ? r.json() : Promise.reject(r))
+      .then((data: { doubts_count: number; attempts_count: number; tasks_count: number }) => {
+        setStats({
+          doubts: data.doubts_count,
+          testAttempts: data.attempts_count,
+          mlTasks: data.tasks_count,
+        });
+      })
+      .catch(() => setStats({ doubts: 0, testAttempts: 0, mlTasks: 0 }))
       .finally(() => setLoading(false));
   }, [user.id]);
 

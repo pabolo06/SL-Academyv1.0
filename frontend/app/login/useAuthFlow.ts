@@ -3,6 +3,7 @@
 import { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { z } from 'zod';
+import { useAuthContext } from '@/lib/contexts/AuthContext';
 
 export const loginSchema = z.object({
   email: z.string().email('Email inválido'),
@@ -26,6 +27,7 @@ export const registerSchema = z
 
 export function useAuthFlow() {
   const router = useRouter();
+  const { refresh } = useAuthContext();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
@@ -52,10 +54,11 @@ export function useAuthFlow() {
         );
         return;
       }
-      // Backend sets the httpOnly session cookie on the Railway domain.
-      // We also set a lightweight presence cookie on the Vercel domain so
-      // Next.js middleware can detect the authenticated state.
-      document.cookie = `sl_session_presence=1; path=/; max-age=14400; samesite=lax; secure`;
+      const secure = window.location.protocol === 'https:' ? '; secure' : '';
+      document.cookie = `sl_session_presence=1; path=/; max-age=14400; samesite=lax${secure}`;
+      // Populate AuthContext user before navigating so ProtectedRoute doesn't
+      // see the stale user=null state from the login page load.
+      await refresh();
       loginSuccessRef.current = true;
       router.push(json.user?.role === 'manager' ? '/manager/dashboard' : '/dashboard');
     } catch {

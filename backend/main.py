@@ -13,8 +13,22 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
 from starlette.middleware.base import BaseHTTPMiddleware
+
 from core.config import settings
 from middleware.auth import SessionValidationMiddleware
+
+# ── Sentry error tracking (opt-in via SENTRY_DSN env var) ────────────────────
+if settings.sentry_dsn:
+    import sentry_sdk
+    from sentry_sdk.integrations.fastapi import FastApiIntegration
+    from sentry_sdk.integrations.starlette import StarletteIntegration
+
+    sentry_sdk.init(
+        dsn=settings.sentry_dsn,
+        integrations=[StarletteIntegration(), FastApiIntegration()],
+        traces_sample_rate=0.1,
+        environment=settings.environment,
+    )
 
 logging.basicConfig(
     level=getattr(logging, settings.log_level),
@@ -45,6 +59,7 @@ logger = logging.getLogger(__name__)
 # Ensure debug is always False in production regardless of env config
 _debug_mode = settings.debug and settings.environment != "production"
 
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     """FastAPI lifespan: startup and shutdown hooks.
@@ -66,8 +81,10 @@ async def lifespan(_app: FastAPI):
 
 # ── Middleware ─────────────────────────────────────────────────────────────────
 
+
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     """Adds standard security headers to every response."""
+
     async def dispatch(self, request, call_next):
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
@@ -76,16 +93,20 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
         if settings.environment == "production":
-            response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains; preload"
+            response.headers[
+                "Strict-Transport-Security"
+            ] = "max-age=31536000; includeSubDomains; preload"
         return response
 
 
 _HEALTHCHECK_PATHS = {"/health", "/ping"}
 
+
 class HTTPSRedirectMiddleware(BaseHTTPMiddleware):
     """Force HTTPS in production. Redirects HTTP requests to HTTPS.
     Health check paths are excluded — Railway sends them with x-forwarded-proto: http
     and does not follow 301 redirects."""
+
     async def dispatch(self, request: Request, call_next):
         if (
             settings.environment == "production"
@@ -119,28 +140,49 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization", "Cookie"],
-    max_age=3600
+    max_age=3600,
 )
+
 
 # Health / ping endpoints (used by Railway health check and CI)
 @app.get("/health")
 async def health():
     return JSONResponse({"status": "ok"})
 
+
 @app.get("/ping")
 async def ping():
     return JSONResponse({"status": "ok"})
 
+
 # Root endpoint
 @app.get("/")
 async def root():
-    return JSONResponse({
-        "message": "SL Academy Platform API",
-        "version": "1.0.0"
-    })
+    return JSONResponse({"message": "SL Academy Platform API", "version": "1.0.0"})
+
 
 # Import routers — fail-fast: missing module must never silently produce a broken app
-from api.routes import auth, tracks, lessons, questions, test_attempts, doubts, indicators, ai, upload, admin, youtube, schedule, monitoring, cdss, rostering, watcher, occupational, health, shift_swap
+from api.routes import (
+    admin,
+    ai,
+    auth,
+    cdss,
+    doubts,
+    health,
+    indicators,
+    lessons,
+    monitoring,
+    occupational,
+    questions,
+    rostering,
+    schedule,
+    shift_swap,
+    test_attempts,
+    tracks,
+    upload,
+    watcher,
+    youtube,
+)
 
 app.include_router(auth.router, prefix="/api/auth", tags=["Authentication"])
 app.include_router(tracks.router, prefix="/api/tracks", tags=["Tracks"])
@@ -155,20 +197,18 @@ app.include_router(admin.router, prefix="/api/admin", tags=["Admin"])
 app.include_router(youtube.router, prefix="/api", tags=["YouTube"])
 app.include_router(schedule.router, tags=["Schedule"])
 app.include_router(monitoring.router)  # prefix="/api/monitoring" already set in router
-app.include_router(cdss.router)        # prefix="/api/cdss" already set in router
-app.include_router(rostering.router)   # prefix="/api/rostering" already set in router
-app.include_router(watcher.router)     # prefix="/api/watcher" already set in router
-app.include_router(occupational.router) # prefix="/api/occupational" already set in router
-app.include_router(health.router)       # /healthz/worker
+app.include_router(cdss.router)  # prefix="/api/cdss" already set in router
+app.include_router(rostering.router)  # prefix="/api/rostering" already set in router
+app.include_router(watcher.router)  # prefix="/api/watcher" already set in router
+app.include_router(occupational.router)  # prefix="/api/occupational" already set in router
+app.include_router(health.router)  # /healthz/worker
 app.include_router(shift_swap.router)  # prefix="/api/shift-swap" already set in router
 
 logger.info("All routers imported and registered successfully")
 
 if __name__ == "__main__":
     import uvicorn
+
     uvicorn.run(
-        "main:app",
-        host=settings.api_host,
-        port=settings.api_port,
-        reload=settings.api_reload
+        "main:app", host=settings.api_host, port=settings.api_port, reload=settings.api_reload
     )

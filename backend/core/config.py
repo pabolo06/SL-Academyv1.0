@@ -3,9 +3,10 @@ SL Academy Platform - Configuration Management
 Loads and validates environment variables using Pydantic Settings
 """
 
-from pydantic_settings import BaseSettings, SettingsConfigDict
-from pydantic import Field, validator, AliasChoices
 from typing import List
+
+from pydantic import AliasChoices, Field, validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -34,7 +35,7 @@ class Settings(BaseSettings):
     supabase_service_key: str = Field(default="placeholder")
     # JWT secret for local token validation (Settings > API > JWT Secret in Supabase dashboard)
     supabase_jwt_secret: str = Field(default="")
-    
+
     # Database
     database_url: str = Field(default="postgresql://localhost")
 
@@ -68,7 +69,7 @@ class Settings(BaseSettings):
             raise ValueError(
                 "SESSION_SECRET_KEY is set to the default insecure value. "
                 "Generate a secure key with: "
-                "python -c \"import secrets; print(secrets.token_urlsafe(48))\""
+                'python -c "import secrets; print(secrets.token_urlsafe(48))"'
             )
         if len(v) < 32:
             raise ValueError("SESSION_SECRET_KEY must be at least 32 characters long")
@@ -77,7 +78,9 @@ class Settings(BaseSettings):
     @validator("supabase_url")
     def validate_supabase_url(cls, v):
         if v == "https://placeholder.supabase.co":
-            raise ValueError("SUPABASE_URL must be set to a real Supabase project URL (env: SUPABASE_URL)")
+            raise ValueError(
+                "SUPABASE_URL must be set to a real Supabase project URL (env: SUPABASE_URL)"
+            )
         if not v.startswith("https://"):
             raise ValueError("SUPABASE_URL must start with https://")
         return v
@@ -112,6 +115,9 @@ class Settings(BaseSettings):
 
     # Logging
     log_level: str = Field(default="INFO")
+
+    # Monitoring — Sentry (opt-in: leave empty to disable)
+    sentry_dsn: str = Field(default="", env="SENTRY_DSN")
 
 
 # Global settings instance

@@ -22,7 +22,9 @@ export function middleware(request: NextRequest) {
   const sessionCookie = request.cookies.get(SESSION_COOKIE)
 
   if (!sessionCookie) {
-    const loginUrl = new URL('/login', request.url)
+    const isManagerRoute = MANAGER_ONLY.some(p => pathname.startsWith(p))
+    const loginPath = isManagerRoute ? '/login-gestor' : '/login'
+    const loginUrl = new URL(loginPath, request.url)
     loginUrl.searchParams.set('next', pathname)
     return NextResponse.redirect(loginUrl)
   }

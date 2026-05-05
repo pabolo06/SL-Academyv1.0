@@ -39,6 +39,9 @@ const nextConfig = {
   async headers() {
     return [{ source: '/:path*', headers: securityHeaders }]
   },
+  // API proxying is handled by app/api/[...proxy]/route.ts (Route Handler).
+  // That gives explicit control over Set-Cookie / Cookie header forwarding,
+  // which is more reliable than next.config rewrites for cookie-based auth.
   reactStrictMode: true,
   transpilePackages: ['@radix-ui/react-context', '@radix-ui/react-dialog', '@radix-ui/react-dropdown-menu', '@radix-ui/react-select', '@radix-ui/react-tabs', '@radix-ui/react-toast'],
 

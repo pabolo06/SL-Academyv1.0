@@ -98,6 +98,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // This is the primary auth path — no Supabase IndexedDB involved.
     fetchMeFromBackend()
       .then((profile) => {
+        if (!profile) {
+          // No backend session — clear the presence cookie so the Next.js
+          // middleware doesn't keep allowing access to protected routes.
+          document.cookie = 'sl_session_presence=; path=/; max-age=0; samesite=lax';
+        }
         setUser(profile);
         markInitialized();
       })
@@ -105,34 +110,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         markInitialized();
       });
 
-    // Also subscribe to Supabase auth events to catch sign-in/sign-out
-    // that happens via the Supabase JS SDK (e.g. signInWithPassword on login pages).
-    // We do NOT call getSession() here — we trust the backend cookie instead.
+    // Subscribe to Supabase auth events only for SIGNED_OUT (e.g. token expiry).
+    // We do NOT handle INITIAL_SESSION here — it races with the direct
+    // fetchMeFromBackend() call above and can cause a spurious redirect when it
+    // resolves null before the direct call returns the valid profile.
+    // Auth state at page load is determined entirely by the backend cookie via
+    // the fetchMeFromBackend() call above.
     const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event) => {
-      if (event === 'TOKEN_REFRESHED') return;
-
       if (event === 'SIGNED_OUT') {
         setUser(null);
         setLoading(false);
         markInitialized();
-        return;
-      }
-
-      if (event === 'SIGNED_IN' || event === 'INITIAL_SESSION') {
-        // Backend session cookie is set by the login endpoint before the
-        // Supabase SIGNED_IN event fires — /api/me is immediately available.
-        setLoading(true);
-        try {
-          const profile = await fetchMeFromBackend();
-          if (profile) {
-            setUser(profile);
-          }
-        } catch (err) {
-          console.error('[AuthContext] onAuthStateChange: /api/me failed', err);
-        } finally {
-          setLoading(false);
-          markInitialized();
-        }
       }
     });
 
@@ -141,9 +129,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = async () => {
     try {
+      const wasManager = user?.role === 'manager';
       await logoutUser();
       setUser(null);
-      router.push('/login');
+      router.push(wasManager ? '/login-gestor' : '/login');
     } catch {
       setError('Failed to logout');
     }
@@ -151,7 +140,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const updateDisplayName = async (name: string) => {
     if (!user) return;
-    await supabase.from('profiles').update({ display_name: name || null }).eq('id', user.id);
+    await fetch(`${API_URL}/api/auth/profile`, {
+      method: 'PATCH',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ display_name: name || null }),
+    });
     setUser(prev => prev ? { ...prev, display_name: name || undefined } : null);
   };
 

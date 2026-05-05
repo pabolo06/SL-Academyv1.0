@@ -3,14 +3,16 @@ SL Academy Platform - Schedule Models
 Pydantic models for on-call doctor schedules
 """
 
-from pydantic import BaseModel, Field
-from typing import List, Optional
 from datetime import date, datetime
+from typing import List, Optional
 from uuid import UUID
+
+from pydantic import BaseModel, Field
 
 
 class ScheduleSlotBase(BaseModel):
     """Base schedule slot"""
+
     doctor_id: UUID = Field(..., description="Doctor UUID")
     slot_date: date = Field(..., description="Date of the shift")
     shift: str = Field(..., description="Shift: 'morning' | 'afternoon' | 'night'")
@@ -19,11 +21,13 @@ class ScheduleSlotBase(BaseModel):
 
 class ScheduleSlotCreate(ScheduleSlotBase):
     """Create schedule slot"""
+
     pass
 
 
 class ScheduleSlotResponse(ScheduleSlotBase):
     """Schedule slot response"""
+
     id: UUID
     schedule_id: UUID
     doctor_email: str = Field(..., description="Doctor email from join")
@@ -35,16 +39,19 @@ class ScheduleSlotResponse(ScheduleSlotBase):
 
 class ScheduleBase(BaseModel):
     """Base schedule"""
+
     week_start: date = Field(..., description="Start of week (Monday)")
 
 
 class ScheduleCreate(ScheduleBase):
     """Create schedule"""
+
     pass
 
 
 class ScheduleResponse(ScheduleBase):
     """Schedule with slots"""
+
     id: UUID
     hospital_id: UUID
     status: str = Field(default="draft", description="'draft' | 'published'")
@@ -63,4 +70,5 @@ class ScheduleResponse(ScheduleBase):
 
 class SchedulePublish(BaseModel):
     """Request to publish schedule"""
+
     status: str = Field(..., description="Should be 'published'")

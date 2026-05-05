@@ -85,9 +85,7 @@ class BurnoutAnalyzer:
             )
 
         # ── Trigger 2: >3 night shifts in 7 days ─────────────────────────────
-        night_slots = [
-            s for s in (slots_resp.data or []) if s.get("shift") == "night"
-        ]
+        night_slots = [s for s in (slots_resp.data or []) if s.get("shift") == "night"]
         if len(night_slots) > _MAX_NIGHTS_7D:
             triggers.append(
                 f"Excesso de turnos noturnos: {len(night_slots)} nos últimos 7 dias "
@@ -124,12 +122,14 @@ class BurnoutAnalyzer:
         alert_created = False
         if risk_level != "low":
             try:
-                db.table("burnout_alerts").insert({
-                    "hospital_id": hospital_id,
-                    "doctor_id": doctor_id,
-                    "risk_level": risk_level,
-                    "triggers": triggers,
-                }).execute()
+                db.table("burnout_alerts").insert(
+                    {
+                        "hospital_id": hospital_id,
+                        "doctor_id": doctor_id,
+                        "risk_level": risk_level,
+                        "triggers": triggers,
+                    }
+                ).execute()
                 alert_created = True
                 logger.info(
                     "Burnout alert created",

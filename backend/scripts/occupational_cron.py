@@ -6,8 +6,8 @@ Scans all active hospitals for burnout and micro-learning tasks.
 
 import asyncio
 import logging
-import sys
 import os
+import sys
 
 # Ensure the backend root is on the path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -61,9 +61,7 @@ async def main() -> None:
             ml_result = await micro_learning_service.generate_tasks(h_id)
             tasks_created = ml_result.get("tasks_created", 0)
             total_ml_tasks += tasks_created
-            logger.info(
-                f"[{h_name}] Micro-learning scan: {tasks_created} tasks generated."
-            )
+            logger.info(f"[{h_name}] Micro-learning scan: {tasks_created} tasks generated.")
         except Exception as exc:
             logger.error(f"[{h_name}] Micro-learning scan failed: {exc}", exc_info=True)
 

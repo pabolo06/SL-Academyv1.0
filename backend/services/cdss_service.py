@@ -20,9 +20,9 @@ from typing import Optional
 
 from tenacity import (
     retry,
+    retry_if_exception_type,
     stop_after_attempt,
     wait_exponential,
-    retry_if_exception_type,
 )
 
 from core.config import settings
@@ -54,6 +54,7 @@ def _cache_set(key: str, result: dict) -> None:
     """Store a result in cache with TTL."""
     _answer_cache[key] = (time.time() + _CACHE_TTL_SECONDS, result)
 
+
 # CDSS system prompt — clinical accuracy over creativity
 _SYSTEM_PROMPT = """Você é um Sistema de Suporte à Decisão Clínica (CDSS) do hospital.
 
@@ -79,7 +80,7 @@ class CDSSService:
 
     def __init__(self) -> None:
         self._openai_client = None  # lazy — embeddings (text-embedding-3-small)
-        self._groq_client = None    # lazy — LLM completions (llama-3.3-70b-versatile)
+        self._groq_client = None  # lazy — LLM completions (llama-3.3-70b-versatile)
 
     # ── Public API ─────────────────────────────────────────────────────────────
 
@@ -102,27 +103,32 @@ class CDSSService:
         Returns: {"lesson_id": str, "status": "embedded" | "disabled" | "error"}
         """
         if not self.embeddings_enabled:
-            return {"lesson_id": lesson_id, "status": "disabled",
-                    "message": "CDSS not configured: OPENAI_API_KEY is not set."}
+            return {
+                "lesson_id": lesson_id,
+                "status": "disabled",
+                "message": "CDSS not configured: OPENAI_API_KEY is not set.",
+            }
 
         db = Database.get_client()
 
-        lesson_resp = db.table("lessons").select(
-            "id, title, description"
-        ).eq("id", lesson_id).is_("deleted_at", "null").single().execute()
+        lesson_resp = (
+            db.table("lessons")
+            .select("id, title, description")
+            .eq("id", lesson_id)
+            .is_("deleted_at", "null")
+            .single()
+            .execute()
+        )
 
         if not lesson_resp.data:
-            return {"lesson_id": lesson_id, "status": "error",
-                    "message": "Lesson not found."}
+            return {"lesson_id": lesson_id, "status": "error", "message": "Lesson not found."}
 
         lesson = lesson_resp.data
         content = f"{lesson['title']}\n\n{lesson.get('description') or ''}"
 
         try:
             embedding = await self._embed_text(content)
-            db.table("lessons").update(
-                {"embedding": embedding}
-            ).eq("id", lesson_id).execute()
+            db.table("lessons").update({"embedding": embedding}).eq("id", lesson_id).execute()
 
             logger.info(f"CDSS: embedded lesson {lesson_id} ({lesson['title']})")
             return {"lesson_id": lesson_id, "status": "embedded"}
@@ -140,16 +146,21 @@ class CDSSService:
             return {"status": "disabled", "message": "OPENAI_API_KEY is not set."}
 
         db = Database.get_client()
-        lessons_resp = db.table("lessons").select(
-            "id, track_id, tracks!inner(hospital_id)"
-        ).is_("deleted_at", "null").is_("embedding", "null").execute()
+        lessons_resp = (
+            db.table("lessons")
+            .select("id, track_id, tracks!inner(hospital_id)")
+            .is_("deleted_at", "null")
+            .is_("embedding", "null")
+            .execute()
+        )
 
         if not lessons_resp.data:
             return {"status": "ok", "embedded": 0, "message": "No lessons need embedding."}
 
         # Filter by hospital
         lesson_ids = [
-            l["id"] for l in lessons_resp.data
+            l["id"]
+            for l in lessons_resp.data
             if l.get("tracks", {}).get("hospital_id") == hospital_id
         ]
 
@@ -224,12 +235,15 @@ class CDSSService:
 
             # 2. Semantic search via pgvector RPC
             db = Database.get_client()
-            search_resp = db.rpc("match_lessons", {
-                "query_embedding": query_embedding,
-                "hospital_id_param": hospital_id,
-                "match_threshold": match_threshold,
-                "match_count": top_k,
-            }).execute()
+            search_resp = db.rpc(
+                "match_lessons",
+                {
+                    "query_embedding": query_embedding,
+                    "hospital_id_param": hospital_id,
+                    "match_threshold": match_threshold,
+                    "match_count": top_k,
+                },
+            ).execute()
 
             context_lessons = search_resp.data or []
 
@@ -252,10 +266,13 @@ class CDSSService:
             # Confidence based on top similarity score
             top_similarity = float(context_lessons[0]["similarity"]) if context_lessons else 0
             confidence = (
-                "high"       if top_similarity >= 0.80 else
-                "medium"     if top_similarity >= 0.65 else
-                "low"        if top_similarity >= 0.50 else
-                "no_context"
+                "high"
+                if top_similarity >= 0.80
+                else "medium"
+                if top_similarity >= 0.65
+                else "low"
+                if top_similarity >= 0.50
+                else "no_context"
             )
 
             logger.info(
@@ -298,6 +315,7 @@ class CDSSService:
         """Lazy-init OpenAI async client (embeddings only)."""
         if self._openai_client is None:
             from openai import AsyncOpenAI
+
             self._openai_client = AsyncOpenAI(api_key=settings.openai_api_key)
         return self._openai_client
 
@@ -305,6 +323,7 @@ class CDSSService:
         """Lazy-init Groq async client (LLM completions only)."""
         if self._groq_client is None:
             from groq import AsyncGroq
+
             self._groq_client = AsyncGroq(api_key=settings.groq_api_key)
         return self._groq_client
 
@@ -365,17 +384,19 @@ class CDSSService:
                 if role in ("user", "assistant") and content:
                     messages.append({"role": role, "content": scrub_pii(content)})
 
-        messages.append({
-            "role": "user",
-            "content": (
-                f"Pergunta clínica: {question}\n\n"
-                f"Protocolos internos disponíveis:\n{context_block}"
-            ),
-        })
+        messages.append(
+            {
+                "role": "user",
+                "content": (
+                    f"Pergunta clínica: {question}\n\n"
+                    f"Protocolos internos disponíveis:\n{context_block}"
+                ),
+            }
+        )
 
         response = await client.chat.completions.create(
             model=settings.ai_model,
-            temperature=0.1,       # clinical accuracy requires low temperature
+            temperature=0.1,  # clinical accuracy requires low temperature
             max_tokens=1000,
             messages=messages,
         )

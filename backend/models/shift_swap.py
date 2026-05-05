@@ -3,10 +3,11 @@ SL Academy Platform - Shift Swap Models
 Pydantic models for shift swap request/response.
 """
 
-from pydantic import BaseModel
-from uuid import UUID
 from datetime import datetime
-from typing import Optional, List
+from typing import List, Optional
+from uuid import UUID
+
+from pydantic import BaseModel
 
 
 class DoctorInfo(BaseModel):
@@ -15,8 +16,8 @@ class DoctorInfo(BaseModel):
 
 
 class ShiftSwapRequestCreate(BaseModel):
-    slot_id: UUID          # the schedule_slot the requester wants to give away
-    target_id: UUID        # the doctor being asked to cover
+    slot_id: UUID  # the schedule_slot the requester wants to give away
+    target_id: UUID  # the doctor being asked to cover
     reason: Optional[str] = None
 
 

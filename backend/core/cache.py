@@ -3,12 +3,13 @@ SL Academy Platform - Redis Caching Layer
 Provides caching decorators and utilities for performance optimization
 """
 
-import redis.asyncio as redis
-import json
 import hashlib
-from typing import Optional, Callable
-from functools import wraps
+import json
 import logging
+from functools import wraps
+from typing import Callable, Optional
+
+import redis.asyncio as redis
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +33,7 @@ async def _get_redis() -> Optional[redis.Redis]:
 
     try:
         from core.config import settings
+
         if not settings.redis_url:
             _redis_disabled = True
             return None
@@ -55,11 +57,11 @@ async def _get_redis() -> Optional[redis.Redis]:
 
 def cache_key(*args, **kwargs) -> str:
     """Generate cache key from function arguments."""
-    key_data = json.dumps({'args': args, 'kwargs': kwargs}, sort_keys=True, default=str)
+    key_data = json.dumps({"args": args, "kwargs": kwargs}, sort_keys=True, default=str)
     return hashlib.md5(key_data.encode()).hexdigest()
 
 
-def cached(ttl: int = 300, prefix: str = ''):
+def cached(ttl: int = 300, prefix: str = ""):
     """
     Cache decorator for async functions.
 
@@ -72,6 +74,7 @@ def cached(ttl: int = 300, prefix: str = ''):
         async def get_tracks(hospital_id: str):
             return fetch_tracks_from_db(hospital_id)
     """
+
     def decorator(func: Callable):
         @wraps(func)
         async def wrapper(*args, **kwargs):
@@ -90,11 +93,7 @@ def cached(ttl: int = 300, prefix: str = ''):
                 logger.debug(f"Cache miss: {key}")
                 result = await func(*args, **kwargs)
 
-                await client.setex(
-                    key,
-                    ttl,
-                    json.dumps(result, default=str)
-                )
+                await client.setex(key, ttl, json.dumps(result, default=str))
                 return result
 
             except Exception as e:
@@ -102,6 +101,7 @@ def cached(ttl: int = 300, prefix: str = ''):
                 return await func(*args, **kwargs)
 
         return wrapper
+
     return decorator
 
 
@@ -151,43 +151,37 @@ async def get_cache_stats() -> dict:
     """
     client = await _get_redis()
     if client is None:
-        return {
-            "status": "disabled",
-            "message": "Redis is not available"
-        }
+        return {"status": "disabled", "message": "Redis is not available"}
 
     try:
         info = await client.info()
 
-        hits = info.get('keyspace_hits', 0)
-        misses = info.get('keyspace_misses', 0)
+        hits = info.get("keyspace_hits", 0)
+        misses = info.get("keyspace_misses", 0)
         total = hits + misses
         hit_rate = (hits / total * 100) if total > 0 else 0
 
         return {
             "status": "active",
             "memory": {
-                "used": info.get('used_memory_human', 'N/A'),
-                "peak": info.get('used_memory_peak_human', 'N/A'),
-                "fragmentation_ratio": info.get('mem_fragmentation_ratio', 0),
+                "used": info.get("used_memory_human", "N/A"),
+                "peak": info.get("used_memory_peak_human", "N/A"),
+                "fragmentation_ratio": info.get("mem_fragmentation_ratio", 0),
             },
             "stats": {
-                "total_commands": info.get('total_commands_processed', 0),
+                "total_commands": info.get("total_commands_processed", 0),
                 "hits": hits,
                 "misses": misses,
                 "hit_rate": round(hit_rate, 2),
             },
             "clients": {
-                "connected": info.get('connected_clients', 0),
-                "blocked": info.get('blocked_clients', 0),
+                "connected": info.get("connected_clients", 0),
+                "blocked": info.get("blocked_clients", 0),
             },
             "keys": {
                 "total": await client.dbsize(),
-            }
+            },
         }
     except Exception as e:
         logger.error(f"Error getting cache stats: {str(e)}")
-        return {
-            "status": "error",
-            "message": str(e)
-        }
+        return {"status": "error", "message": str(e)}

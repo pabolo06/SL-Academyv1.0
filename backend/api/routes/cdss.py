@@ -9,23 +9,25 @@ Endpoints:
   GET  /api/cdss/tasks/{task_id}  — poll task status
 """
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+import logging
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
-from utils.session import get_current_user
+from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+
 from middleware.auth import require_role
 from services.cdss_service import cdss_service
 from utils.rate_limiter import rate_limiter
-import logging
+from utils.session import get_current_user
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/cdss", tags=["cdss"])
 
 
 # ── Request / Response models ──────────────────────────────────────────────────
+
 
 class ClinicalQuestion(BaseModel):
     question: str = Field(
@@ -58,7 +60,7 @@ class CDSSResponse(BaseModel):
     citations: List[Citation]
     confidence: str = Field(
         description="'high' (≥0.80), 'medium' (≥0.65), 'low' (≥0.50), "
-                    "'no_context', 'unavailable', or 'error'."
+        "'no_context', 'unavailable', or 'error'."
     )
     sources_found: int
 
@@ -77,6 +79,7 @@ class TaskStatusResponse(BaseModel):
 
 
 # ── Routes ─────────────────────────────────────────────────────────────────────
+
 
 @router.post(
     "/ask",

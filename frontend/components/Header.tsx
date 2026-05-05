@@ -6,7 +6,7 @@ import { Bell, Settings, LogOut, Sun, Moon, MessageSquare, AlertTriangle, Check,
 import { motion, AnimatePresence } from 'framer-motion';
 import { useAuth } from '@/lib/hooks/useAuth';
 import { useTheme } from '@/lib/hooks/useTheme';
-import { supabase } from '@/lib/supabase';
+import { API_URL } from '@/lib/config';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -66,37 +66,25 @@ function NotificationsDropdown({ hospitalId, onClose }: { hospitalId: string; on
 
   const load = useCallback(async () => {
     const [doubtsRes, alertsRes] = await Promise.all([
-      Promise.resolve(
-        supabase
-          .from('doubts')
-          .select('id, text, created_at, profiles(full_name, display_name)')
-          .eq('status', 'pending')
-          .is('deleted_at', null)
-          .order('created_at', { ascending: false })
-          .limit(8)
-      ),
-      Promise.resolve(
-        supabase
-          .from('burnout_alerts')
-          .select('id, risk_level, created_at, profiles(full_name, display_name)')
-          .eq('is_acknowledged', false)
-          .order('created_at', { ascending: false })
-          .limit(8)
-      ),
+      fetch(`${API_URL}/api/doubts?status=pending`, { credentials: 'include' }).then(r => r.ok ? r.json() : []),
+      fetch(`${API_URL}/api/occupational/alerts?acknowledged=false`, { credentials: 'include' }).then(r => r.ok ? r.json() : { alerts: [] }),
     ]);
 
-    const doubts: Notif[] = (doubtsRes.data || []).map((d: any) => ({
+    const doubtsData: any[] = Array.isArray(doubtsRes) ? doubtsRes : [];
+    const alertsData: any[] = alertsRes?.alerts ?? [];
+
+    const doubts: Notif[] = doubtsData.slice(0, 8).map((d: any) => ({
       kind: 'doubt',
       id: d.id,
       doctorName: d.profiles?.display_name || d.profiles?.full_name || 'Médico',
-      text: d.text?.slice(0, 60) + (d.text?.length > 60 ? '…' : ''),
+      text: (d.text ?? '').slice(0, 60) + ((d.text?.length ?? 0) > 60 ? '…' : ''),
       created_at: d.created_at,
     }));
 
-    const alerts: Notif[] = (alertsRes.data || []).map((a: any) => ({
+    const alerts: Notif[] = alertsData.slice(0, 8).map((a: any) => ({
       kind: 'burnout',
       id: a.id,
-      doctorName: a.profiles?.display_name || a.profiles?.full_name || 'Médico',
+      doctorName: a.profiles?.full_name || 'Médico',
       riskLevel: a.risk_level,
       created_at: a.created_at,
     }));
@@ -111,15 +99,9 @@ function NotificationsDropdown({ hospitalId, onClose }: { hospitalId: string; on
 
   useEffect(() => {
     load();
-
-    // Realtime: refresh on new doubt or burnout alert
-    const channel = supabase
-      .channel('header-notifs')
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'doubts' }, load)
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'burnout_alerts' }, load)
-      .subscribe();
-
-    return () => { supabase.removeChannel(channel); };
+    // Poll every 60 s — replaces Supabase realtime subscription
+    const interval = setInterval(load, 60_000);
+    return () => clearInterval(interval);
   }, [load]);
 
   const handleClick = (n: Notif) => {
@@ -277,22 +259,18 @@ export function Header({ onMenuOpen }: HeaderProps) {
     if (user?.role !== 'manager' || !user.hospital_id) return;
 
     const countPending = async () => {
-      const [d, a] = await Promise.all([
-        Promise.resolve(supabase.from('doubts').select('id', { count: 'exact', head: true }).eq('status', 'pending').is('deleted_at', null)),
-        Promise.resolve(supabase.from('burnout_alerts').select('id', { count: 'exact', head: true }).eq('is_acknowledged', false)),
+      const [doubtsRes, alertsRes] = await Promise.all([
+        fetch(`${API_URL}/api/doubts?status=pending`, { credentials: 'include' }).then(r => r.ok ? r.json() : []),
+        fetch(`${API_URL}/api/occupational/alerts?acknowledged=false`, { credentials: 'include' }).then(r => r.ok ? r.json() : { count: 0 }),
       ]);
-      setNotifCount((d.count ?? 0) + (a.count ?? 0));
+      const doubtsCount = Array.isArray(doubtsRes) ? doubtsRes.length : 0;
+      const alertsCount = alertsRes?.count ?? (Array.isArray(alertsRes?.alerts) ? alertsRes.alerts.length : 0);
+      setNotifCount(doubtsCount + alertsCount);
     };
 
     countPending();
-
-    const channel = supabase
-      .channel('notif-count')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'doubts' }, countPending)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'burnout_alerts' }, countPending)
-      .subscribe();
-
-    return () => { supabase.removeChannel(channel); };
+    const interval = setInterval(countPending, 60_000);
+    return () => clearInterval(interval);
   }, [user?.role, user?.hospital_id]);
 
   const getPageTitle = () => {

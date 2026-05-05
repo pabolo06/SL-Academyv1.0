@@ -20,7 +20,8 @@ export function ProtectedRoute({ children, requiredRole }: ProtectedRouteProps) 
     if (initializing) return;
 
     if (!user) {
-      router.push('/login');
+      const isManagerPath = window.location.pathname.startsWith('/manager') || window.location.pathname.startsWith('/admin');
+      router.push(isManagerPath ? '/login-gestor' : '/login');
       return;
     }
 

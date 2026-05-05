@@ -3,20 +3,22 @@ SL Academy Platform - Shift Swap Routes
 Endpoints for creating, reviewing, and managing shift swap requests.
 """
 
+import logging
+from datetime import date, datetime
+from typing import List
+from uuid import UUID
+
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from supabase import Client
+
 from core.database import get_db
-from utils.session import get_current_user
 from models.shift_swap import (
+    ShiftSwapReject,
     ShiftSwapRequestCreate,
     ShiftSwapRequestResponse,
-    ShiftSwapReject,
 )
 from services.shift_swap_service import get_available_doctors
-from datetime import datetime, date
-from uuid import UUID
-from typing import List
-import logging
+from utils.session import get_current_user
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/shift-swap", tags=["shift-swap"])
@@ -24,7 +26,10 @@ router = APIRouter(prefix="/api/shift-swap", tags=["shift-swap"])
 
 # ── POST /api/shift-swap/request ──────────────────────────────────────────────
 
-@router.post("/request", response_model=ShiftSwapRequestResponse, status_code=status.HTTP_201_CREATED)
+
+@router.post(
+    "/request", response_model=ShiftSwapRequestResponse, status_code=status.HTTP_201_CREATED
+)
 async def create_swap_request(
     body: ShiftSwapRequestCreate,
     current_user: dict = Depends(get_current_user),
@@ -63,16 +68,22 @@ async def create_swap_request(
     # Hospital isolation — slot must belong to the requester's hospital
     slot_hospital = slot["schedules"]["hospital_id"]
     if slot_hospital != hospital_id:
-        raise HTTPException(status_code=403, detail="Access denied: slot does not belong to your hospital")
+        raise HTTPException(
+            status_code=403, detail="Access denied: slot does not belong to your hospital"
+        )
 
     # Slot must be assigned to the requester
     if slot["doctor_id"] != str(user_id):
-        raise HTTPException(status_code=403, detail="You can only request a swap for your own shifts")
+        raise HTTPException(
+            status_code=403, detail="You can only request a swap for your own shifts"
+        )
 
     # Slot must be in the future
     slot_date = date.fromisoformat(slot["slot_date"])
     if slot_date <= date.today():
-        raise HTTPException(status_code=400, detail="Swap requests can only be made for future shifts")
+        raise HTTPException(
+            status_code=400, detail="Swap requests can only be made for future shifts"
+        )
 
     # Verify target doctor exists in the same hospital and is active
     target_resp = (
@@ -94,14 +105,16 @@ async def create_swap_request(
     try:
         insert_resp = (
             db.table("shift_swap_requests")
-            .insert({
-                "hospital_id": hospital_id,
-                "requester_id": str(user_id),
-                "target_id": str(body.target_id),
-                "slot_id": str(body.slot_id),
-                "reason": body.reason,
-                "status": "pending",
-            })
+            .insert(
+                {
+                    "hospital_id": hospital_id,
+                    "requester_id": str(user_id),
+                    "target_id": str(body.target_id),
+                    "slot_id": str(body.slot_id),
+                    "reason": body.reason,
+                    "status": "pending",
+                }
+            )
             .execute()
         )
         if not insert_resp.data:
@@ -126,6 +139,7 @@ async def create_swap_request(
 
 
 # ── GET /api/shift-swap/my-requests ──────────────────────────────────────────
+
 
 @router.get("/my-requests", response_model=List[ShiftSwapRequestResponse])
 async def get_my_requests(
@@ -159,6 +173,7 @@ async def get_my_requests(
 
 # ── GET /api/shift-swap/incoming ─────────────────────────────────────────────
 
+
 @router.get("/incoming", response_model=List[ShiftSwapRequestResponse])
 async def get_incoming_requests(
     current_user: dict = Depends(get_current_user),
@@ -189,6 +204,7 @@ async def get_incoming_requests(
 
 
 # ── GET /api/shift-swap/pending ───────────────────────────────────────────────
+
 
 @router.get("/pending", response_model=List[ShiftSwapRequestResponse])
 async def get_pending_requests(
@@ -224,6 +240,7 @@ async def get_pending_requests(
 
 # ── GET /api/shift-swap/available-doctors/{slot_id} ──────────────────────────
 
+
 @router.get("/available-doctors/{slot_id}", response_model=List[dict])
 async def available_doctors_for_slot(
     slot_id: UUID,
@@ -252,7 +269,9 @@ async def available_doctors_for_slot(
 
     # Hospital isolation
     if slot["schedules"]["hospital_id"] != hospital_id:
-        raise HTTPException(status_code=403, detail="Access denied: slot does not belong to your hospital")
+        raise HTTPException(
+            status_code=403, detail="Access denied: slot does not belong to your hospital"
+        )
 
     slot_date = date.fromisoformat(slot["slot_date"])
     exclude_doctor_id = slot["doctor_id"]
@@ -267,6 +286,7 @@ async def available_doctors_for_slot(
 
 
 # ── POST /api/shift-swap/approve/{request_id} ────────────────────────────────
+
 
 @router.post("/approve/{request_id}", response_model=ShiftSwapRequestResponse)
 async def approve_swap_request(
@@ -312,20 +332,24 @@ async def approve_swap_request(
         # 1. Update shift_swap_requests
         update_resp = (
             db.table("shift_swap_requests")
-            .update({
-                "status": "approved",
-                "reviewed_by": str(manager_id),
-                "reviewed_at": reviewed_at,
-            })
+            .update(
+                {
+                    "status": "approved",
+                    "reviewed_by": str(manager_id),
+                    "reviewed_at": reviewed_at,
+                }
+            )
             .eq("id", str(request_id))
             .execute()
         )
 
         # 2. Update schedule_slots: assign target_id as the new doctor
         # (no transaction available — two sequential updates)
-        db.table("schedule_slots").update({
-            "doctor_id": swap_req["target_id"],
-        }).eq("id", swap_req["slot_id"]).execute()
+        db.table("schedule_slots").update(
+            {
+                "doctor_id": swap_req["target_id"],
+            }
+        ).eq("id", swap_req["slot_id"]).execute()
 
         # NOTE: WhatsApp notification to requester and target would be sent here (SS1.4/SS1.5).
         # Skipped — Twilio account not configured.
@@ -337,11 +361,7 @@ async def approve_swap_request(
 
         # Return updated record
         final_resp = (
-            db.table("shift_swap_requests")
-            .select("*")
-            .eq("id", str(request_id))
-            .limit(1)
-            .execute()
+            db.table("shift_swap_requests").select("*").eq("id", str(request_id)).limit(1).execute()
         )
         return (final_resp.data or [{}])[0]
 
@@ -356,6 +376,7 @@ async def approve_swap_request(
 
 
 # ── POST /api/shift-swap/reject/{request_id} ─────────────────────────────────
+
 
 @router.post("/reject/{request_id}", response_model=ShiftSwapRequestResponse)
 async def reject_swap_request(
@@ -399,12 +420,14 @@ async def reject_swap_request(
     reviewed_at = datetime.utcnow().isoformat()
 
     try:
-        db.table("shift_swap_requests").update({
-            "status": "rejected",
-            "reviewed_by": str(manager_id),
-            "reviewed_at": reviewed_at,
-            "reason": body.reason,
-        }).eq("id", str(request_id)).execute()
+        db.table("shift_swap_requests").update(
+            {
+                "status": "rejected",
+                "reviewed_by": str(manager_id),
+                "reviewed_at": reviewed_at,
+                "reason": body.reason,
+            }
+        ).eq("id", str(request_id)).execute()
 
         # NOTE: WhatsApp notification to requester would be sent here (SS1.4/SS1.5).
         # Skipped — Twilio account not configured.
@@ -415,11 +438,7 @@ async def reject_swap_request(
 
         # Return updated record
         final_resp = (
-            db.table("shift_swap_requests")
-            .select("*")
-            .eq("id", str(request_id))
-            .limit(1)
-            .execute()
+            db.table("shift_swap_requests").select("*").eq("id", str(request_id)).limit(1).execute()
         )
         return (final_resp.data or [{}])[0]
 
@@ -434,6 +453,7 @@ async def reject_swap_request(
 
 
 # ── DELETE /api/shift-swap/request/{request_id} ──────────────────────────────
+
 
 @router.delete("/request/{request_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def withdraw_swap_request(

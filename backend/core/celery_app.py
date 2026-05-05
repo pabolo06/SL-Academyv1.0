@@ -16,6 +16,7 @@ if _backend_dir not in sys.path:
     sys.path.insert(0, _backend_dir)
 
 from celery import Celery
+
 from core.config import settings
 
 celery_app = Celery(
@@ -30,21 +31,16 @@ celery_app.conf.update(
     task_serializer="json",
     result_serializer="json",
     accept_content=["json"],
-
     # Timezone
     timezone="UTC",
     enable_utc=True,
-
     # Reliability: worker acknowledges task AFTER execution (not before)
     task_acks_late=True,
     worker_prefetch_multiplier=1,
-
     # Result expiry: 1 hour
     result_expires=3600,
-
     # Task routing
     task_default_queue="default",
-
     # Retry policy for broker connection
     broker_connection_retry_on_startup=True,
 )

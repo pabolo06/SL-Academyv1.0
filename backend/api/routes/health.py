@@ -11,6 +11,7 @@ router = APIRouter(tags=["Health"])
 async def worker_health():
     try:
         from core.celery_app import celery_app
+
         inspector = celery_app.control.inspect(timeout=2)
         active = inspector.active()
         if active is None:

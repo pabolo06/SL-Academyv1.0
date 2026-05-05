@@ -5,38 +5,32 @@
 
 import { UserProfile } from '@/types';
 import { API_URL } from './config';
-import { supabase, isSupabaseConfigured } from './supabase';
 
 /**
- * Get current user session (client-side)
+ * Get current user session (client-side) via backend session cookie.
+ * Replaces the former Supabase profiles query — no direct table access.
  */
 export async function getCurrentUser(): Promise<UserProfile | null> {
   try {
-    if (isSupabaseConfigured()) {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return null;
-
-      // Buscar perfil estendido (hospital_id, role)
-      const { data: profile } = await supabase
-        .from('profiles')
-        .select('*, hospitals(name)')
-        .eq('id', user.id)
-        .single();
-
-      return {
-        id: user.id,
-        email: user.email || '',
-        role: profile?.role || 'doctor',
-        hospital_id: profile?.hospital_id,
-        hospital_name: profile?.hospitals?.name,
-        is_focal_point: profile?.is_focal_point,
-        created_at: profile?.created_at,
-      } as UserProfile;
-    }
-
-    return null;
+    const res = await fetch(`${API_URL}/api/auth/me`, {
+      credentials: 'include',
+      signal: AbortSignal.timeout(10000),
+    });
+    if (res.status === 401) return null;
+    if (!res.ok) return null;
+    const json = await res.json();
+    const u = json.user;
+    return {
+      id: u.id,
+      email: u.email,
+      role: u.role,
+      hospital_id: u.hospital_id,
+      hospital_name: u.hospital_name,
+      display_name: u.display_name ?? undefined,
+      is_focal_point: u.is_focal_point ?? undefined,
+    } as UserProfile;
   } catch (error: any) {
-    // AbortError happens in React Strict Mode (double-mount lock conflict) — not a real error
+    // AbortError happens in React Strict Mode — not a real error
     if (error?.name !== 'AbortError' && process.env.NODE_ENV !== 'production') {
       console.error('Error fetching current user:', error);
     }
@@ -59,7 +53,8 @@ export async function logout(): Promise<void> {
     }
   } finally {
     // Clear the Vercel-domain presence cookie regardless of backend response
-    document.cookie = 'sl_session_presence=; path=/; max-age=0; samesite=lax; secure';
+    const secure = window.location.protocol === 'https:' ? '; secure' : '';
+    document.cookie = `sl_session_presence=; path=/; max-age=0; samesite=lax${secure}`;
   }
 }
 

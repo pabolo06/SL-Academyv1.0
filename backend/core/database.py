@@ -3,14 +3,16 @@ SL Academy Platform - Database Connection
 Manages Supabase client connection
 """
 
-from supabase import create_client, Client
 from fastapi import Request
+from supabase import Client, create_client
+
 from .config import settings
 
 
 def _is_valid_jwt_key(key: str) -> bool:
     """Check if a key is in the JWT format expected by supabase-py (header.payload.signature)."""
     import re
+
     if not key:
         return False
     return bool(re.match(r"^[A-Za-z0-9-_=]+\.[A-Za-z0-9-_=]+\.?[A-Za-z0-9-_.+/=]*$", key))

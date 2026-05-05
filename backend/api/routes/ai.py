@@ -3,17 +3,19 @@ SL Academy Platform - AI Routes
 Handles AI-powered recommendations
 """
 
+import logging
+from typing import Any, List, Optional
+from uuid import UUID
+
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
-from typing import List, Optional, Any
-from uuid import UUID
-from utils.session import get_current_user
-from utils.rate_limiter import check_ai_request_rate_limit
-from services.ai_service import ai_service
+from supabase import Client
+
 from core.database import get_db
 from models.ai import AssistantRequest, AssistantResponse, ChatMessage
-from supabase import Client
-import logging
+from services.ai_service import ai_service
+from utils.rate_limiter import check_ai_request_rate_limit
+from utils.session import get_current_user
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +24,7 @@ router = APIRouter(prefix="/api/ai", tags=["ai"])
 
 class RecommendationRequest(BaseModel):
     """AI recommendation request"""
+
     lesson_id: UUID
     pre_test_score: float = Field(..., ge=0, le=100)
     post_test_score: float = Field(..., ge=0, le=100)
@@ -29,6 +32,7 @@ class RecommendationRequest(BaseModel):
 
 class RecommendationItem(BaseModel):
     """Single recommendation"""
+
     lesson_id: str
     lesson_title: str
     reason: str
@@ -36,11 +40,13 @@ class RecommendationItem(BaseModel):
 
 class RecommendationResponse(BaseModel):
     """AI recommendation response"""
+
     recommendations: List[RecommendationItem]
 
 
 class TaskStatusResponse(BaseModel):
     """Task status polling response"""
+
     task_id: str
     status: str  # PENDING, PROCESSING, SUCCESS, FAILURE, RETRY
     result: Optional[Any] = None
@@ -52,7 +58,7 @@ async def generate_recommendations(
     request_data: RecommendationRequest,
     _rate_limit: None = Depends(check_ai_request_rate_limit),
     current_user: dict = Depends(get_current_user),
-    db: Client = Depends(get_db)
+    db: Client = Depends(get_db),
 ):
     """
     Queue AI-powered lesson recommendations for background processing (async, 202 Accepted).
@@ -68,34 +74,40 @@ async def generate_recommendations(
         if request_data.pre_test_score < 0 or request_data.pre_test_score > 100:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Pre-test score must be between 0 and 100"
+                detail="Pre-test score must be between 0 and 100",
             )
 
         if request_data.post_test_score < 0 or request_data.post_test_score > 100:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Post-test score must be between 0 and 100"
+                detail="Post-test score must be between 0 and 100",
             )
 
         # Get current lesson info
-        lesson_response = db.table("lessons").select(
-            "id, title, track_id"
-        ).eq("id", str(request_data.lesson_id)).is_("deleted_at", "null").limit(1).execute()
+        lesson_response = (
+            db.table("lessons")
+            .select("id, title, track_id")
+            .eq("id", str(request_data.lesson_id))
+            .is_("deleted_at", "null")
+            .limit(1)
+            .execute()
+        )
 
         if not (lesson_response.data or []):
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Lesson not found"
-            )
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lesson not found")
 
         lesson = lesson_response.data[0]
 
         # Get available lessons from same track (excluding current)
-        available_lessons_response = db.table("lessons").select(
-            "id, title, description"
-        ).eq("track_id", lesson["track_id"]).neq(
-            "id", str(request_data.lesson_id)
-        ).is_("deleted_at", "null").limit(10).execute()
+        available_lessons_response = (
+            db.table("lessons")
+            .select("id, title, description")
+            .eq("track_id", lesson["track_id"])
+            .neq("id", str(request_data.lesson_id))
+            .is_("deleted_at", "null")
+            .limit(10)
+            .execute()
+        )
 
         available_lessons = available_lessons_response.data or []
 
@@ -105,7 +117,7 @@ async def generate_recommendations(
                 "task_id": None,
                 "status": "completed",
                 "result": {"recommendations": []},
-                "message": "No available lessons to recommend"
+                "message": "No available lessons to recommend",
             }
 
         # Queue recommendation generation task
@@ -127,7 +139,7 @@ async def generate_recommendations(
         return {
             "task_id": task.id,
             "status": "PENDING",
-            "message": "Recommendations are being generated in the background."
+            "message": "Recommendations are being generated in the background.",
         }
 
     except HTTPException:
@@ -136,14 +148,13 @@ async def generate_recommendations(
         logger.error(f"Error queueing recommendations: {str(e)}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to queue recommendation task"
+            detail="Failed to queue recommendation task",
         )
 
 
 @router.post("/assistant", status_code=status.HTTP_202_ACCEPTED)
 async def chat_with_assistant(
-    request_data: AssistantRequest,
-    current_user: dict = Depends(get_current_user)
+    request_data: AssistantRequest, current_user: dict = Depends(get_current_user)
 ):
     """
     Queue AI assistant chat for background processing (async, 202 Accepted).
@@ -165,20 +176,18 @@ async def chat_with_assistant(
         if user_role not in ["doctor", "manager"]:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Only doctors and managers can use the assistant"
+                detail="Only doctors and managers can use the assistant",
             )
 
         # Validate at least one message
         if not request_data.messages:
             raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="At least one message is required"
+                status_code=status.HTTP_400_BAD_REQUEST, detail="At least one message is required"
             )
 
         # Convert ChatMessage objects to dicts for AI service
         messages_dicts = [
-            {"role": msg.role, "content": msg.content}
-            for msg in request_data.messages
+            {"role": msg.role, "content": msg.content} for msg in request_data.messages
         ]
 
         # Queue assistant chat task
@@ -197,7 +206,7 @@ async def chat_with_assistant(
         return {
             "task_id": task.id,
             "status": "PENDING",
-            "message": "Assistant is processing your request in the background."
+            "message": "Assistant is processing your request in the background.",
         }
 
     except HTTPException:
@@ -206,7 +215,7 @@ async def chat_with_assistant(
         logger.error(f"Error queueing assistant chat: {str(e)}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to queue assistant chat task"
+            detail="Failed to queue assistant chat task",
         )
 
 
@@ -228,7 +237,5 @@ async def get_task_status(
     from utils.celery_status import poll_task
 
     data = poll_task(task_id, owner_user_id=current_user["user_id"])
-    logger.info(
-        f"Task status polled: {task_id} → {data['status']} (user: {current_user['email']})"
-    )
+    logger.info(f"Task status polled: {task_id} → {data['status']} (user: {current_user['email']})")
     return TaskStatusResponse(**data)

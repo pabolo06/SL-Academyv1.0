@@ -9,24 +9,26 @@ Endpoints:
   DELETE /api/watcher/alerts/{id}       — dismiss/delete alert (manager only)
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status, BackgroundTasks
-from pydantic import BaseModel, Field
+import logging
+from datetime import datetime
 from typing import List, Optional
 from uuid import UUID
-from datetime import datetime
 
-from utils.session import get_current_user
-from middleware.auth import require_role
-from core.database import get_db
-from services.scrapling_watcher import scrapling_watcher
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
+from pydantic import BaseModel, Field
 from supabase import Client
-import logging
+
+from core.database import get_db
+from middleware.auth import require_role
+from services.scrapling_watcher import scrapling_watcher
+from utils.session import get_current_user
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/watcher", tags=["watcher"])
 
 
 # ── Pydantic models ────────────────────────────────────────────────────────────
+
 
 class CheckRequest(BaseModel):
     track_id: UUID = Field(..., description="Track to monitor for updates.")
@@ -62,6 +64,7 @@ class ClinicalAlertResponse(BaseModel):
 
 
 # ── Routes ─────────────────────────────────────────────────────────────────────
+
 
 @router.post("/check", response_model=CheckResponse)
 async def trigger_check(
@@ -100,11 +103,7 @@ async def list_alerts(
     Both doctors and managers can read alerts.
     Optional filters: track_id, source, severity, unread_only.
     """
-    query = (
-        db.table("clinical_alerts")
-        .select("*")
-        .eq("hospital_id", current_user["hospital_id"])
-    )
+    query = db.table("clinical_alerts").select("*").eq("hospital_id", current_user["hospital_id"])
 
     if track_id:
         query = query.eq("track_id", str(track_id))
@@ -140,9 +139,7 @@ async def mark_alert_read(
     if alert_resp.data["hospital_id"] != current_user["hospital_id"]:
         raise HTTPException(status_code=403, detail="Access denied")
 
-    db.table("clinical_alerts").update({"is_read": True}).eq(
-        "id", str(alert_id)
-    ).execute()
+    db.table("clinical_alerts").update({"is_read": True}).eq("id", str(alert_id)).execute()
 
     return {"alert_id": str(alert_id), "is_read": True}
 

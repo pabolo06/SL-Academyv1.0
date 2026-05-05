@@ -2,6 +2,7 @@
 
 import { useState, Suspense } from 'react';
 import { useRouter } from 'next/navigation';
+import { useAuthContext } from '@/lib/contexts/AuthContext';
 import Link from 'next/link';
 import { z } from 'zod';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -29,6 +30,7 @@ function FieldError({ msg }: { msg?: string }) {
 
 function GestorLoginContent() {
   const router = useRouter();
+  const { refresh } = useAuthContext();
   const [isLoading, setIsLoading] = useState(false);
   const [apiError, setApiError] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -71,9 +73,12 @@ function GestorLoginContent() {
         );
         return;
       }
-      // Backend sets the httpOnly session cookie on the Railway domain.
-      // Presence cookie on Vercel domain so middleware detects auth state.
-      document.cookie = `sl_session_presence=1; path=/; max-age=14400; samesite=lax; secure`;
+      const secure = window.location.protocol === 'https:' ? '; secure' : '';
+      document.cookie = `sl_session_presence=1; path=/; max-age=14400; samesite=lax${secure}`;
+      // Refresh AuthContext so user state is populated before navigation.
+      // Without this, ProtectedRoute sees user=null (set during the login page
+      // load) and immediately redirects back.
+      await refresh();
       loginSuccessRef.current = true;
       router.push('/manager/dashboard');
     } catch {

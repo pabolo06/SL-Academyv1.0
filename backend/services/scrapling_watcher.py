@@ -32,13 +32,13 @@ logger = logging.getLogger(__name__)
 
 _SOURCES: dict[str, dict] = {
     "pubmed": {
-        "label":    "PubMed",
+        "label": "PubMed",
         "base_url": "https://pubmed.ncbi.nlm.nih.gov",
         "search_url": "https://pubmed.ncbi.nlm.nih.gov/?term={query}&sort=date&format=abstract",
         "severity": "info",
     },
     "ministerio_saude": {
-        "label":    "Ministério da Saúde",
+        "label": "Ministério da Saúde",
         "base_url": "https://www.saude.gov.br",
         "search_url": "https://bvsms.saude.gov.br/bvs/publicacoes/busca.php?query={query}",
         "severity": "warning",
@@ -48,21 +48,23 @@ _SOURCES: dict[str, dict] = {
 
 # ── Result parser ──────────────────────────────────────────────────────────────
 
+
 def _parse_pubmed_results(page_content: str, base_url: str) -> list[dict]:
     """Extract article titles and links from a PubMed search results page."""
     results = []
     try:
         from scrapling import Adaptor
+
         page = Adaptor(page_content, auto_match=False)
 
         for article in page.css(".docsum-content")[:10]:
             title_el = article.css_first(".docsum-title")
-            link_el  = article.css_first("a")
+            link_el = article.css_first("a")
             if not title_el:
                 continue
             title = title_el.text.strip()
-            href  = link_el.attrib.get("href", "") if link_el else ""
-            url   = f"{base_url}{href}" if href.startswith("/") else href
+            href = link_el.attrib.get("href", "") if link_el else ""
+            url = f"{base_url}{href}" if href.startswith("/") else href
             results.append({"title": title, "url": url})
     except Exception as exc:
         logger.warning(f"PubMed parse error: {exc}")
@@ -74,16 +76,17 @@ def _parse_ministerio_results(page_content: str, base_url: str) -> list[dict]:
     results = []
     try:
         from scrapling import Adaptor
+
         page = Adaptor(page_content, auto_match=False)
 
         for item in page.css(".resultado-busca li, .result-item, article")[:10]:
             title_el = item.css_first("h2, h3, .title, a")
-            link_el  = item.css_first("a")
+            link_el = item.css_first("a")
             if not title_el:
                 continue
             title = title_el.text.strip()
-            href  = link_el.attrib.get("href", "") if link_el else ""
-            url   = href if href.startswith("http") else f"{base_url}{href}"
+            href = link_el.attrib.get("href", "") if link_el else ""
+            url = href if href.startswith("http") else f"{base_url}{href}"
             results.append({"title": title, "url": url})
     except Exception as exc:
         logger.warning(f"Ministério da Saúde parse error: {exc}")
@@ -91,12 +94,13 @@ def _parse_ministerio_results(page_content: str, base_url: str) -> list[dict]:
 
 
 _PARSERS = {
-    "pubmed":           _parse_pubmed_results,
+    "pubmed": _parse_pubmed_results,
     "ministerio_saude": _parse_ministerio_results,
 }
 
 
 # ── Watcher core ───────────────────────────────────────────────────────────────
+
 
 class ScraplingWatcher:
     """
@@ -159,11 +163,13 @@ class ScraplingWatcher:
                 )
                 if inserted:
                     alerts_created += 1
-                    alerts.append({
-                        "source": source["label"],
-                        "title":  item["title"],
-                        "url":    item.get("url"),
-                    })
+                    alerts.append(
+                        {
+                            "source": source["label"],
+                            "title": item["title"],
+                            "url": item.get("url"),
+                        }
+                    )
 
         logger.info(
             f"ScraplingWatcher: '{search_term}' → "
@@ -175,9 +181,7 @@ class ScraplingWatcher:
             "errors": errors,
         }
 
-    async def _fetch_source(
-        self, source_key: str, source: dict, search_term: str
-    ) -> list[dict]:
+    async def _fetch_source(self, source_key: str, source: dict, search_term: str) -> list[dict]:
         """Fetch and parse results from a single source using Scrapling stealth mode."""
         try:
             from scrapling.fetchers import StealthyFetcher
@@ -214,10 +218,11 @@ class ScraplingWatcher:
         results = []
         try:
             from scrapling import Adaptor
+
             page = Adaptor(html, auto_match=False)
             for el in page.css("h2 a, h3 a, .result a, .item a")[:10]:
                 title = el.text.strip()
-                href  = el.attrib.get("href", "")
+                href = el.attrib.get("href", "")
                 if not title:
                     continue
                 url = href if href.startswith("http") else f"{base_url}{href}"
@@ -255,16 +260,18 @@ class ScraplingWatcher:
             if existing.data:
                 return False
 
-            db.table("clinical_alerts").insert({
-                "hospital_id": hospital_id,
-                "track_id":    track_id or None,
-                "source":      source,
-                "title":       title,
-                "url":         url,
-                "summary":     summary,
-                "severity":    severity,
-                "is_read":     False,
-            }).execute()
+            db.table("clinical_alerts").insert(
+                {
+                    "hospital_id": hospital_id,
+                    "track_id": track_id or None,
+                    "source": source,
+                    "title": title,
+                    "url": url,
+                    "summary": summary,
+                    "severity": severity,
+                    "is_read": False,
+                }
+            ).execute()
             return True
 
         except Exception as exc:

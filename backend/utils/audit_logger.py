@@ -3,17 +3,18 @@ SL Academy Platform - Audit Logging
 Logs security-relevant events for compliance and monitoring
 """
 
-from supabase import Client
-from datetime import datetime
-from typing import Optional, Dict
 import logging
+from datetime import datetime
+from typing import Dict, Optional
+
+from supabase import Client
 
 logger = logging.getLogger(__name__)
 
 
 class AuditLogger:
     """Audit logging service"""
-    
+
     EVENT_TYPES = {
         "AUTH_LOGIN_SUCCESS": "Authentication - Login Success",
         "AUTH_LOGIN_FAILURE": "Authentication - Login Failure",
@@ -23,9 +24,9 @@ class AuditLogger:
         "FILE_UPLOAD": "File - Upload",
         "INDICATOR_IMPORT": "Indicator - Import",
         "CROSS_HOSPITAL_ACCESS": "Security - Cross-Hospital Access Attempt",
-        "ACCOUNT_DELETION": "Account - Permanent Deletion (GDPR)"
+        "ACCOUNT_DELETION": "Account - Permanent Deletion (GDPR)",
     }
-    
+
     @staticmethod
     async def log_event(
         db: Client,
@@ -34,11 +35,11 @@ class AuditLogger:
         hospital_id: Optional[str],
         details: Optional[Dict] = None,
         ip_address: Optional[str] = None,
-        user_agent: Optional[str] = None
+        user_agent: Optional[str] = None,
     ) -> None:
         """
         Log audit event
-        
+
         Args:
             db: Supabase client
             event_type: Event type key
@@ -49,11 +50,8 @@ class AuditLogger:
             user_agent: Client user agent
         """
         try:
-            event_description = AuditLogger.EVENT_TYPES.get(
-                event_type,
-                "Unknown Event"
-            )
-            
+            event_description = AuditLogger.EVENT_TYPES.get(event_type, "Unknown Event")
+
             audit_data = {
                 "event_type": event_type,
                 "event_description": event_description,
@@ -62,12 +60,12 @@ class AuditLogger:
                 "details": details or {},
                 "ip_address": ip_address,
                 "user_agent": user_agent,
-                "timestamp": datetime.utcnow().isoformat()
+                "timestamp": datetime.utcnow().isoformat(),
             }
-            
+
             # Log to database
             db.table("audit_logs").insert(audit_data).execute()
-            
+
             # Also log to application logger
             logger.info(
                 f"AUDIT: {event_description} | "
@@ -75,11 +73,11 @@ class AuditLogger:
                 f"Hospital: {hospital_id or 'N/A'} | "
                 f"IP: {ip_address or 'N/A'}"
             )
-        
+
         except Exception as e:
             # Don't fail the request if audit logging fails
             logger.error(f"Failed to log audit event: {str(e)}")
-    
+
     @staticmethod
     async def log_auth_success(
         db: Client,
@@ -88,7 +86,7 @@ class AuditLogger:
         email: str,
         role: str = "unknown",
         ip_address: Optional[str] = None,
-        user_agent: Optional[str] = None
+        user_agent: Optional[str] = None,
     ) -> None:
         """Log successful authentication"""
         await AuditLogger.log_event(
@@ -98,16 +96,16 @@ class AuditLogger:
             hospital_id=hospital_id,
             details={"email": email, "role": role},
             ip_address=ip_address,
-            user_agent=user_agent
+            user_agent=user_agent,
         )
-    
+
     @staticmethod
     async def log_auth_failure(
         db: Client,
         email: str,
         reason: str,
         ip_address: Optional[str] = None,
-        user_agent: Optional[str] = None
+        user_agent: Optional[str] = None,
     ) -> None:
         """Log failed authentication attempt"""
         await AuditLogger.log_event(
@@ -117,9 +115,9 @@ class AuditLogger:
             hospital_id=None,
             details={"email": email, "reason": reason},
             ip_address=ip_address,
-            user_agent=user_agent
+            user_agent=user_agent,
         )
-    
+
     @staticmethod
     async def log_authz_failure(
         db: Client,
@@ -127,7 +125,7 @@ class AuditLogger:
         hospital_id: str,
         resource: str,
         action: str,
-        ip_address: Optional[str] = None
+        ip_address: Optional[str] = None,
     ) -> None:
         """Log authorization failure"""
         await AuditLogger.log_event(
@@ -136,9 +134,9 @@ class AuditLogger:
             user_id=user_id,
             hospital_id=hospital_id,
             details={"resource": resource, "action": action},
-            ip_address=ip_address
+            ip_address=ip_address,
         )
-    
+
     @staticmethod
     async def log_file_upload(
         db: Client,
@@ -147,7 +145,7 @@ class AuditLogger:
         filename: str,
         file_type: str,
         file_size: int,
-        ip_address: Optional[str] = None
+        ip_address: Optional[str] = None,
     ) -> None:
         """Log file upload"""
         await AuditLogger.log_event(
@@ -155,14 +153,10 @@ class AuditLogger:
             event_type="FILE_UPLOAD",
             user_id=user_id,
             hospital_id=hospital_id,
-            details={
-                "filename": filename,
-                "file_type": file_type,
-                "file_size": file_size
-            },
-            ip_address=ip_address
+            details={"filename": filename, "file_type": file_type, "file_size": file_size},
+            ip_address=ip_address,
         )
-    
+
     @staticmethod
     async def log_indicator_import(
         db: Client,
@@ -170,7 +164,7 @@ class AuditLogger:
         hospital_id: str,
         success_count: int,
         error_count: int,
-        ip_address: Optional[str] = None
+        ip_address: Optional[str] = None,
     ) -> None:
         """Log indicator import"""
         await AuditLogger.log_event(
@@ -178,13 +172,10 @@ class AuditLogger:
             event_type="INDICATOR_IMPORT",
             user_id=user_id,
             hospital_id=hospital_id,
-            details={
-                "success_count": success_count,
-                "error_count": error_count
-            },
-            ip_address=ip_address
+            details={"success_count": success_count, "error_count": error_count},
+            ip_address=ip_address,
         )
-    
+
     @staticmethod
     async def log_cross_hospital_access(
         db: Client,
@@ -192,7 +183,7 @@ class AuditLogger:
         user_hospital_id: str,
         attempted_hospital_id: str,
         resource: str,
-        ip_address: Optional[str] = None
+        ip_address: Optional[str] = None,
     ) -> None:
         """Log cross-hospital access attempt"""
         await AuditLogger.log_event(
@@ -200,13 +191,10 @@ class AuditLogger:
             event_type="CROSS_HOSPITAL_ACCESS",
             user_id=user_id,
             hospital_id=user_hospital_id,
-            details={
-                "attempted_hospital_id": attempted_hospital_id,
-                "resource": resource
-            },
-            ip_address=ip_address
+            details={"attempted_hospital_id": attempted_hospital_id, "resource": resource},
+            ip_address=ip_address,
         )
-    
+
     @staticmethod
     async def log_account_deletion(
         db: Client,
@@ -216,7 +204,7 @@ class AuditLogger:
         test_attempts_deleted: int,
         doubts_deleted: int,
         doubts_anonymized: int,
-        ip_address: Optional[str] = None
+        ip_address: Optional[str] = None,
     ) -> None:
         """Log account deletion for GDPR compliance"""
         await AuditLogger.log_event(
@@ -229,9 +217,9 @@ class AuditLogger:
                 "test_attempts_deleted": test_attempts_deleted,
                 "doubts_deleted": doubts_deleted,
                 "doubts_anonymized": doubts_anonymized,
-                "deletion_timestamp": datetime.utcnow().isoformat()
+                "deletion_timestamp": datetime.utcnow().isoformat(),
             },
-            ip_address=ip_address
+            ip_address=ip_address,
         )
 
 

@@ -3,8 +3,8 @@
 import { useEffect, useState } from 'react';
 import { Users, Stethoscope, ShieldCheck, Star } from 'lucide-react';
 import { motion } from 'framer-motion';
-import { supabase, isSupabaseConfigured } from '@/lib/supabase';
 import { useAuth } from '@/lib/hooks/useAuth';
+import { API_URL } from '@/lib/config';
 
 interface Stats {
   total: number;
@@ -23,23 +23,20 @@ export function UserCard({ refreshKey = 0 }: UserCardProps) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    if (!user?.hospital_id || !isSupabaseConfigured()) return;
+    if (!user?.hospital_id) return;
 
-    Promise.resolve(
-      supabase
-        .from('profiles')
-        .select('role, is_focal_point')
-        .eq('hospital_id', user.hospital_id)
-        .is('deleted_at', null)
-    ).then(({ data }) => {
-      const rows = data || [];
-      setStats({
-        total: rows.length,
-        doctors: rows.filter(r => r.role === 'doctor').length,
-        managers: rows.filter(r => r.role === 'manager').length,
-        focalPoints: rows.filter(r => r.is_focal_point).length,
-      });
-    }).catch(() => {}).finally(() => setLoading(false));
+    fetch(`${API_URL}/api/admin/stats/users`, { credentials: 'include' })
+      .then(r => r.ok ? r.json() : Promise.reject(r))
+      .then((data: { total: number; doctors: number; managers: number; focal_points: number }) => {
+        setStats({
+          total: data.total,
+          doctors: data.doctors,
+          managers: data.managers,
+          focalPoints: data.focal_points,
+        });
+      })
+      .catch(() => {})
+      .finally(() => setLoading(false));
   }, [user?.hospital_id, refreshKey]);
 
   const cards = [

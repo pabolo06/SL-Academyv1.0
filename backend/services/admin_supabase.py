@@ -4,7 +4,8 @@ Only use inside routes protected by require_role('manager').
 Never expose this client to user-facing data queries.
 """
 
-from supabase import create_client, Client
+from supabase import Client, create_client
+
 from core.config import settings
 
 

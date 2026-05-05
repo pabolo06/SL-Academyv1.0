@@ -3,22 +3,27 @@ SL Academy Platform - Authentication Routes
 Handles user login, logout, and session management
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from models.auth import LoginRequest, LoginResponse, LogoutResponse, UserDataExport
-from utils.session import session_manager, get_current_user
-from utils.rate_limiter import check_login_rate_limit
-from utils.audit_logger import audit_logger, AuditLogger
-from core.database import get_db
-from core.config import settings
-from supabase import Client
-from datetime import datetime
-import logging
 import json
-import urllib.request
+import logging
 import urllib.error
 import urllib.parse
+import urllib.request
+from datetime import datetime
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from pydantic import BaseModel
+from supabase import Client
+
+from core.config import settings
+from core.database import get_db
+from models.auth import LoginRequest, LoginResponse, LogoutResponse, UserDataExport
+from utils.audit_logger import AuditLogger, audit_logger
+from utils.rate_limiter import check_login_rate_limit
+from utils.session import get_current_user, session_manager
 
 logger = logging.getLogger(__name__)
+
 
 def get_audit_logger():
     return audit_logger
@@ -34,7 +39,7 @@ async def _domain_login(
     db: Client,
     logger_service: AuditLogger,
     expected_role: str,
-    redirect_url: str
+    redirect_url: str,
 ) -> LoginResponse:
     """
     Internal helper that performs domain-specific login with role validation.
@@ -50,7 +55,7 @@ async def _domain_login(
     if not credentials.accept_terms:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="You must accept the terms of service and privacy policy"
+            detail="You must accept the terms of service and privacy policy",
         )
 
     # Authenticate via Supabase Auth REST API directly (avoids supabase-py
@@ -82,15 +87,19 @@ async def _domain_login(
             email=credentials.email,
             reason=msg,
             ip_address=request.client.host if request.client else "unknown",
-            user_agent=request.headers.get("user-agent", "unknown")
+            user_agent=request.headers.get("user-agent", "unknown"),
         )
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password"
+        )
 
     user_id = auth_data.get("user", {}).get("id")
     user_email = auth_data.get("user", {}).get("email") or credentials.email
     access_token = auth_data.get("access_token", "")
     if not user_id:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password"
+        )
 
     # Fetch profile via Supabase REST API using the user's own access token.
     # This avoids supabase-py passing the legacy anon key (now disabled).
@@ -114,25 +123,27 @@ async def _domain_login(
             profiles = json.loads(resp.read().decode())
     except Exception as e:
         logger.error(f"Profile fetch error: {e}")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Error fetching user profile")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Error fetching user profile"
+        )
 
     if not profiles:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User profile not found")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="User profile not found"
+        )
 
     profile = profiles[0]
 
     # Domain validation — reject if role does not match the expected domain role
     if profile["role"] != expected_role:
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Access denied for this login domain"
+            status_code=status.HTTP_403_FORBIDDEN, detail="Access denied for this login domain"
         )
 
     # Update consent timestamp if not already set via REST PATCH
     if not profile.get("consent_timestamp"):
         patch_url = (
-            f"{settings.supabase_url}/rest/v1/profiles"
-            f"?id=eq.{urllib.parse.quote(user_id)}"
+            f"{settings.supabase_url}/rest/v1/profiles" f"?id=eq.{urllib.parse.quote(user_id)}"
         )
         patch_data = json.dumps({"consent_timestamp": datetime.utcnow().isoformat()}).encode()
         patch_req = urllib.request.Request(
@@ -175,7 +186,7 @@ async def _domain_login(
         email=user_email,
         role=profile["role"],
         ip_address=request.client.host if request.client else "unknown",
-        user_agent=request.headers.get("user-agent", "unknown")
+        user_agent=request.headers.get("user-agent", "unknown"),
     )
     logger.info(f"User logged in: {user_email} (role: {profile['role']}, domain: {expected_role})")
 
@@ -189,7 +200,7 @@ async def _domain_login(
             "hospital_id": str(profile["hospital_id"]),
             "hospital_name": hospital_name,
         },
-        redirect_url=redirect_url
+        redirect_url=redirect_url,
     )
 
 
@@ -199,7 +210,7 @@ async def login_medico(
     response: Response,
     credentials: LoginRequest,
     db: Client = Depends(get_db),
-    logger_service: AuditLogger = Depends(get_audit_logger)
+    logger_service: AuditLogger = Depends(get_audit_logger),
 ):
     """
     Authenticate a doctor user via the doctor domain.
@@ -220,7 +231,7 @@ async def login_medico(
             db=db,
             logger_service=logger_service,
             expected_role="doctor",
-            redirect_url=settings.doctor_frontend_url
+            redirect_url=settings.doctor_frontend_url,
         )
     except HTTPException:
         raise
@@ -228,7 +239,7 @@ async def login_medico(
         logger.error(f"Login medico error: {str(e)}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="An error occurred during login"
+            detail="An error occurred during login",
         )
 
 
@@ -238,7 +249,7 @@ async def login_gestor(
     response: Response,
     credentials: LoginRequest,
     db: Client = Depends(get_db),
-    logger_service: AuditLogger = Depends(get_audit_logger)
+    logger_service: AuditLogger = Depends(get_audit_logger),
 ):
     """
     Authenticate a manager user via the gestor domain.
@@ -259,7 +270,7 @@ async def login_gestor(
             db=db,
             logger_service=logger_service,
             expected_role="manager",
-            redirect_url=settings.manager_frontend_url
+            redirect_url=settings.manager_frontend_url,
         )
     except HTTPException:
         raise
@@ -267,7 +278,7 @@ async def login_gestor(
         logger.error(f"Login gestor error: {str(e)}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="An error occurred during login"
+            detail="An error occurred during login",
         )
 
 
@@ -277,7 +288,7 @@ async def login(
     response: Response,
     credentials: LoginRequest,
     db: Client = Depends(get_db),
-    logger_service: AuditLogger = Depends(get_audit_logger)
+    logger_service: AuditLogger = Depends(get_audit_logger),
 ):
     """
     Authenticate user and create session.
@@ -311,8 +322,7 @@ async def login(
                 raise
         # If no role matched, credentials are invalid or role is unknown
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid email or password"
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password"
         )
     except HTTPException:
         raise
@@ -320,36 +330,43 @@ async def login(
         logger.error(f"Login error: {str(e)}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="An error occurred during login"
+            detail="An error occurred during login",
         )
 
 
+@router.post("/refresh")
+async def refresh_session_endpoint(request: Request, response: Response):
+    """
+    Extend session lifetime (sliding window).
+    Called periodically by the frontend to keep active sessions alive.
+    Returns 401 if the session has already expired or does not exist.
+    """
+    ok = session_manager.refresh_session(request, response)
+    if not ok:
+        raise HTTPException(status_code=401, detail="Session expired or not found")
+    return {"ok": True}
+
+
 @router.post("/logout", response_model=LogoutResponse)
-async def logout(
-    response: Response,
-    current_user: dict = Depends(get_current_user)
-):
+async def logout(response: Response, current_user: dict = Depends(get_current_user)):
     """
     Logout user and destroy session
-    
+
     Requires valid session cookie
     """
     try:
         # Destroy session cookie
         session_manager.destroy_session(response)
-        
+
         logger.info(f"User logged out: {current_user['email']}")
-        
-        return LogoutResponse(
-            success=True,
-            message="Logout successful"
-        )
-    
+
+        return LogoutResponse(success=True, message="Logout successful")
+
     except Exception as e:
         logger.error(f"Logout error: {str(e)}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="An error occurred during logout"
+            detail="An error occurred during logout",
         )
 
 
@@ -362,7 +379,7 @@ async def get_current_user_info(
 ):
     """
     Get current authenticated user information
-    
+
     Requires valid session cookie
     Automatically refreshes session on activity
     Cached for 15 minutes
@@ -388,16 +405,37 @@ async def get_current_user_info(
     }
 
 
+class UpdateProfileBody(BaseModel):
+    display_name: Optional[str] = None
+
+
+@router.patch("/profile")
+async def update_profile(
+    body: UpdateProfileBody,
+    current_user: dict = Depends(get_current_user),
+    db: Client = Depends(get_db),
+):
+    """
+    Update the authenticated user's own profile fields.
+    Currently supports: display_name.
+    """
+    updates = {k: v for k, v in body.model_dump().items() if v is not None}
+    if not updates:
+        return {"ok": True}
+    db.table("profiles").update(updates).eq("id", current_user["user_id"]).execute()
+    return {"ok": True}
+
+
 @router.delete("/me")
 async def delete_user_account(
     response: Response,
     current_user: dict = Depends(get_current_user),
     db: Client = Depends(get_db),
-    logger_service: AuditLogger = Depends(get_audit_logger)
+    logger_service: AuditLogger = Depends(get_audit_logger),
 ):
     """
     Permanently delete user account and all personal data (GDPR Right to be Forgotten)
-    
+
     This endpoint:
     - Permanently deletes user profile
     - Deletes all test attempts
@@ -405,9 +443,9 @@ async def delete_user_account(
     - Anonymizes doubts answered by the user (sets answered_by to NULL)
     - Deletes the auth user account
     - Destroys the session
-    
+
     This action is IRREVERSIBLE.
-    
+
     Requires valid session cookie
     """
     try:
@@ -426,11 +464,13 @@ async def delete_user_account(
             logger.error(f"Failed to delete auth user {user_id}: {str(auth_error)}")
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Could not delete authentication account. Please contact support."
+                detail="Could not delete authentication account. Please contact support.",
             )
 
         # 2. Delete all test attempts
-        test_attempts_response = db.table("test_attempts").delete().eq("profile_id", user_id).execute()
+        test_attempts_response = (
+            db.table("test_attempts").delete().eq("profile_id", user_id).execute()
+        )
         test_attempts_count = len(test_attempts_response.data) if test_attempts_response.data else 0
         logger.info(f"Deleted {test_attempts_count} test attempts for user {user_id}")
 
@@ -440,10 +480,12 @@ async def delete_user_account(
         logger.info(f"Deleted {doubts_count} doubts for user {user_id}")
 
         # 4. Anonymize doubts answered by the user (set answered_by to NULL)
-        answered_doubts_response = db.table("doubts").update({
-            "answered_by": None
-        }).eq("answered_by", user_id).execute()
-        answered_doubts_count = len(answered_doubts_response.data) if answered_doubts_response.data else 0
+        answered_doubts_response = (
+            db.table("doubts").update({"answered_by": None}).eq("answered_by", user_id).execute()
+        )
+        answered_doubts_count = (
+            len(answered_doubts_response.data) if answered_doubts_response.data else 0
+        )
         logger.info(f"Anonymized {answered_doubts_count} doubts answered by user {user_id}")
 
         # 5. Delete user profile (cascades FK children)
@@ -462,175 +504,207 @@ async def delete_user_account(
             hospital_id=current_user["hospital_id"],
             test_attempts_deleted=test_attempts_count,
             doubts_deleted=doubts_count,
-            doubts_anonymized=answered_doubts_count
+            doubts_anonymized=answered_doubts_count,
         )
-        
+
         logger.info(f"Account deletion completed for user: {email} (ID: {user_id})")
-        
+
         return {
             "success": True,
             "message": "Account and all personal data have been permanently deleted",
             "deleted": {
                 "test_attempts": test_attempts_count,
                 "doubts": doubts_count,
-                "doubts_anonymized": answered_doubts_count
-            }
+                "doubts_anonymized": answered_doubts_count,
+            },
         }
-    
+
     except HTTPException:
         raise
     except Exception as e:
         logger.error(f"Account deletion error: {str(e)}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="An error occurred during account deletion"
+            detail="An error occurred during account deletion",
         )
 
 
 @router.get("/me/export", response_model=UserDataExport)
 async def export_user_data(
-    current_user: dict = Depends(get_current_user),
-    db: Client = Depends(get_db)
+    current_user: dict = Depends(get_current_user), db: Client = Depends(get_db)
 ):
     """
     Export all user's personal data for GDPR compliance
-    
+
     Returns comprehensive JSON with:
     - User profile data
     - All test attempts with scores
     - All doubts submitted
     - Video watch history (inferred from test attempts)
-    
+
     Requires valid session cookie
     """
     try:
         user_id = current_user["user_id"]
-        
+
         # 1. Get user profile data
-        profile_response = db.table("profiles").select(
-            "id, hospital_id, full_name, role, is_focal_point, consent_timestamp, created_at, hospitals(name)"
-        ).eq("id", user_id).is_("deleted_at", "null").single().execute()
-        
+        profile_response = (
+            db.table("profiles")
+            .select(
+                "id, hospital_id, full_name, role, is_focal_point, consent_timestamp, created_at, hospitals(name)"
+            )
+            .eq("id", user_id)
+            .is_("deleted_at", "null")
+            .single()
+            .execute()
+        )
+
         if not profile_response.data:
             raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="User profile not found"
+                status_code=status.HTTP_404_NOT_FOUND, detail="User profile not found"
             )
-        
+
         profile_data = profile_response.data
-        
+
         # 2. Get all test attempts with lesson details
-        test_attempts_response = db.table("test_attempts").select(
-            """
+        test_attempts_response = (
+            db.table("test_attempts")
+            .select(
+                """
             id, lesson_id, type, score, answers, started_at, completed_at,
             lessons(id, title, track_id, tracks(id, title))
             """
-        ).eq("profile_id", user_id).order("completed_at", desc=True).execute()
-        
+            )
+            .eq("profile_id", user_id)
+            .order("completed_at", desc=True)
+            .execute()
+        )
+
         test_attempts = []
         for attempt in test_attempts_response.data:
-            test_attempts.append({
-                "id": str(attempt["id"]),
-                "lesson_id": str(attempt["lesson_id"]),
-                "lesson_title": attempt["lessons"]["title"] if attempt.get("lessons") else None,
-                "track_title": attempt["lessons"]["tracks"]["title"] if attempt.get("lessons") and attempt["lessons"].get("tracks") else None,
-                "type": attempt["type"],
-                "score": float(attempt["score"]),
-                "answers": attempt["answers"],
-                "started_at": attempt["started_at"],
-                "completed_at": attempt["completed_at"]
-            })
-        
+            test_attempts.append(
+                {
+                    "id": str(attempt["id"]),
+                    "lesson_id": str(attempt["lesson_id"]),
+                    "lesson_title": attempt["lessons"]["title"] if attempt.get("lessons") else None,
+                    "track_title": attempt["lessons"]["tracks"]["title"]
+                    if attempt.get("lessons") and attempt["lessons"].get("tracks")
+                    else None,
+                    "type": attempt["type"],
+                    "score": float(attempt["score"]),
+                    "answers": attempt["answers"],
+                    "started_at": attempt["started_at"],
+                    "completed_at": attempt["completed_at"],
+                }
+            )
+
         # 3. Get all doubts submitted by the user
-        doubts_response = db.table("doubts").select(
-            """
+        doubts_response = (
+            db.table("doubts")
+            .select(
+                """
             id, lesson_id, text, image_url, status, answer, answered_by, 
             ai_summary, created_at,
             lessons(id, title)
             """
-        ).eq("profile_id", user_id).is_("deleted_at", "null").order("created_at", desc=True).execute()
-        
+            )
+            .eq("profile_id", user_id)
+            .is_("deleted_at", "null")
+            .order("created_at", desc=True)
+            .execute()
+        )
+
         doubts = []
         for doubt in doubts_response.data:
-            doubts.append({
-                "id": str(doubt["id"]),
-                "lesson_id": str(doubt["lesson_id"]),
-                "lesson_title": doubt["lessons"]["title"] if doubt.get("lessons") else None,
-                "text": doubt["text"],
-                "image_url": doubt.get("image_url"),
-                "status": doubt["status"],
-                "answer": doubt.get("answer"),
-                "answered_by": str(doubt["answered_by"]) if doubt.get("answered_by") else None,
-                "ai_summary": doubt.get("ai_summary"),
-                "created_at": doubt["created_at"]
-            })
-        
+            doubts.append(
+                {
+                    "id": str(doubt["id"]),
+                    "lesson_id": str(doubt["lesson_id"]),
+                    "lesson_title": doubt["lessons"]["title"] if doubt.get("lessons") else None,
+                    "text": doubt["text"],
+                    "image_url": doubt.get("image_url"),
+                    "status": doubt["status"],
+                    "answer": doubt.get("answer"),
+                    "answered_by": str(doubt["answered_by"]) if doubt.get("answered_by") else None,
+                    "ai_summary": doubt.get("ai_summary"),
+                    "created_at": doubt["created_at"],
+                }
+            )
+
         # 4. Build video watch history from test attempts
         # Users watch videos between pre-test and post-test
         video_history = []
         lessons_watched = {}
-        
+
         for attempt in test_attempts_response.data:
             lesson_id = str(attempt["lesson_id"])
             if lesson_id not in lessons_watched:
                 lessons_watched[lesson_id] = {
                     "lesson_id": lesson_id,
                     "lesson_title": attempt["lessons"]["title"] if attempt.get("lessons") else None,
-                    "track_title": attempt["lessons"]["tracks"]["title"] if attempt.get("lessons") and attempt["lessons"].get("tracks") else None,
+                    "track_title": attempt["lessons"]["tracks"]["title"]
+                    if attempt.get("lessons") and attempt["lessons"].get("tracks")
+                    else None,
                     "pre_test_completed": None,
                     "post_test_completed": None,
-                    "video_watched": False
+                    "video_watched": False,
                 }
-            
+
             if attempt["type"] == "pre":
                 lessons_watched[lesson_id]["pre_test_completed"] = attempt["completed_at"]
             elif attempt["type"] == "post":
                 lessons_watched[lesson_id]["post_test_completed"] = attempt["completed_at"]
                 # If post-test is completed, video was watched
                 lessons_watched[lesson_id]["video_watched"] = True
-        
+
         # Convert to list
         for lesson_data in lessons_watched.values():
             if lesson_data["video_watched"]:
-                video_history.append({
-                    "lesson_id": lesson_data["lesson_id"],
-                    "lesson_title": lesson_data["lesson_title"],
-                    "track_title": lesson_data["track_title"],
-                    "pre_test_completed_at": lesson_data["pre_test_completed"],
-                    "post_test_completed_at": lesson_data["post_test_completed"],
-                    "inferred_watch_date": lesson_data["post_test_completed"]
-                })
-        
+                video_history.append(
+                    {
+                        "lesson_id": lesson_data["lesson_id"],
+                        "lesson_title": lesson_data["lesson_title"],
+                        "track_title": lesson_data["track_title"],
+                        "pre_test_completed_at": lesson_data["pre_test_completed"],
+                        "post_test_completed_at": lesson_data["post_test_completed"],
+                        "inferred_watch_date": lesson_data["post_test_completed"],
+                    }
+                )
+
         # Sort video history by watch date
         video_history.sort(key=lambda x: x["inferred_watch_date"] or "", reverse=True)
-        
+
         # 5. Build export response
         export_data = UserDataExport(
             profile={
                 "id": str(profile_data["id"]),
                 "hospital_id": str(profile_data["hospital_id"]),
-                "hospital_name": profile_data["hospitals"]["name"] if profile_data.get("hospitals") else None,
+                "hospital_name": profile_data["hospitals"]["name"]
+                if profile_data.get("hospitals")
+                else None,
                 "full_name": profile_data["full_name"],
                 "role": profile_data["role"],
                 "is_focal_point": profile_data["is_focal_point"],
                 "consent_timestamp": profile_data.get("consent_timestamp"),
-                "created_at": profile_data["created_at"]
+                "created_at": profile_data["created_at"],
             },
             test_attempts=test_attempts,
             doubts=doubts,
             video_history=video_history,
-            export_date=datetime.utcnow()
+            export_date=datetime.utcnow(),
         )
-        
-        logger.info(f"User data exported: {current_user['email']} ({len(test_attempts)} test attempts, {len(doubts)} doubts, {len(video_history)} videos watched)")
-        
+
+        logger.info(
+            f"User data exported: {current_user['email']} ({len(test_attempts)} test attempts, {len(doubts)} doubts, {len(video_history)} videos watched)"
+        )
+
         return export_data
-    
+
     except HTTPException:
         raise
     except Exception as e:
         logger.error(f"Data export error: {str(e)}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="An error occurred during data export"
+            detail="An error occurred during data export",
         )

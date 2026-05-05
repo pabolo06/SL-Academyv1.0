@@ -1,33 +1,41 @@
 """
-SL Academy Platform - AI Rostering Routes (Phase 3)
-Conversational shift management with function calling + human approval flow.
+SL Academy Platform - Rostering Routes (Sprint 0)
+Structured deterministic shift management — NO AI, NO function calling.
 
 Endpoints:
-  POST /api/rostering/chat              — send message to the AI rostering assistant
+  GET  /api/rostering/schedule          — fetch doctor schedule
+  GET  /api/rostering/available-doctors — list available doctors for a shift
+  POST /api/rostering/swaps             — create a swap request
   GET  /api/rostering/swaps             — list swap requests (doctor: own; manager: all)
   PATCH /api/rostering/swaps/{id}/approve — manager approves a swap (executes the slot transfer)
   PATCH /api/rostering/swaps/{id}/reject  — manager rejects a swap
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, Field
+import logging
+from datetime import datetime
 from typing import Any, Dict, List, Optional
 from uuid import UUID
-from datetime import datetime
 
-from utils.session import get_current_user
-from middleware.auth import require_role
-from core.config import settings
-from core.database import get_db
-from utils.rate_limiter import rate_limiter
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
+from pydantic import BaseModel
 from supabase import Client
-import logging
+
+from core.config import settings
+from core.database import Database, get_db
+from middleware.auth import require_role
+from services.idempotency_service import idempotency_service
+from utils.rate_limiter import (
+    check_swap_approve_rate_limit,
+    check_swap_request_rate_limit,
+)
+from utils.session import get_current_user
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/rostering", tags=["rostering"])
 
 
 # ── Priority helper ────────────────────────────────────────────────────────────
+
 
 def _compute_has_priority(user_id: str, hospital_id: str, db: Client) -> bool:
     """
@@ -40,10 +48,7 @@ def _compute_has_priority(user_id: str, hospital_id: str, db: Client) -> bool:
     # Check 1: average test score above threshold
     try:
         attempts_resp = (
-            db.table("test_attempts")
-            .select("score")
-            .eq("user_id", user_id)
-            .execute()
+            db.table("test_attempts").select("score").eq("profile_id", user_id).execute()
         )
         attempts = attempts_resp.data or []
         if attempts:
@@ -80,7 +85,7 @@ def _compute_has_priority(user_id: str, hospital_id: str, db: Client) -> bool:
         completed_resp = (
             db.table("test_attempts")
             .select("lesson_id")
-            .eq("user_id", user_id)
+            .eq("profile_id", user_id)
             .gte("score", settings.scoring_pass_threshold)
             .execute()
         )
@@ -94,24 +99,6 @@ def _compute_has_priority(user_id: str, hospital_id: str, db: Client) -> bool:
 
 
 # ── Pydantic models ────────────────────────────────────────────────────────────
-
-class ChatMessage(BaseModel):
-    role: str = Field(..., description="'user' or 'assistant'")
-    content: str
-
-
-class ChatRequest(BaseModel):
-    messages: List[ChatMessage] = Field(
-        ...,
-        min_length=1,
-        description="Conversation history. Last message must be role='user'.",
-    )
-
-
-class ChatResponse(BaseModel):
-    reply: str
-    tool_calls_made: List[str]
-    swap_created: bool
 
 
 class SwapRequestResponse(BaseModel):
@@ -127,100 +114,75 @@ class SwapRequestResponse(BaseModel):
     created_at: datetime
 
 
-class TaskAccepted(BaseModel):
-    task_id: str
-    status: str = "PENDING"
-    message: str = "Task queued for background processing."
-
-
-class TaskStatusResponse(BaseModel):
-    task_id: str
-    status: str
-    result: Optional[dict] = None
-    error: Optional[str] = None
+class CreateSwapRequest(BaseModel):
+    slot_id: UUID
+    target_doctor_id: UUID
+    reason: Optional[str] = None
 
 
 # ── Routes ─────────────────────────────────────────────────────────────────────
 
-@router.post(
-    "/chat",
-    response_model=TaskAccepted,
-    status_code=status.HTTP_202_ACCEPTED,
-)
-async def rostering_chat(
-    body: ChatRequest,
+
+@router.get("/schedule")
+async def get_doctor_schedule(
+    doctor_id: Optional[str] = Query(None),
+    start_date: str = Query(..., description="YYYY-MM-DD"),
+    end_date: str = Query(..., description="YYYY-MM-DD"),
     current_user: dict = Depends(get_current_user),
-):
+) -> List[Dict[str, Any]]:
     """
-    Queue a rostering chat turn for background processing (async, 202 Accepted).
-
-    The AI worker will run the function-calling loop (up to 5 iterations) and
-    produce a natural-language reply plus any swap requests created.
-
-    Poll the result via GET /api/rostering/tasks/{task_id}.
-
-    Rate limited to 20 messages per hour per user.
-    Returns safe fallback if OPENAI_API_KEY is not configured.
+    Fetch scheduled shifts for a doctor between two dates.
+    Doctors can only query their own schedule; managers can query any doctor.
     """
-    is_allowed, retry_after = await rate_limiter.check_rate_limit(
-        identifier=f"rostering:{current_user['user_id']}",
-        max_requests=20,
-        window_seconds=3600,
-    )
-    if not is_allowed:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Limite de mensagens atingido. Tente novamente mais tarde.",
-            headers={"Retry-After": str(retry_after)},
-        )
+    if not doctor_id:
+        doctor_id = current_user["user_id"]
+    if current_user["role"] == "doctor" and doctor_id != current_user["user_id"]:
+        raise HTTPException(status_code=403, detail="Access denied")
+    from services.rostering_service import RosteringService
 
-    from tasks.ai_tasks import rostering_chat_task
-
-    task = rostering_chat_task.delay(
-        [m.model_dump() for m in body.messages],
-        current_user["hospital_id"],
-        current_user["user_id"],
-    )
-    logger.info(
-        f"Queued rostering chat task {task.id} for hospital {current_user['hospital_id']} "
-        f"(user: {current_user['user_id']})"
-    )
-    return TaskAccepted(task_id=task.id)
+    service = RosteringService(hospital_id=current_user["hospital_id"])
+    return await service.get_doctor_schedule(doctor_id, start_date, end_date)
 
 
-@router.get("/tasks/{task_id}", response_model=TaskStatusResponse)
-async def get_rostering_task_status(
-    task_id: str,
+@router.get("/available-doctors")
+async def get_available_doctors(
+    slot_date: str = Query(..., description="YYYY-MM-DD"),
+    shift: str = Query(..., description="morning|afternoon|night"),
     current_user: dict = Depends(get_current_user),
-):
+) -> List[Dict[str, Any]]:
     """
-    Poll the status of a background rostering task.
-
-    Possible statuses:
-    - PENDING:    Task is waiting in the queue
-    - PROCESSING: Task is actively running (function-calling loop in progress)
-    - SUCCESS:    Task completed — ChatResponse payload in 'result' field
-    - FAILURE:    Task failed — error message in 'error' field
-    - RETRY:      Task is being retried after transient error
+    List active doctors in the hospital who are free for a given date and shift.
+    Applies credential filtering when the schedule has a required track.
     """
-    from celery.result import AsyncResult
-    from core.celery_app import celery_app
+    if shift not in ["morning", "afternoon", "night"]:
+        raise HTTPException(status_code=400, detail="Invalid shift")
+    from services.rostering_service import RosteringService
 
-    result = AsyncResult(task_id, app=celery_app)
-    response = TaskStatusResponse(task_id=task_id, status=result.status)
+    service = RosteringService(hospital_id=current_user["hospital_id"])
+    return await service.get_available_doctors(slot_date, shift)
 
-    if result.ready():
-        if result.successful():
-            response.result = result.result
-        else:
-            try:
-                response.error = str(result.result)
-            except Exception:
-                response.error = "Unknown error occurred."
-    elif result.status == "PROCESSING":
-        response.result = result.info if isinstance(result.info, dict) else None
 
-    return response
+@router.post("/swaps")
+async def create_swap_request(
+    body: CreateSwapRequest,
+    current_user: dict = Depends(get_current_user),
+    _rl: None = Depends(check_swap_request_rate_limit),
+) -> Dict[str, Any]:
+    """
+    Create a pending shift swap request. Requires manager approval to take effect.
+    """
+    from services.rostering_service import RosteringService
+
+    service = RosteringService(hospital_id=current_user["hospital_id"])
+    result = await service.request_shift_swap(
+        requester_id=current_user["user_id"],
+        slot_id=str(body.slot_id),
+        target_doctor_id=str(body.target_doctor_id),
+        reason=body.reason,
+    )
+    if "error" in result:
+        raise HTTPException(status_code=400, detail=result["error"])
+    return result
 
 
 @router.get("/swaps", response_model=List[Dict[str, Any]])
@@ -228,22 +190,21 @@ async def list_swap_requests(
     swap_status: Optional[str] = Query(None, alias="status"),
     current_user: dict = Depends(get_current_user),
     db: Client = Depends(get_db),
-):
+) -> List[Dict[str, Any]]:
     """
     List shift swap requests.
     - Doctors see only their own requests (requester or target).
     - Managers see all requests for the hospital.
     Each row includes `has_priority` flag computed from the requester's engagement stats.
     """
-    query = db.table("shift_swap_requests").select("*").eq(
-        "hospital_id", current_user["hospital_id"]
+    query = (
+        db.table("shift_swap_requests").select("*").eq("hospital_id", current_user["hospital_id"])
     )
 
     if current_user["role"] == "doctor":
         # RLS already filters, but be explicit for clarity
         query = query.or_(
-            f"requester_id.eq.{current_user['user_id']},"
-            f"target_id.eq.{current_user['user_id']}"
+            f"requester_id.eq.{current_user['user_id']}," f"target_id.eq.{current_user['user_id']}"
         )
 
     if swap_status and swap_status != "all":
@@ -266,9 +227,11 @@ async def list_swap_requests(
 @router.patch("/swaps/{swap_id}/approve")
 async def approve_swap(
     swap_id: UUID,
+    idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key"),
     current_user: dict = Depends(get_current_user),
     db: Client = Depends(get_db),
-):
+    _rl: None = Depends(check_swap_approve_rate_limit),
+) -> Dict[str, Any]:
     """
     Approve a swap request and execute the slot transfer.
 
@@ -280,10 +243,17 @@ async def approve_swap(
     Execution:
     1. Marks the request as approved
     2. Updates schedule_slots.doctor_id to the target doctor
+
+    Idempotency:
+    - Supply an `Idempotency-Key` header to safely retry without double-applying the swap.
     """
-    swap_resp = db.table("shift_swap_requests").select(
-        "id, status, slot_id, target_id, requester_id, hospital_id"
-    ).eq("id", str(swap_id)).single().execute()
+    swap_resp = (
+        db.table("shift_swap_requests")
+        .select("id, status, slot_id, target_id, requester_id, hospital_id")
+        .eq("id", str(swap_id))
+        .single()
+        .execute()
+    )
 
     if not swap_resp.data:
         raise HTTPException(status_code=404, detail="Swap request not found")
@@ -311,24 +281,35 @@ async def approve_swap(
             detail=f"Swap request is already '{swap['status']}'.",
         )
 
-    # Execute the slot transfer
-    db.table("schedule_slots").update({
-        "doctor_id": swap["target_id"]
-    }).eq("id", swap["slot_id"]).execute()
+    def do_approve():
+        # Execute the slot transfer.
+        # Priority-doctor auto-approve path must bypass RLS (UPDATE policy is manager-only),
+        # so we use the service-key client. Manager path can also use it safely.
+        write_db = db if is_manager else Database.get_client()
 
-    # Mark as approved
-    db.table("shift_swap_requests").update({
-        "status":      "approved",
-        "reviewed_by": current_user["user_id"],
-        "reviewed_at": datetime.utcnow().isoformat(),
-    }).eq("id", str(swap_id)).execute()
+        write_db.table("schedule_slots").update({"doctor_id": swap["target_id"]}).eq(
+            "id", swap["slot_id"]
+        ).execute()
 
-    auto = not is_manager and has_priority
-    logger.info(
-        f"Swap {swap_id} {'auto-approved (priority doctor)' if auto else 'approved by manager'} "
-        f"{current_user['user_id']} — slot {swap['slot_id']} transferred to {swap['target_id']}"
+        # Mark as approved
+        write_db.table("shift_swap_requests").update(
+            {
+                "status": "approved",
+                "reviewed_by": current_user["user_id"],
+                "reviewed_at": datetime.utcnow().isoformat(),
+            }
+        ).eq("id", str(swap_id)).execute()
+
+        auto = not is_manager and has_priority
+        logger.info(
+            f"Swap {swap_id} {'auto-approved (priority doctor)' if auto else 'approved by manager'} "
+            f"{current_user['user_id']} — slot {swap['slot_id']} transferred to {swap['target_id']}"
+        )
+        return {"swap_id": str(swap_id), "status": "approved", "auto_approved": auto}
+
+    return idempotency_service.check_and_execute(
+        idempotency_key, f"approve_swap:{swap_id}", do_approve
     )
-    return {"swap_id": str(swap_id), "status": "approved", "auto_approved": auto}
 
 
 @router.patch("/swaps/{swap_id}/reject")
@@ -336,13 +317,17 @@ async def reject_swap(
     swap_id: UUID,
     current_user: dict = Depends(require_role("manager")),
     db: Client = Depends(get_db),
-):
+) -> Dict[str, Any]:
     """
     Reject a swap request (manager only). Slot remains unchanged.
     """
-    swap_resp = db.table("shift_swap_requests").select(
-        "id, status, hospital_id"
-    ).eq("id", str(swap_id)).single().execute()
+    swap_resp = (
+        db.table("shift_swap_requests")
+        .select("id, status, hospital_id")
+        .eq("id", str(swap_id))
+        .single()
+        .execute()
+    )
 
     if not swap_resp.data:
         raise HTTPException(status_code=404, detail="Swap request not found")
@@ -356,11 +341,80 @@ async def reject_swap(
             detail=f"Swap request is already '{swap['status']}'.",
         )
 
-    db.table("shift_swap_requests").update({
-        "status":      "rejected",
-        "reviewed_by": current_user["user_id"],
-        "reviewed_at": datetime.utcnow().isoformat(),
-    }).eq("id", str(swap_id)).execute()
+    db.table("shift_swap_requests").update(
+        {
+            "status": "rejected",
+            "reviewed_by": current_user["user_id"],
+            "reviewed_at": datetime.utcnow().isoformat(),
+        }
+    ).eq("id", str(swap_id)).execute()
 
     logger.info(f"Swap {swap_id} rejected by manager {current_user['user_id']}")
     return {"swap_id": str(swap_id), "status": "rejected"}
+
+
+# ── Rostering AI Chat ──────────────────────────────────────────────────────────
+
+
+class RosteringChatMessage(BaseModel):
+    role: str  # "user" | "assistant"
+    content: str
+
+
+class RosteringChatRequest(BaseModel):
+    messages: List[RosteringChatMessage]
+
+
+class RosteringChatResponse(BaseModel):
+    reply: str
+    tool_calls_made: List[str] = []
+    swap_created: bool = False
+
+
+@router.post("/chat", response_model=RosteringChatResponse)
+async def rostering_chat(
+    body: RosteringChatRequest,
+    _current_user: dict = Depends(get_current_user),
+) -> RosteringChatResponse:
+    """
+    AI assistant for shift-related questions. Uses Groq to answer queries about
+    schedules, swaps, and rostering policies. Read-only — does not create swaps.
+    """
+    from core.config import settings
+
+    system_prompt = (
+        "You are a helpful shift management assistant for healthcare professionals. "
+        "You help doctors understand their schedules, swap policies, and rostering rules. "
+        "Be concise and professional. Answer in the same language the user writes in."
+    )
+
+    if not settings.groq_api_key:
+        return RosteringChatResponse(
+            reply="Assistente de escala temporariamente indisponível.",
+            tool_calls_made=[],
+            swap_created=False,
+        )
+
+    try:
+        from groq import AsyncGroq
+
+        client = AsyncGroq(api_key=settings.groq_api_key)
+        messages = [{"role": "system", "content": system_prompt}]
+        for msg in body.messages:
+            messages.append({"role": msg.role, "content": msg.content})
+
+        response = await client.chat.completions.create(
+            model=settings.ai_model,
+            temperature=0.4,
+            max_tokens=512,
+            messages=messages,
+        )
+        reply = response.choices[0].message.content or ""
+        return RosteringChatResponse(reply=reply, tool_calls_made=[], swap_created=False)
+    except Exception as e:
+        logger.error(f"Rostering chat error: {e}")
+        return RosteringChatResponse(
+            reply="Erro ao processar sua mensagem. Tente novamente.",
+            tool_calls_made=[],
+            swap_created=False,
+        )
