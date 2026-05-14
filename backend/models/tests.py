@@ -78,7 +78,7 @@ class TestAttemptCreate(BaseModel):
 
     lesson_id: UUID
     type: QuestionType
-    answers: List[TestAttemptAnswer] = Field(..., min_items=1)
+    answers: List[TestAttemptAnswer] = Field(default_factory=list)
 
     @validator("answers")
     def validate_unique_questions(cls, v):

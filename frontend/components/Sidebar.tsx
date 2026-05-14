@@ -19,7 +19,7 @@ export function Sidebar() {
     { name: 'Aprimoramento', href: '/tracks', icon: BookOpen },
     { name: 'Escala Cirúrgica', href: '/shifts', icon: Calendar },
     { name: 'Troca de Plantão', href: '/shifts/swap', icon: ArrowLeftRight },
-    { name: 'Casos Clínicos', href: '/doubts', icon: HelpCircle },
+    { name: 'Minhas Dúvidas', href: '/doubts', icon: HelpCircle },
     { name: 'Decisão CDSS', href: '/cdss', icon: Stethoscope },
   ];
 

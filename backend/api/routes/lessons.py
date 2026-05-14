@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from supabase import Client
 
 from core.cache import cached, invalidate_cache
-from core.database import get_db
+from core.database import Database, get_db
 from middleware.auth import require_role
 from models.tracks import Lesson, LessonCreate, LessonDetail, LessonUpdate
 from utils.session import get_current_user
@@ -397,13 +397,16 @@ async def submit_lesson_feedback(
     lesson_id: UUID,
     payload: FeedbackCreate,
     current_user: dict = Depends(get_current_user),
-    db: Client = Depends(get_db),
 ):
     """Submit or update a rating (1-5) and optional comment for a lesson."""
+    # Use service-role client: user_id is already validated by get_current_user,
+    # and the user JWT may have been issued by Iron Session without a valid
+    # auth.uid() context, which makes RLS-protected upserts return empty data.
+    admin_db = Database.get_client()
     try:
         # Upsert — if the user already rated this lesson, update it
         response = (
-            db.table("lesson_feedbacks")
+            admin_db.table("lesson_feedbacks")
             .upsert(
                 {
                     "lesson_id": str(lesson_id),
@@ -415,6 +418,7 @@ async def submit_lesson_feedback(
             )
             .execute()
         )
+        # admin_db bypasses RLS; user identity already validated by get_current_user
 
         if not response.data:
             raise HTTPException(

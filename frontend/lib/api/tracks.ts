@@ -1,4 +1,4 @@
-import { Track, Lesson, LessonDetail, Question, TestAttemptCreate, TestAttempt } from '@/types';
+import { Track, Lesson, LessonDetail, Question, QuestionAdmin, QuestionCreate, TestAttemptCreate, TestAttempt } from '@/types';
 import { fetchApi } from './client';
 
 export const trackApi = {
@@ -27,6 +27,22 @@ export const questionApi = {
     const params = type ? `?type=${type}` : '';
     return fetchApi<Question[]>(`/api/lessons/${lessonId}/questions${params}`);
   },
+  getByLessonAdmin: (lessonId: string, type?: 'pre' | 'post') => {
+    const params = type ? `?type=${type}` : '';
+    return fetchApi<QuestionAdmin[]>(`/api/lessons/${lessonId}/questions/admin${params}`);
+  },
+  create: (data: QuestionCreate) =>
+    fetchApi<QuestionAdmin>('/api/lessons/questions', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  update: (id: string, data: Partial<Omit<QuestionCreate, 'lesson_id'>>) =>
+    fetchApi<QuestionAdmin>(`/api/lessons/questions/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
+  delete: (id: string) =>
+    fetchApi<void>(`/api/lessons/questions/${id}`, { method: 'DELETE' }),
 };
 
 export const testAttemptApi = {
@@ -34,4 +50,6 @@ export const testAttemptApi = {
     fetchApi<TestAttempt>('/api/test-attempts', { method: 'POST', body: JSON.stringify(data) }),
   getByLesson: (lessonId: string) =>
     fetchApi<TestAttempt[]>(`/api/test-attempts/lessons/${lessonId}/attempts`),
+  getCompletedInTrack: (trackId: string) =>
+    fetchApi<{ completed_lesson_ids: string[] }>(`/api/test-attempts/track/${trackId}/completed`),
 };

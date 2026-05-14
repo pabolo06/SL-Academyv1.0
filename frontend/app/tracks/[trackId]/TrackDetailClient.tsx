@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { DashboardLayout } from '@/components/DashboardLayout';
-import { trackApi, lessonApi } from '@/lib/api';
+import { trackApi, lessonApi, testAttemptApi } from '@/lib/api';
 import { Track, Lesson } from '@/types';
 import { motion } from 'framer-motion';
 
@@ -30,6 +30,7 @@ export default function TrackDetailClient() {
 
     const [track, setTrack] = useState<Track | null>(null);
     const [lessons, setLessons] = useState<Lesson[]>([]);
+    const [completedIds, setCompletedIds] = useState<Set<string>>(new Set());
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string>('');
 
@@ -37,16 +38,31 @@ export default function TrackDetailClient() {
         if (trackId) loadTrackAndLessons();
     }, [trackId]);
 
+    // Refresh completion state when user returns to this tab (e.g. after finishing a lesson)
+    useEffect(() => {
+        const handleVisibility = () => {
+            if (document.visibilityState === 'visible' && trackId) {
+                testAttemptApi.getCompletedInTrack(trackId)
+                    .then((r) => setCompletedIds(new Set(r.completed_lesson_ids)))
+                    .catch(() => {});
+            }
+        };
+        document.addEventListener('visibilitychange', handleVisibility);
+        return () => document.removeEventListener('visibilitychange', handleVisibility);
+    }, [trackId]);
+
     const loadTrackAndLessons = async () => {
         try {
             setLoading(true);
             setError('');
-            const [trackData, lessonsData] = await Promise.all([
+            const [trackData, lessonsData, completionData] = await Promise.all([
                 trackApi.getById(trackId),
                 lessonApi.getByTrack(trackId),
+                testAttemptApi.getCompletedInTrack(trackId).catch(() => ({ completed_lesson_ids: [] })),
             ]);
             setTrack(trackData);
             setLessons(lessonsData.filter(l => !l.deleted_at).sort((a, b) => a.position - b.position));
+            setCompletedIds(new Set(completionData.completed_lesson_ids));
         } catch (err: any) {
             setError(err.message || 'Erro de contingência no registro da trilha');
         } finally {
@@ -128,9 +144,19 @@ export default function TrackDetailClient() {
                                     )}
                                 </div>
 
-                                <div className="bg-[#f7f9fb] dark:bg-[#041329] rounded-[2rem] border border-transparent dark:border-white/5 py-8 px-10 text-center shadow-inner min-w-[200px]">
-                                    <div className="text-5xl font-black text-[#00dce5] tracking-tighter leading-none mb-2">{lessons.length}</div>
-                                    <div className="text-[11px] font-black text-[#76849f] dark:text-slate-500 uppercase tracking-widest">Unidades<br />Operacionais</div>
+                                <div className="bg-[#f7f9fb] dark:bg-[#041329] rounded-[2rem] border border-transparent dark:border-white/5 py-8 px-10 text-center shadow-inner min-w-[200px] space-y-3">
+                                    <div className="text-5xl font-black text-[#00dce5] tracking-tighter leading-none">
+                                        {completedIds.size}<span className="text-2xl text-[#76849f]">/{lessons.length}</span>
+                                    </div>
+                                    <div className="text-[11px] font-black text-[#76849f] dark:text-slate-500 uppercase tracking-widest">Unidades<br />Concluídas</div>
+                                    {lessons.length > 0 && (
+                                        <div className="w-full h-1.5 bg-white/20 dark:bg-white/10 rounded-full overflow-hidden mt-1">
+                                            <div
+                                                className="h-full bg-[#00dce5] rounded-full transition-all duration-700"
+                                                style={{ width: `${(completedIds.size / lessons.length) * 100}%` }}
+                                            />
+                                        </div>
+                                    )}
                                 </div>
                             </div>
                         </div>
@@ -161,20 +187,39 @@ export default function TrackDetailClient() {
                                         >
                                             <Link
                                                 href={`/lessons/${lesson.id}`}
-                                                className="group bg-white dark:bg-[#0d1c32] rounded-[2rem] p-6 lg:p-8 flex flex-col md:flex-row md:items-center gap-6 lg:gap-10 border border-transparent dark:border-white/5 hover:border-slate-200 dark:hover:border-[#00dce5]/30 shadow-[0_10px_20px_-10px_rgba(4,19,41,0.02)] transition-all duration-300 relative overflow-hidden"
+                                                className={`group bg-white dark:bg-[#0d1c32] rounded-[2rem] p-6 lg:p-8 flex flex-col md:flex-row md:items-center gap-6 lg:gap-10 border shadow-[0_10px_20px_-10px_rgba(4,19,41,0.02)] transition-all duration-300 relative overflow-hidden ${
+                                                    completedIds.has(lesson.id)
+                                                        ? 'border-[#22c55e]/30 dark:border-[#22c55e]/20'
+                                                        : 'border-transparent dark:border-white/5 hover:border-slate-200 dark:hover:border-[#00dce5]/30'
+                                                }`}
                                             >
                                                 {/* Left Accent Bar */}
-                                                <div className="absolute top-0 left-0 w-2 h-full bg-[#00dce5] opacity-0 group-hover:opacity-100 transition-opacity" />
+                                                <div className={`absolute top-0 left-0 w-2 h-full transition-opacity ${
+                                                    completedIds.has(lesson.id)
+                                                        ? 'bg-[#22c55e] opacity-100'
+                                                        : 'bg-[#00dce5] opacity-0 group-hover:opacity-100'
+                                                }`} />
 
-                                                <div className="flex-shrink-0 w-16 h-16 bg-[#f7f9fb] dark:bg-[#041329] rounded-2xl flex items-center justify-center relative overflow-hidden shadow-sm">
-                                                    <span className="text-2xl font-black text-[#041329]/20 dark:text-white/20 group-hover:text-[#00dce5] transition-colors relative z-10">
-                                                        {(index + 1).toString().padStart(2, '0')}
-                                                    </span>
+                                                <div className={`flex-shrink-0 w-16 h-16 rounded-2xl flex items-center justify-center relative overflow-hidden shadow-sm ${
+                                                    completedIds.has(lesson.id)
+                                                        ? 'bg-[#22c55e]/10'
+                                                        : 'bg-[#f7f9fb] dark:bg-[#041329]'
+                                                }`}>
+                                                    {completedIds.has(lesson.id) ? (
+                                                        <CheckCircle2 size={28} className="text-[#22c55e]" strokeWidth={2} />
+                                                    ) : (
+                                                        <span className="text-2xl font-black text-[#041329]/20 dark:text-white/20 group-hover:text-[#00dce5] transition-colors relative z-10">
+                                                            {(index + 1).toString().padStart(2, '0')}
+                                                        </span>
+                                                    )}
                                                 </div>
 
                                                 <div className="flex-1 space-y-2">
                                                     <div className="flex items-center gap-4 mb-1">
                                                         <span className="text-[10px] font-black text-[#E9C349] uppercase tracking-[0.2em] bg-[#E9C349]/10 px-2 py-0.5 rounded-md">Módulo Clínico</span>
+                                                        {completedIds.has(lesson.id) && (
+                                                            <span className="text-[10px] font-black text-[#22c55e] uppercase tracking-[0.2em] bg-[#22c55e]/10 px-2 py-0.5 rounded-md">Concluído</span>
+                                                        )}
                                                     </div>
                                                     <h3 className="text-2xl font-black text-[#041329] dark:text-white tracking-tighter group-hover:text-[#00dce5] transition-colors pr-4">
                                                         {lesson.title}

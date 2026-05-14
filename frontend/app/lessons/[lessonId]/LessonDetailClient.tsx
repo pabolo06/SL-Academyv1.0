@@ -124,8 +124,16 @@ export default function LessonDetailClient() {
         setCurrentStep('video');
     };
 
-    const handleVideoComplete = () => {
-        setCurrentStep(postTestQuestions.length === 0 ? 'completed' : 'post-test');
+    const handleVideoComplete = async () => {
+        if (postTestQuestions.length === 0) {
+            // No post-test — submit a completion marker so the track progress is tracked
+            try {
+                await testAttemptApi.submit({ lesson_id: lessonId, type: 'post', answers: [] });
+            } catch { /* non-blocking */ }
+            setCurrentStep('completed');
+        } else {
+            setCurrentStep('post-test');
+        }
     };
 
     const handlePostTestSubmit = async (answers: TestAttemptAnswer[]) => {
@@ -282,6 +290,14 @@ export default function LessonDetailClient() {
                                                         </div>
                                                     )}
                                                 </div>
+
+                                                <button
+                                                    onClick={handleVideoComplete}
+                                                    className="flex items-center gap-3 px-6 py-3 bg-[#00dce5] text-[#041329] rounded-xl text-[11px] font-black uppercase tracking-widest shadow-[0_8px_20px_-8px_rgba(0,220,229,0.5)] hover:bg-[#0cc2c9] hover:shadow-none transition-all active:scale-95 whitespace-nowrap"
+                                                >
+                                                    {nextLesson ? 'Próxima Aula' : 'Concluir Aula'}
+                                                    <ChevronRight size={15} strokeWidth={2.5} />
+                                                </button>
                                             </div>
                                         </motion.div>
                                     )}
@@ -323,23 +339,30 @@ export default function LessonDetailClient() {
                                                 <p className="text-xs font-black text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-widest bg-[#f7f9fb] dark:bg-[#041329] inline-block px-4 py-2 rounded-full border border-[#e2e8f0] dark:border-white/5">Protocolo Concluído com Êxito</p>
                                             </div>
 
-                                            <div className="grid grid-cols-1 md:grid-cols-3 gap-6 relative z-10">
-                                                {[
-                                                    { label: 'Baseline', value: preTestScore },
-                                                    { label: 'Final Spec', value: postTestScore },
-                                                    { label: 'Delta Ops', value: improvement, prefix: improvement !== null && improvement >= 0 ? '+' : '' },
-                                                ].map(({ label, value, prefix = '' }) => (
-                                                    <div key={label} className="bg-[#f7f9fb] dark:bg-[#041329] rounded-[2rem] border border-[#e2e8f0] dark:border-white/5 p-8 flex flex-col items-center justify-center gap-3">
-                                                        <span className={`text-5xl font-black tracking-tighter leading-none ${label === 'Delta Ops' && improvement !== null
-                                                                ? improvement >= 0 ? 'text-[#00dce5]' : 'text-[#ba1a1a]'
-                                                                : 'text-[#041329] dark:text-white'
-                                                            }`}>
-                                                            {value !== null && value !== undefined ? `${prefix}${value.toFixed(0)}` : '--'}<span className="text-2xl text-[#76849f]">%</span>
-                                                        </span>
-                                                        <span className="text-[10px] font-black text-[#76849f] dark:text-slate-400 uppercase tracking-widest">{label}</span>
-                                                    </div>
-                                                ))}
-                                            </div>
+                                            {(preTestScore !== null || postTestScore !== null) ? (
+                                                <div className="grid grid-cols-1 md:grid-cols-3 gap-6 relative z-10">
+                                                    {[
+                                                        { key: 'pre', label: 'Pré-Aula', value: preTestScore },
+                                                        { key: 'aulas', label: 'Aulas', value: improvement, prefix: improvement !== null && improvement >= 0 ? '+' : '' },
+                                                        { key: 'post', label: 'Pós-Aula', value: postTestScore },
+                                                    ].map(({ key, label, value, prefix = '' }) => (
+                                                        <div key={key} className="bg-[#f7f9fb] dark:bg-[#041329] rounded-[2rem] border border-[#e2e8f0] dark:border-white/5 p-8 flex flex-col items-center justify-center gap-3">
+                                                            <span className={`text-5xl font-black tracking-tighter leading-none ${key === 'aulas' && improvement !== null
+                                                                    ? improvement >= 0 ? 'text-[#00dce5]' : 'text-[#ba1a1a]'
+                                                                    : 'text-[#041329] dark:text-white'
+                                                                }`}>
+                                                                {value !== null && value !== undefined ? `${prefix}${value.toFixed(0)}` : '--'}<span className="text-2xl text-[#76849f]">%</span>
+                                                            </span>
+                                                            <span className="text-[10px] font-black text-[#76849f] dark:text-slate-400 uppercase tracking-widest">{label}</span>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            ) : (
+                                                <div className="bg-[#f7f9fb] dark:bg-[#041329] rounded-[2rem] border border-[#e2e8f0] dark:border-white/5 p-8 flex items-center justify-center gap-4 relative z-10">
+                                                    <CheckCircle2 size={28} strokeWidth={2} className="text-[#00dce5]" />
+                                                    <span className="text-sm font-black text-[#041329] dark:text-white uppercase tracking-widest">Aula Assistida Integralmente</span>
+                                                </div>
+                                            )}
 
                                             <div className="flex flex-col sm:flex-row gap-4 relative z-10 pt-4">
                                                 <button

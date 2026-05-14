@@ -112,6 +112,19 @@ export interface Question {
   options: string[];
 }
 
+export interface QuestionAdmin extends Question {
+  correct_option_index: number;
+  created_at?: string;
+}
+
+export interface QuestionCreate {
+  lesson_id: string;
+  type: QuestionType;
+  question_text: string;
+  options: string[];
+  correct_option_index: number;
+}
+
 export interface TestAttemptAnswer {
   question_id: string;
   selected_option_index: number;
@@ -296,7 +309,19 @@ export interface WatcherAlert {
 }
 
 // Shift Swap Types
-export type SwapStatus = 'pending' | 'approved' | 'rejected';
+export type SwapStatus =
+  | 'PENDING_PEER'
+  | 'PENDING_MANAGER'
+  | 'APPROVED_MANUAL'
+  | 'APPROVED_AUTO'
+  | 'REJECTED'
+  | 'CANCELLED';
+
+export interface SwapConstraintWarning {
+  code: string;
+  message: string;
+  severity: 'error' | 'warning';
+}
 
 export interface ShiftSwapRequest {
   id: string;
@@ -308,7 +333,12 @@ export interface ShiftSwapRequest {
   status: SwapStatus;
   reviewed_by?: string;
   reviewed_at?: string;
+  auto_approved_reason?: Record<string, unknown> | null;
   created_at: string;
+  requester_name?: string | null;
+  target_name?: string | null;
+  slot_date?: string | null;
+  slot_shift?: string | null;
 }
 
 export interface RosteringChatMessage {

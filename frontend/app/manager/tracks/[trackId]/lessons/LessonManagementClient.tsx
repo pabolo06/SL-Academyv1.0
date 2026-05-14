@@ -3,12 +3,12 @@
 import { useState, useEffect } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { DashboardLayout } from '@/components/DashboardLayout';
-import { trackApi, lessonApi } from '@/lib/api';
-import { Track, Lesson } from '@/types';
+import { trackApi, lessonApi, questionApi } from '@/lib/api';
+import { Track, Lesson, QuestionAdmin, QuestionType } from '@/types';
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
 import {
     Plus, Edit3, Trash2, Play, RefreshCw, Settings, ChevronLeft,
-    CheckCircle2, AlertCircle, Clock, X, Film, Link,
+    CheckCircle2, AlertCircle, Clock, X, Film, Link, HelpCircle, Save,
 } from 'lucide-react';
 
 function SkeletonLesson() {
@@ -51,6 +51,28 @@ export default function LessonManagementClient() {
     const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null);
     const [successMsg, setSuccessMsg] = useState<string | null>(null);
     const [formError, setFormError] = useState<string | null>(null);
+
+    // Questions (test management) — supports persisted (edit mode) + drafts (create mode)
+    type DraftQuestion = {
+        draftId: string;
+        type: QuestionType;
+        question_text: string;
+        options: string[];
+        correct_option_index: number;
+    };
+    const [questions, setQuestions] = useState<QuestionAdmin[]>([]);
+    const [pendingQuestions, setPendingQuestions] = useState<DraftQuestion[]>([]);
+    const [questionsLoading, setQuestionsLoading] = useState(false);
+    const [questionDraft, setQuestionDraft] = useState<{
+        type: QuestionType;
+        question_text: string;
+        options: string[];
+        correct_option_index: number;
+    }>({ type: 'post', question_text: '', options: ['', ''], correct_option_index: 0 });
+    const [questionError, setQuestionError] = useState<string | null>(null);
+    const [questionSubmitting, setQuestionSubmitting] = useState(false);
+    const [editingQuestionId, setEditingQuestionId] = useState<string | null>(null);
+    const [editingDraftId, setEditingDraftId] = useState<string | null>(null);
 
 
     useEffect(() => {
@@ -111,6 +133,123 @@ export default function LessonManagementClient() {
         });
         setFormError(null);
         setShowForm(true);
+        loadQuestions(lesson.id);
+    };
+
+    const loadQuestions = async (lessonId: string) => {
+        setQuestionsLoading(true);
+        try {
+            const data = await questionApi.getByLessonAdmin(lessonId);
+            setQuestions(data);
+        } catch {
+            setQuestions([]);
+        } finally {
+            setQuestionsLoading(false);
+        }
+    };
+
+    const resetQuestionDraft = () => {
+        setQuestionDraft({ type: 'post', question_text: '', options: ['', ''], correct_option_index: 0 });
+        setEditingQuestionId(null);
+        setEditingDraftId(null);
+        setQuestionError(null);
+    };
+
+    const handleSubmitQuestion = async () => {
+        const text = questionDraft.question_text.trim();
+        const opts = questionDraft.options.map(o => o.trim()).filter(o => o.length > 0);
+        if (!text) { setQuestionError('Texto da pergunta obrigatório'); return; }
+        if (opts.length < 2) { setQuestionError('Mínimo de 2 alternativas'); return; }
+        if (questionDraft.correct_option_index >= opts.length) {
+            setQuestionError('Alternativa correta inválida'); return;
+        }
+        setQuestionError(null);
+
+        // CREATE-MODE drafts: keep in local state, persist on lesson save
+        if (!editingLesson) {
+            if (editingDraftId) {
+                setPendingQuestions(prev => prev.map(p => p.draftId === editingDraftId ? {
+                    ...p, type: questionDraft.type, question_text: text, options: opts, correct_option_index: questionDraft.correct_option_index,
+                } : p));
+            } else {
+                setPendingQuestions(prev => [...prev, {
+                    draftId: `draft-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+                    type: questionDraft.type,
+                    question_text: text,
+                    options: opts,
+                    correct_option_index: questionDraft.correct_option_index,
+                }]);
+            }
+            resetQuestionDraft();
+            return;
+        }
+
+        // EDIT-MODE: persist immediately
+        setQuestionSubmitting(true);
+        try {
+            if (editingQuestionId) {
+                await questionApi.update(editingQuestionId, {
+                    type: questionDraft.type,
+                    question_text: text,
+                    options: opts,
+                    correct_option_index: questionDraft.correct_option_index,
+                });
+            } else {
+                await questionApi.create({
+                    lesson_id: editingLesson.id,
+                    type: questionDraft.type,
+                    question_text: text,
+                    options: opts,
+                    correct_option_index: questionDraft.correct_option_index,
+                });
+            }
+            resetQuestionDraft();
+            await loadQuestions(editingLesson.id);
+        } catch (err: any) {
+            setQuestionError(err.message || 'Erro ao salvar pergunta');
+        } finally {
+            setQuestionSubmitting(false);
+        }
+    };
+
+    const handleEditQuestion = (q: QuestionAdmin) => {
+        setEditingQuestionId(q.id);
+        setEditingDraftId(null);
+        setQuestionDraft({
+            type: q.type,
+            question_text: q.question_text,
+            options: q.options.length >= 2 ? [...q.options] : [...q.options, ''],
+            correct_option_index: q.correct_option_index,
+        });
+        setQuestionError(null);
+    };
+
+    const handleEditDraft = (d: DraftQuestion) => {
+        setEditingDraftId(d.draftId);
+        setEditingQuestionId(null);
+        setQuestionDraft({
+            type: d.type,
+            question_text: d.question_text,
+            options: d.options.length >= 2 ? [...d.options] : [...d.options, ''],
+            correct_option_index: d.correct_option_index,
+        });
+        setQuestionError(null);
+    };
+
+    const handleDeleteDraft = (draftId: string) => {
+        setPendingQuestions(prev => prev.filter(p => p.draftId !== draftId));
+        if (editingDraftId === draftId) resetQuestionDraft();
+    };
+
+    const handleDeleteQuestion = async (id: string) => {
+        if (!editingLesson) return;
+        try {
+            await questionApi.delete(id);
+            await loadQuestions(editingLesson.id);
+            if (editingQuestionId === id) resetQuestionDraft();
+        } catch (err: any) {
+            setQuestionError(err.message || 'Erro ao excluir');
+        }
     };
 
     const handleSubmit = async (e: React.FormEvent) => {
@@ -136,13 +275,33 @@ export default function LessonManagementClient() {
             if (editingLesson) {
                 await lessonApi.update(editingLesson.id, lessonData);
                 setSuccessMsg('MÓDULO ATUALIZADO NO CORE');
+                setShowForm(false);
+                setFormData({ title: '', description: '', video_url: '', duration_seconds: 0, position: 0 });
+                setEditingLesson(null);
+                setQuestions([]);
+                resetQuestionDraft();
             } else {
-                await lessonApi.create(lessonData);
-                setSuccessMsg('NOVO MÓDULO REGISTRADO');
+                // Create — persist any pending draft questions, then switch to edit mode
+                const created = await lessonApi.create(lessonData);
+                if (pendingQuestions.length > 0) {
+                    await Promise.all(pendingQuestions.map(p =>
+                        questionApi.create({
+                            lesson_id: created.id,
+                            type: p.type,
+                            question_text: p.question_text,
+                            options: p.options,
+                            correct_option_index: p.correct_option_index,
+                        }).catch(() => null)
+                    ));
+                    setPendingQuestions([]);
+                }
+                setSuccessMsg(pendingQuestions.length > 0
+                    ? `MÓDULO REGISTRADO COM ${pendingQuestions.length} AVALIAÇÃO(ÕES)`
+                    : 'MÓDULO REGISTRADO — ADICIONE AS AVALIAÇÕES'
+                );
+                setEditingLesson(created);
+                loadQuestions(created.id);
             }
-            setShowForm(false);
-            setFormData({ title: '', description: '', video_url: '', duration_seconds: 0, position: 0 });
-            setEditingLesson(null);
             fetchTrackAndLessons();
             setTimeout(() => setSuccessMsg(null), 3000);
         } catch (err: any) {
@@ -170,6 +329,9 @@ export default function LessonManagementClient() {
         setFormData({ title: '', description: '', video_url: '', duration_seconds: 0, position: 0 });
         setEditingLesson(null);
         setFormError(null);
+        setQuestions([]);
+        setPendingQuestions([]);
+        resetQuestionDraft();
     };
 
     const formatDuration = (seconds: number) => {
@@ -482,6 +644,169 @@ export default function LessonManagementClient() {
                                     <p className="text-[9px] font-bold text-[#D6E3FF]/20 uppercase tracking-widest">Ordem de exibição na trilha</p>
                                 </div>
                             </div>
+
+                            {/* TESTS / QUESTIONS — works in both create (drafts) and edit (persisted) modes */}
+                            <div className="space-y-6 pt-4 border-t border-white/5">
+                                    <div className="flex items-center gap-3">
+                                        <HelpCircle size={14} className="text-[#E9C349]" />
+                                        <span className="text-[9px] font-black text-[#D6E3FF]/30 uppercase tracking-[0.2em]">
+                                            Avaliações ({questions.length + pendingQuestions.length})
+                                        </span>
+                                        {!editingLesson && pendingQuestions.length > 0 && (
+                                            <span className="text-[9px] font-black text-[#E9C349] uppercase tracking-widest">
+                                                · {pendingQuestions.length} pendente(s)
+                                            </span>
+                                        )}
+                                    </div>
+
+                                    {/* Existing + draft questions list */}
+                                    {questionsLoading ? (
+                                        <div className="text-[9px] font-black text-[#D6E3FF]/20 uppercase tracking-widest">Carregando…</div>
+                                    ) : questions.length === 0 && pendingQuestions.length === 0 ? (
+                                        <div className="text-[9px] font-black text-[#D6E3FF]/20 uppercase tracking-widest">Nenhuma pergunta cadastrada</div>
+                                    ) : (
+                                        <div className="space-y-2">
+                                            {questions.map((q) => (
+                                                <div key={q.id} className="bg-[#041329] border border-white/5 p-4 flex items-start gap-4">
+                                                    <span className={`text-[9px] font-black uppercase tracking-widest px-2 py-1 flex-shrink-0 ${q.type === 'pre' ? 'bg-[#00F5FF]/10 text-[#00F5FF]' : 'bg-[#E9C349]/10 text-[#E9C349]'}`}>
+                                                        {q.type}
+                                                    </span>
+                                                    <div className="flex-1 min-w-0">
+                                                        <p className="text-[10px] font-black text-white uppercase tracking-widest line-clamp-2 mb-2">{q.question_text}</p>
+                                                        <p className="text-[9px] font-bold text-[#D6E3FF]/40 uppercase tracking-widest">
+                                                            {q.options.length} alternativas · correta: {String.fromCharCode(65 + q.correct_option_index)}
+                                                        </p>
+                                                    </div>
+                                                    <div className="flex items-center gap-1 flex-shrink-0">
+                                                        <button type="button" onClick={() => handleEditQuestion(q)} className="p-2 text-[#00F5FF] hover:bg-white/5"><Edit3 size={12} /></button>
+                                                        <button type="button" onClick={() => handleDeleteQuestion(q.id)} className="p-2 text-[#C41E3A]/60 hover:text-[#C41E3A] hover:bg-white/5"><Trash2 size={12} /></button>
+                                                    </div>
+                                                </div>
+                                            ))}
+                                            {pendingQuestions.map((d) => (
+                                                <div key={d.draftId} className="bg-[#041329] border border-dashed border-[#E9C349]/30 p-4 flex items-start gap-4">
+                                                    <span className={`text-[9px] font-black uppercase tracking-widest px-2 py-1 flex-shrink-0 ${d.type === 'pre' ? 'bg-[#00F5FF]/10 text-[#00F5FF]' : 'bg-[#E9C349]/10 text-[#E9C349]'}`}>
+                                                        {d.type}
+                                                    </span>
+                                                    <div className="flex-1 min-w-0">
+                                                        <div className="flex items-center gap-2 mb-1">
+                                                            <p className="text-[10px] font-black text-white uppercase tracking-widest line-clamp-2">{d.question_text}</p>
+                                                            <span className="text-[8px] font-black text-[#E9C349] uppercase tracking-widest flex-shrink-0">Rascunho</span>
+                                                        </div>
+                                                        <p className="text-[9px] font-bold text-[#D6E3FF]/40 uppercase tracking-widest">
+                                                            {d.options.length} alternativas · correta: {String.fromCharCode(65 + d.correct_option_index)}
+                                                        </p>
+                                                    </div>
+                                                    <div className="flex items-center gap-1 flex-shrink-0">
+                                                        <button type="button" onClick={() => handleEditDraft(d)} className="p-2 text-[#00F5FF] hover:bg-white/5"><Edit3 size={12} /></button>
+                                                        <button type="button" onClick={() => handleDeleteDraft(d.draftId)} className="p-2 text-[#C41E3A]/60 hover:text-[#C41E3A] hover:bg-white/5"><Trash2 size={12} /></button>
+                                                    </div>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
+
+                                    {/* Question draft form */}
+                                    <div className="bg-[#041329] border border-white/10 p-6 space-y-5">
+                                        <div className="flex items-center justify-between">
+                                            <span className="text-[9px] font-black text-[#E9C349] uppercase tracking-[0.2em]">
+                                                {(editingQuestionId || editingDraftId) ? 'Atualizar Pergunta' : 'Nova Pergunta'}
+                                            </span>
+                                            {(editingQuestionId || editingDraftId) && (
+                                                <button type="button" onClick={resetQuestionDraft} className="text-[9px] font-black text-[#D6E3FF]/40 uppercase tracking-widest hover:text-white">
+                                                    Cancelar Edição
+                                                </button>
+                                            )}
+                                        </div>
+
+                                        {questionError && (
+                                            <div className="bg-[#C41E3A]/10 border-l-2 border-[#C41E3A] p-3 flex items-center gap-3">
+                                                <AlertCircle size={12} className="text-[#C41E3A]" />
+                                                <span className="text-[9px] font-black text-white uppercase tracking-widest">{questionError}</span>
+                                            </div>
+                                        )}
+
+                                        {/* Type selector */}
+                                        <div className="grid grid-cols-2 gap-1">
+                                            {(['pre', 'post'] as QuestionType[]).map((t) => (
+                                                <button
+                                                    key={t}
+                                                    type="button"
+                                                    onClick={() => setQuestionDraft({ ...questionDraft, type: t })}
+                                                    className={`py-3 text-[9px] font-black uppercase tracking-widest transition-all ${questionDraft.type === t ? 'bg-[#E9C349] text-[#041329]' : 'bg-[#0D1C32] text-[#D6E3FF]/40 hover:text-white'}`}
+                                                >
+                                                    {t === 'pre' ? 'Pré-Teste' : 'Pós-Teste'}
+                                                </button>
+                                            ))}
+                                        </div>
+
+                                        {/* Question text */}
+                                        <textarea
+                                            value={questionDraft.question_text}
+                                            onChange={(e) => setQuestionDraft({ ...questionDraft, question_text: e.target.value })}
+                                            rows={2}
+                                            placeholder="DIGITE O ENUNCIADO DA PERGUNTA…"
+                                            className="w-full bg-[#0D1C32] border border-white/5 py-3 px-4 text-[10px] font-black text-white uppercase tracking-widest focus:ring-1 focus:ring-[#E9C349]/30 focus:outline-none resize-none"
+                                        />
+
+                                        {/* Options */}
+                                        <div className="space-y-2">
+                                            <div className="flex items-center justify-between">
+                                                <span className="text-[9px] font-black text-[#D6E3FF]/30 uppercase tracking-widest">Alternativas (marque a correta)</span>
+                                                {questionDraft.options.length < 6 && (
+                                                    <button type="button" onClick={() => setQuestionDraft({ ...questionDraft, options: [...questionDraft.options, ''] })} className="text-[9px] font-black text-[#00F5FF] uppercase tracking-widest hover:underline">
+                                                        + Adicionar
+                                                    </button>
+                                                )}
+                                            </div>
+                                            {questionDraft.options.map((opt, idx) => (
+                                                <div key={idx} className="flex items-center gap-2">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setQuestionDraft({ ...questionDraft, correct_option_index: idx })}
+                                                        className={`w-8 h-8 flex items-center justify-center text-[9px] font-black uppercase transition-all flex-shrink-0 ${questionDraft.correct_option_index === idx ? 'bg-[#00F5FF] text-[#041329]' : 'bg-[#0D1C32] text-[#D6E3FF]/40 hover:text-white'}`}
+                                                    >
+                                                        {String.fromCharCode(65 + idx)}
+                                                    </button>
+                                                    <input
+                                                        type="text"
+                                                        value={opt}
+                                                        onChange={(e) => {
+                                                            const next = [...questionDraft.options];
+                                                            next[idx] = e.target.value;
+                                                            setQuestionDraft({ ...questionDraft, options: next });
+                                                        }}
+                                                        placeholder={`ALTERNATIVA ${String.fromCharCode(65 + idx)}`}
+                                                        className="flex-1 bg-[#0D1C32] border border-white/5 py-2 px-3 text-[10px] font-black text-white uppercase tracking-widest focus:ring-1 focus:ring-[#E9C349]/30 focus:outline-none"
+                                                    />
+                                                    {questionDraft.options.length > 2 && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                                const next = questionDraft.options.filter((_, i) => i !== idx);
+                                                                const newCorrect = questionDraft.correct_option_index >= next.length ? next.length - 1 : questionDraft.correct_option_index;
+                                                                setQuestionDraft({ ...questionDraft, options: next, correct_option_index: newCorrect });
+                                                            }}
+                                                            className="p-1 text-[#C41E3A]/60 hover:text-[#C41E3A]"
+                                                        >
+                                                            <X size={12} />
+                                                        </button>
+                                                    )}
+                                                </div>
+                                            ))}
+                                        </div>
+
+                                        <button
+                                            type="button"
+                                            onClick={handleSubmitQuestion}
+                                            disabled={questionSubmitting}
+                                            className="w-full py-3 bg-[#00F5FF] text-[#041329] text-[9px] font-black uppercase tracking-widest hover:bg-[#3FF5FF] transition-all flex items-center justify-center gap-2 disabled:opacity-50"
+                                        >
+                                            {questionSubmitting ? <RefreshCw size={12} className="animate-spin" /> : <Save size={12} />}
+                                            {(editingQuestionId || editingDraftId) ? 'Atualizar' : 'Adicionar'} Pergunta
+                                        </button>
+                                    </div>
+                                </div>
 
                             {/* Actions */}
                             <div className="flex gap-4 pt-4">

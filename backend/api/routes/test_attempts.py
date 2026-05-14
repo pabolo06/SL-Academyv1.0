@@ -59,9 +59,34 @@ def submit_test_attempt(
         )
 
         if not correct_answers:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"No {attempt.type.value}-test questions found for this lesson",
+            # Lesson has no questions for this type — record a 100-score completion marker
+            response = (
+                db.table("test_attempts")
+                .insert(
+                    {
+                        "profile_id": current_user["user_id"],
+                        "lesson_id": str(attempt.lesson_id),
+                        "type": attempt.type.value,
+                        "score": 100.0,
+                        "answers": {},
+                    }
+                )
+                .execute()
+            )
+            if not response.data:
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail="Failed to save completion marker",
+                )
+            row = response.data[0]
+            return TestAttemptResponse(
+                id=UUID(row["id"]),
+                profile_id=UUID(row["profile_id"]),
+                lesson_id=UUID(row["lesson_id"]),
+                type=attempt.type,
+                score=100.0,
+                answers={},
+                created_at=row.get("created_at") or row.get("started_at") or "",
             )
 
         # Validate and calculate score
@@ -122,6 +147,46 @@ def submit_test_attempt(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="An error occurred while submitting test attempt",
         )
+
+
+@router.get("/track/{track_id}/completed")
+def get_completed_lessons_in_track(
+    track_id: UUID,
+    current_user: dict = Depends(get_current_user),
+    db: Client = Depends(get_db),
+):
+    """
+    Returns the set of lesson IDs (within a track) where the current user
+    has at least one post-test attempt. Used to render completion badges.
+    """
+    try:
+        # Fetch all lesson IDs for the track
+        lessons_resp = (
+            db.table("lessons")
+            .select("id")
+            .eq("track_id", str(track_id))
+            .is_("deleted_at", "null")
+            .execute()
+        )
+        lesson_ids = [r["id"] for r in (lessons_resp.data or [])]
+        if not lesson_ids:
+            return {"completed_lesson_ids": []}
+
+        # Check which of those lessons have a post attempt by this user
+        attempts_resp = (
+            db.table("test_attempts")
+            .select("lesson_id")
+            .eq("profile_id", current_user["user_id"])
+            .eq("type", "post")
+            .in_("lesson_id", lesson_ids)
+            .execute()
+        )
+        completed_ids = list({r["lesson_id"] for r in (attempts_resp.data or [])})
+        return {"completed_lesson_ids": completed_ids}
+
+    except Exception as e:
+        logger.error(f"Error fetching completion for track {track_id}: {e}")
+        return {"completed_lesson_ids": []}
 
 
 @router.get("/lessons/{lesson_id}/attempts", response_model=List[TestAttemptResponse])

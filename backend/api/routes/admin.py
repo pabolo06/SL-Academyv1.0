@@ -149,26 +149,143 @@ async def invite_user(
         raise HTTPException(status_code=400, detail="Invalid role. Must be 'manager' or 'doctor'")
 
     try:
-        # Use Supabase Admin HTTP API to invite user by email
+        # Supabase generate_link — creates auth user (if new) and returns the
+        # invitation action_link without depending on SMTP delivery.
         _admin_svc = get_admin_supabase()
         _svc_key = _admin_svc.supabase_key
+        frontend_url = (
+            getattr(settings, "frontend_url", None)
+            or getattr(settings, "site_url", None)
+            or "http://localhost:3000"
+        )
         async with httpx.AsyncClient(timeout=30.0) as client:
             resp = await client.post(
-                f"{settings.supabase_url}/auth/v1/admin/users",
+                f"{settings.supabase_url}/auth/v1/admin/generate_link",
                 headers={
                     "apikey": _svc_key,
                     "Authorization": f"Bearer {_svc_key}",
                     "Content-Type": "application/json",
                 },
-                json={"email": request.email, "invite": True},
+                json={
+                    "type": "invite",
+                    "email": request.email,
+                    "options": {
+                        "data": {
+                            "full_name": request.full_name,
+                            "role": request.role,
+                            "hospital_id": hospital_id,
+                        },
+                        "redirect_to": f"{frontend_url}/auth/accept-invite",
+                    },
+                },
             )
 
         if resp.status_code not in (200, 201):
             detail = resp.json()
-            raise HTTPException(status_code=400, detail=detail.get("msg", "Failed to invite user"))
+            msg = (detail.get("msg") or detail.get("error_description") or "").lower()
 
-        auth_user = resp.json()
-        user_id = auth_user["id"]
+            # If user already registered, try to attach an existing profile to
+            # this hospital instead of failing — handles re-invites cleanly.
+            if "already" in msg and ("registered" in msg or "exists" in msg):
+                from core.database import Database as _Db
+
+                _svc = _Db.get_client()
+                # Look up the auth user by email via admin listUsers
+                async with httpx.AsyncClient(timeout=30.0) as client:
+                    lookup = await client.get(
+                        f"{settings.supabase_url}/auth/v1/admin/users",
+                        headers={
+                            "apikey": _svc_key,
+                            "Authorization": f"Bearer {_svc_key}",
+                        },
+                        params={"email": request.email},
+                    )
+                if lookup.status_code == 200:
+                    users = lookup.json().get("users", []) or []
+                    matched = next(
+                        (u for u in users if (u.get("email") or "").lower() == request.email.lower()),
+                        None,
+                    )
+                    if matched:
+                        existing_uid = matched["id"]
+                        prof = (
+                            _svc.from_("profiles")
+                            .select("id, hospital_id, deleted_at")
+                            .eq("id", existing_uid)
+                            .execute()
+                        )
+                        if prof.data:
+                            row = prof.data[0]
+                            if row.get("hospital_id") == hospital_id and not row.get("deleted_at"):
+                                raise HTTPException(
+                                    status_code=400,
+                                    detail="Já existe um usuário ativo com este e-mail neste hospital",
+                                )
+                            # Reassign profile to current hospital
+                            _svc.from_("profiles").update(
+                                {
+                                    "hospital_id": hospital_id,
+                                    "full_name": request.full_name,
+                                    "role": request.role,
+                                    "deleted_at": None,
+                                }
+                            ).eq("id", existing_uid).execute()
+                        else:
+                            _svc.from_("profiles").insert(
+                                {
+                                    "id": existing_uid,
+                                    "hospital_id": hospital_id,
+                                    "full_name": request.full_name,
+                                    "role": request.role,
+                                    "is_focal_point": False,
+                                }
+                            ).execute()
+                        # Generate a recovery link so the manager can share
+                        # access with the (re-)attached user
+                        recovery_link = ""
+                        async with httpx.AsyncClient(timeout=30.0) as client:
+                            rec = await client.post(
+                                f"{settings.supabase_url}/auth/v1/admin/generate_link",
+                                headers={
+                                    "apikey": _svc_key,
+                                    "Authorization": f"Bearer {_svc_key}",
+                                    "Content-Type": "application/json",
+                                },
+                                json={
+                                    "type": "recovery",
+                                    "email": request.email,
+                                    "options": {
+                                        "redirect_to": f"{frontend_url}/auth/accept-invite",
+                                    },
+                                },
+                            )
+                            if rec.status_code in (200, 201):
+                                recovery_link = rec.json().get("action_link") or ""
+
+                        logger.info(
+                            f"User {request.email} re-attached to hospital by {current_user['email']}"
+                        )
+                        return {
+                            "status": "reattached",
+                            "user_id": existing_uid,
+                            "email": request.email,
+                            "invite_link": recovery_link,
+                        }
+                raise HTTPException(
+                    status_code=400, detail="Já existe um usuário com este e-mail"
+                )
+
+            raise HTTPException(status_code=400, detail=detail.get("msg", "Falha ao convidar usuário"))
+
+        body = resp.json()
+        action_link = body.get("action_link") or ""
+        # generate_link nests the user object; older invite endpoints return id at root
+        user_obj = body.get("user") or body
+        user_id = user_obj.get("id")
+        if not user_id:
+            raise HTTPException(
+                status_code=500, detail="Supabase não retornou ID do usuário"
+            )
 
         # Create profile using service client (bypasses RLS — manager cannot
         # insert a profile row for another user's id via anon/user JWT)
@@ -187,7 +304,12 @@ async def invite_user(
         ).execute()
 
         logger.info(f"User {request.email} invited by {current_user['email']}")
-        return {"status": "invited", "user_id": user_id, "email": request.email}
+        return {
+            "status": "invited",
+            "user_id": user_id,
+            "email": request.email,
+            "invite_link": action_link,
+        }
 
     except HTTPException:
         raise
@@ -316,7 +438,6 @@ async def get_user_activity_stats(
 async def delete_user(
     user_id: str,
     current_user: dict = Depends(require_role("manager")),
-    db: Client = Depends(get_db),
 ):
     """Soft-delete a user (manager only, same hospital, cannot delete self)"""
     hospital_id = current_user["hospital_id"]
@@ -324,19 +445,26 @@ async def delete_user(
     if user_id == current_user["user_id"]:
         raise HTTPException(status_code=400, detail="Cannot delete your own account")
 
+    # Service-role client: tenancy enforced server-side via current_user
+    from core.database import Database as _Db
+
+    svc = _Db.get_client()
     check = (
-        db.from_("profiles")
-        .select("hospital_id")
+        svc.from_("profiles")
+        .select("hospital_id, deleted_at")
         .eq("id", user_id)
-        .is_("deleted_at", "null")
-        .maybe_single()
         .execute()
     )
-    if not check.data or check.data["hospital_id"] != hospital_id:
+    if not check.data:
         raise HTTPException(status_code=404, detail="User not found")
+    row = check.data[0]
+    if row["hospital_id"] != hospital_id:
+        raise HTTPException(status_code=404, detail="User not found")
+    if row.get("deleted_at"):
+        raise HTTPException(status_code=400, detail="User already deleted")
 
-    db.from_("profiles").update({"deleted_at": datetime.now(timezone.utc).isoformat()}).eq(
-        "id", user_id
-    ).execute()
+    svc.from_("profiles").update(
+        {"deleted_at": datetime.now(timezone.utc).isoformat()}
+    ).eq("id", user_id).execute()
     logger.info(f"User {user_id} soft-deleted by {current_user['email']}")
     return {"status": "deleted", "user_id": user_id}

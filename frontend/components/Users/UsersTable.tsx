@@ -5,7 +5,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   Search, Edit2, Trash2, UserPlus, X, Check, Star, StarOff,
   ChevronUp, ChevronDown, ChevronLeft, ChevronRight, Activity,
-  AlertCircle, Loader2,
+  AlertCircle, Loader2, Copy, CheckCircle2, Link2,
 } from 'lucide-react';
 import { User, CreateUserRequest } from '@/types';
 import { userApi } from '@/lib/api';
@@ -32,6 +32,9 @@ function InviteModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (
   const [form, setForm] = useState<CreateUserRequest>({ email: '', full_name: '', role: 'doctor' });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [inviteLink, setInviteLink] = useState<string>('');
+  const [inviteEmail, setInviteEmail] = useState<string>('');
+  const [copied, setCopied] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -39,13 +42,34 @@ function InviteModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (
     setLoading(true);
     setError('');
     try {
-      await userApi.invite(form);
+      const result = await userApi.invite(form);
       onSuccess();
-      onClose();
+      if (result.invite_link) {
+        setInviteLink(result.invite_link);
+        setInviteEmail(result.email);
+      } else {
+        onClose();
+      }
     } catch (err: any) {
       setError(err?.message || 'Erro ao convidar utilizador.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(inviteLink);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Fallback if clipboard API blocked (insecure context, iframe, etc.)
+      const ta = document.createElement('textarea');
+      ta.value = inviteLink;
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch { /* noop */ }
+      document.body.removeChild(ta);
     }
   };
 
@@ -58,12 +82,66 @@ function InviteModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (
         className="bg-white dark:bg-[#0d1c32] rounded-3xl p-8 w-full max-w-md border border-transparent dark:border-[#00dce5]/20 shadow-2xl"
       >
         <div className="flex items-center justify-between mb-6">
-          <h3 className="text-xl font-black text-[#041329] dark:text-white">Convidar Utilizador</h3>
+          <h3 className="text-xl font-black text-[#041329] dark:text-white">
+            {inviteLink ? 'Convite Gerado' : 'Convidar Utilizador'}
+          </h3>
           <button onClick={onClose} className="text-[#76849f] hover:text-[#041329] dark:hover:text-white transition-colors">
             <X size={20} />
           </button>
         </div>
 
+        {inviteLink ? (
+          <div className="space-y-5">
+            <div className="flex items-start gap-3 p-4 bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800 rounded-xl">
+              <CheckCircle2 size={18} className="text-emerald-500 flex-shrink-0 mt-0.5" />
+              <div>
+                <p className="text-sm font-bold text-emerald-700 dark:text-emerald-300">Convite criado para {inviteEmail}</p>
+                <p className="text-xs text-emerald-700/80 dark:text-emerald-400 mt-1">
+                  Copie o link abaixo e envie ao usuário. Ao acessar, ele poderá definir uma senha e entrar na plataforma.
+                </p>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide mb-2">
+                <Link2 size={12} className="inline mr-1" />
+                Link de Convite
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={inviteLink}
+                  readOnly
+                  onFocus={(e) => e.target.select()}
+                  className="flex-1 px-3 py-2.5 rounded-xl border border-gray-200 dark:border-[#1a3a4f] bg-[#f7f9fb] dark:bg-[#041329] text-[#041329] dark:text-white text-xs font-mono focus:outline-none focus:ring-2 focus:ring-[#00dce5] truncate"
+                />
+                <button
+                  type="button"
+                  onClick={handleCopy}
+                  className={`px-4 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${
+                    copied
+                      ? 'bg-emerald-500 text-white'
+                      : 'bg-[#00dce5] text-[#041329] hover:bg-[#00c4cc]'
+                  }`}
+                >
+                  {copied ? <CheckCircle2 size={14} /> : <Copy size={14} />}
+                  {copied ? 'Copiado' : 'Copiar'}
+                </button>
+              </div>
+              <p className="text-[10px] text-[#76849f] dark:text-[#b9c7e4] mt-2 leading-relaxed">
+                Este link expira em 24h. Compartilhe via WhatsApp, email pessoal ou outro canal.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={onClose}
+              className="w-full py-3 rounded-xl bg-[#00dce5] text-[#041329] text-sm font-bold hover:bg-[#00c4cc] transition-colors"
+            >
+              Concluir
+            </button>
+          </div>
+        ) : (
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
             <label className="block text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide mb-1.5">
@@ -121,7 +199,7 @@ function InviteModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (
           )}
 
           <p className="text-xs text-[#76849f] dark:text-[#b9c7e4] leading-relaxed">
-            O utilizador receberá um email de convite para definir a sua senha e aceder à plataforma.
+            Será gerado um link de convite para você copiar e enviar ao usuário (WhatsApp, e-mail pessoal, etc).
           </p>
 
           <div className="flex gap-3 pt-2">
@@ -138,10 +216,11 @@ function InviteModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (
               className="flex-1 py-3 rounded-xl bg-[#00dce5] text-[#041329] text-sm font-bold hover:bg-[#00c4cc] transition-colors disabled:opacity-60 flex items-center justify-center gap-2"
             >
               {loading ? <Loader2 size={16} className="animate-spin" /> : <UserPlus size={16} />}
-              {loading ? 'Convidando...' : 'Convidar'}
+              {loading ? 'Convidando...' : 'Gerar Link de Convite'}
             </button>
           </div>
         </form>
+        )}
       </motion.div>
     </div>
   );
