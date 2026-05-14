@@ -3,30 +3,32 @@
 /**
  * useShiftSwapRealtime — Supabase Realtime hook for shift swap requests.
  *
- * Listens for INSERT events on `shift_swap_requests` filtered by hospital_id.
- * Fires a non-obtrusive toast notification when a new swap request arrives.
- *
- * Properly cleans up the subscription in the useEffect return to prevent
- * memory leaks on unmount.
+ * S3.3: listens for INSERT + UPDATE events on `shift_swap_requests`
+ * filtered by hospital_id. On INSERT shows a toast; on UPDATE calls
+ * onStatusChange so the caller can invalidate its local state.
  */
 
 import { useEffect, useRef } from 'react';
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
 import { useToast } from '@/components/Toast';
+import { ShiftSwapRequest } from '@/types';
 
 interface UseShiftSwapRealtimeOptions {
     hospitalId: string | undefined;
     enabled?: boolean;
+    onStatusChange?: (updated: ShiftSwapRequest) => void;
 }
 
 export function useShiftSwapRealtime({
     hospitalId,
     enabled = true,
+    onStatusChange,
 }: UseShiftSwapRealtimeOptions) {
     const { showToast } = useToast();
-    // Ref to avoid stale closure over showToast
     const showToastRef = useRef(showToast);
+    const onStatusChangeRef = useRef(onStatusChange);
     showToastRef.current = showToast;
+    onStatusChangeRef.current = onStatusChange;
 
     useEffect(() => {
         if (!enabled || !hospitalId || !isSupabaseConfigured()) return;
@@ -42,17 +44,53 @@ export function useShiftSwapRealtime({
                     filter: `hospital_id=eq.${hospitalId}`,
                 },
                 (payload) => {
-                    const record = payload.new as Record<string, any>;
+                    const record = payload.new as ShiftSwapRequest;
                     showToastRef.current(
                         'info',
                         'Nova solicitação de troca de plantão',
-                        `Um médico solicitou uma troca para o dia ${record.slot_date ?? '—'}.`,
+                        `Médico solicitou troca para ${record.slot_id ?? '—'}.`,
                     );
+                },
+            )
+            .on(
+                'postgres_changes',
+                {
+                    event: 'UPDATE',
+                    schema: 'public',
+                    table: 'shift_swap_requests',
+                    filter: `hospital_id=eq.${hospitalId}`,
+                },
+                (payload) => {
+                    const updated = payload.new as ShiftSwapRequest;
+
+                    // Notify consumers so they can remove/update the row without F5
+                    onStatusChangeRef.current?.(updated);
+
+                    const statusLabels: Record<string, string> = {
+                        PENDING_PEER: 'Aguardando aceite do colega',
+                        PENDING_MANAGER: 'Enviada para aprovação do gestor',
+                        APPROVED_MANUAL: 'Aprovada manualmente',
+                        APPROVED_AUTO: 'Autoaprovada (Elite)',
+                        REJECTED: 'Rejeitada',
+                        CANCELLED: 'Cancelada',
+                    };
+                    const label = statusLabels[updated.status];
+                    if (label) {
+                        const toastType = updated.status.startsWith('APPROVED')
+                            ? 'success'
+                            : updated.status.startsWith('PENDING')
+                                ? 'info'
+                                : 'error';
+                        showToastRef.current(
+                            toastType,
+                            `Troca ${label.toLowerCase()}`,
+                            `Status atualizado para: ${label}.`,
+                        );
+                    }
                 },
             )
             .subscribe();
 
-        // Cleanup: unsubscribe to prevent memory leaks
         return () => {
             supabase.removeChannel(channel);
         };

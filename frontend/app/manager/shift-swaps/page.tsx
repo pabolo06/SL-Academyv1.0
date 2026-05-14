@@ -6,14 +6,35 @@ import React, { useState, useEffect, useCallback } from 'react';
 import {
   ArrowLeftRight, CheckCircle, XCircle, Clock,
   Loader, AlertCircle, RefreshCw, User, Calendar,
+  AlertTriangle,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { DashboardLayout } from '@/components/DashboardLayout';
 import { shiftSwapApi } from '@/lib/api';
-import { ShiftSwapRequest } from '@/types';
+import { ShiftSwapRequest, SwapConstraintWarning } from '@/types';
 import { useToast } from '@/components/Toast';
 import { useAuthContext } from '@/lib/contexts/AuthContext';
 import { useShiftSwapRealtime } from '@/lib/hooks/useShiftSwapRealtime';
+
+const CONSTRAINT_LABELS: Record<string, string> = {
+  TARGET_CONFLICT: 'Conflito de Horário',
+  REST_VIOLATION: 'Descanso < 11h',
+  WORKLOAD_EXCEEDED: 'Carga Alta',
+  ROLE_MISMATCH: 'Função Incompatível',
+  SPECIALTY_MISMATCH: 'Especialidade Diferente',
+  UNKNOWN_SHIFT: 'Turno Desconhecido',
+  VALIDATION_ERROR: 'Erro de Validação',
+};
+
+// Only these codes are hard business-rule violations that block approval.
+// VALIDATION_ERROR is a transient infrastructure failure — the backend
+// re-validates on approve, so we don't disable the button for it.
+const HARD_BLOCK_CODES = new Set([
+  'TARGET_CONFLICT',
+  'REST_VIOLATION',
+  'ROLE_MISMATCH',
+  'SLOT_NOT_FOUND',
+]);
 
 function shortId(id: string) {
   return `Médico ...${id.slice(-6)}`;
@@ -35,22 +56,38 @@ export default function ManagerShiftSwapsPage() {
   const [approvingId, setApprovingId] = useState<string | null>(null);
   const [rejectingId, setRejectingId] = useState<string | null>(null);
   const [rejectState, setRejectState] = useState<RejectState | null>(null);
+  const [constraintsMap, setConstraintsMap] = useState<Record<string, SwapConstraintWarning[]>>({});
 
   useShiftSwapRealtime({ hospitalId: user?.hospital_id, enabled: true });
 
   const loadRequests = useCallback(async () => {
+    if (!user || user.role !== 'manager') return;
     setIsLoading(true);
     setError(null);
     try {
       const data = await shiftSwapApi.getPending();
       setRequests(data);
+      if (data.length > 0) {
+        // Constraint badges are best-effort — failure must not block the main list.
+        // The backend re-validates on approve, so an infra error here is non-fatal.
+        try {
+          const results = await shiftSwapApi.batchConstraints(data.map((r) => r.id));
+          const map: Record<string, SwapConstraintWarning[]> = {};
+          for (const [id, result] of Object.entries(results)) {
+            map[id] = (result as { warnings: SwapConstraintWarning[] }).warnings ?? [];
+          }
+          setConstraintsMap(map);
+        } catch {
+          // Silently ignore — badges simply won't show; approval still works
+        }
+      }
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : 'Erro ao carregar solicitações';
       setError(msg);
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [user]);
 
   useEffect(() => {
     loadRequests();
@@ -66,9 +103,10 @@ export default function ManagerShiftSwapsPage() {
       await shiftSwapApi.approve(id);
       showToast('success', 'Troca aprovada', 'A solicitação de troca foi aprovada com sucesso.');
     } catch (e: unknown) {
-      // Rollback on failure — restore at original position
+      // Rollback on failure — restore at original position (guard against double-click duplicates)
       if (removed) {
         setRequests((prev) => {
+          if (prev.some((r) => r.id === removed.id)) return prev;
           const next = [...prev];
           next.splice(idx, 0, removed);
           return next;
@@ -197,6 +235,24 @@ export default function ManagerShiftSwapsPage() {
                 transition={{ delay: idx * 0.05 }}
                 className="bg-white dark:bg-[#0d1c32] rounded-[2rem] md:rounded-[2.5rem] p-6 md:p-8 shadow-[0_20px_40px_-15px_rgba(4,19,41,0.04)] dark:shadow-none border border-transparent dark:border-white/5 flex flex-col gap-5"
               >
+                {/* Constraint violations */}
+                {constraintsMap[req.id] && constraintsMap[req.id].length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {constraintsMap[req.id].map((w) => (
+                      <span
+                        key={w.code}
+                        className={`inline-flex items-center gap-1 text-[10px] px-2 py-1 rounded-full font-black uppercase tracking-widest ${
+                          w.severity === 'error'
+                            ? 'bg-[#ba1a1a]/10 text-[#ba1a1a] border border-[#ba1a1a]/20'
+                            : 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400'
+                        }`}
+                      >
+                        {w.severity === 'error' ? <XCircle size={9} /> : <AlertTriangle size={9} />}
+                        {CONSTRAINT_LABELS[w.code] ?? w.code}
+                      </span>
+                    ))}
+                  </div>
+                )}
                 {/* Status badge */}
                 <div className="flex items-center justify-between">
                   <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400 text-[11px] font-black uppercase tracking-widest rounded-full">
@@ -290,8 +346,17 @@ export default function ManagerShiftSwapsPage() {
                     <button
                       type="button"
                       onClick={() => handleApprove(req.id)}
-                      disabled={approvingId === req.id || rejectingId === req.id}
-                      className="flex-1 flex items-center justify-center gap-2 py-3 bg-green-500 hover:bg-green-600 text-white rounded-2xl text-xs font-black uppercase tracking-widest disabled:opacity-50 transition-all shadow-[0_8px_20px_-8px_rgba(34,197,94,0.4)]"
+                      disabled={
+                        approvingId === req.id ||
+                        rejectingId === req.id ||
+                        (constraintsMap[req.id] ?? []).some((w) => HARD_BLOCK_CODES.has(w.code))
+                      }
+                      title={
+                        (constraintsMap[req.id] ?? []).some((w) => HARD_BLOCK_CODES.has(w.code))
+                          ? 'Troca viola regras obrigatórias'
+                          : undefined
+                      }
+                      className="flex-1 flex items-center justify-center gap-2 py-3 bg-green-500 hover:bg-green-600 text-white rounded-2xl text-xs font-black uppercase tracking-widest disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-[0_8px_20px_-8px_rgba(34,197,94,0.4)]"
                     >
                       {approvingId === req.id ? (
                         <Loader size={14} className="animate-spin" />

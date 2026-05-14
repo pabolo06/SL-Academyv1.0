@@ -1,0 +1,22 @@
+{
+  "pipelineType": "architecture-review",
+  "runId": "20260513_112413-d718b3",
+  "projectId": "e72e0d124f0bb3f315efdcd44a8b82bd",
+  "projectPath": "C:\\Users\\pablo\\OneDrive\\Documentos\\Oslo",
+  "createdAt": "2026-05-13T14:24:13.418Z",
+  "updatedAt": "2026-05-14T01:15:34.562Z",
+  "selectedCandidateId": "C1",
+  "documents": {
+    "mapMd": "C:\\Users\\pablo\\OneDrive\\Documentos\\Oslo\\.lionclaw\\pipelines\\architecture-review\\20260513_112413-d718b3\\ArchitectureMap-20260513_112413-d718b3.md",
+    "mapJson": "C:\\Users\\pablo\\OneDrive\\Documentos\\Oslo\\.lionclaw\\pipelines\\architecture-review\\20260513_112413-d718b3\\ArchitectureMap-20260513_112413-d718b3.json",
+    "candidatesMd": "C:\\Users\\pablo\\OneDrive\\Documentos\\Oslo\\.lionclaw\\pipelines\\architecture-review\\20260513_112413-d718b3\\ArchitectureCandidates-20260513_112413-d718b3.md",
+    "candidatesJson": "C:\\Users\\pablo\\OneDrive\\Documentos\\Oslo\\.lionclaw\\pipelines\\architecture-review\\20260513_112413-d718b3\\ArchitectureCandidates-20260513_112413-d718b3.json",
+    "diagnosisMd": "C:\\Users\\pablo\\OneDrive\\Documentos\\Oslo\\.lionclaw\\pipelines\\architecture-review\\20260513_112413-d718b3\\ArchitectureDiagnosis-20260513_112413-d718b3.md",
+    "diagnosisJson": "C:\\Users\\pablo\\OneDrive\\Documentos\\Oslo\\.lionclaw\\pipelines\\architecture-review\\20260513_112413-d718b3\\ArchitectureDiagnosis-20260513_112413-d718b3.json",
+    "decisionsMd": "C:\\Users\\pablo\\OneDrive\\Documentos\\Oslo\\.lionclaw\\pipelines\\architecture-review\\20260513_112413-d718b3\\ArchitectureDecisions-20260513_112413-d718b3.md",
+    "decisionsJson": "C:\\Users\\pablo\\OneDrive\\Documentos\\Oslo\\.lionclaw\\pipelines\\architecture-review\\20260513_112413-d718b3\\ArchitectureDecisions-20260513_112413-d718b3.json",
+    "specSourceMd": "C:\\Users\\pablo\\OneDrive\\Documentos\\Oslo\\.lionclaw\\pipelines\\architecture-review\\20260513_112413-d718b3\\ArchitectureSpecSource-20260513_112413-d718b3.md",
+    "specMd": "C:\\Users\\pablo\\OneDrive\\Documentos\\Oslo\\.lionclaw\\pipelines\\architecture-review\\20260513_112413-d718b3\\SPEC-20260513_112413-d718b3.md",
+    "sprintsJson": "C:\\Users\\pablo\\OneDrive\\Documentos\\Oslo\\.lionclaw\\pipelines\\architecture-review\\20260513_112413-d718b3\\sprints-20260513_112413-d718b3.json"
+  }
+}

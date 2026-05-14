@@ -8,7 +8,7 @@ export const aiApi = {
       body: JSON.stringify(data),
     }),
   sendMessage: (data: AssistantRequest) =>
-    fetchApi<AssistantResponse>('/api/assistant', { method: 'POST', body: JSON.stringify(data) }),
+    fetchApi<AssistantResponse>('/api/ai/assistant', { method: 'POST', body: JSON.stringify(data) }),
 };
 
 export const cdssApi = {

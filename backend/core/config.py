@@ -5,7 +5,7 @@ Loads and validates environment variables using Pydantic Settings
 
 from typing import List
 
-from pydantic import AliasChoices, Field, validator
+from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -37,6 +37,9 @@ class Settings(BaseSettings):
     supabase_jwt_secret: str = Field(default="")
 
     # Database
+    # S4.3: In production, point to Supabase Pooler (port 6543, transaction mode)
+    # to avoid exhausting direct Postgres connections under load.
+    # Example: postgresql://postgres.[project]:[pwd]@aws-0-[region].pooler.supabase.com:6543/postgres
     database_url: str = Field(default="postgresql://localhost")
 
     # API Configuration
@@ -63,8 +66,9 @@ class Settings(BaseSettings):
     openai_api_key: str = Field(default="")
     groq_api_key: str = Field(default="")
 
-    @validator("session_secret_key")
-    def validate_session_secret(cls, v):
+    @field_validator("session_secret_key")
+    @classmethod
+    def validate_session_secret(cls, v: str) -> str:
         if v == "temporary_secret_key_change_me_in_production_32_chars":
             raise ValueError(
                 "SESSION_SECRET_KEY is set to the default insecure value. "
@@ -75,8 +79,9 @@ class Settings(BaseSettings):
             raise ValueError("SESSION_SECRET_KEY must be at least 32 characters long")
         return v
 
-    @validator("supabase_url")
-    def validate_supabase_url(cls, v):
+    @field_validator("supabase_url")
+    @classmethod
+    def validate_supabase_url(cls, v: str) -> str:
         if v == "https://placeholder.supabase.co":
             raise ValueError(
                 "SUPABASE_URL must be set to a real Supabase project URL (env: SUPABASE_URL)"

@@ -35,14 +35,15 @@ export function SwapRequestForm({ slot, onSuccess, onCancel }: SwapRequestFormPr
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setMessage('Validando regras de escala...');
     const result = await createSwapRequest(slot.slot_id, targetId, reason || undefined);
     if (result?.swap_request_id) {
       setStatus('success');
-      setMessage('Pedido enviado para aprovação.');
+      setMessage('Solicitação enviada para aprovação do gestor.');
       setTimeout(onSuccess, 1500);
     } else {
       setStatus('error');
-      setMessage('Erro ao criar pedido. Tente novamente.');
+      setMessage('Erro ao registrar solicitação. Verifique os dados e tente novamente.');
     }
   };
 
@@ -100,8 +101,11 @@ export function SwapRequestForm({ slot, onSuccess, onCancel }: SwapRequestFormPr
             disabled={!targetId || loading || status === 'success' || loadingDoctors}
             className="flex-1 px-4 py-2 rounded-lg bg-[#E9C349] text-[#041329] font-semibold text-sm hover:bg-[#E9C349]/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center justify-center gap-2"
           >
-            {loading ? <Loader2 size={14} className="animate-spin" /> : <ArrowLeftRight size={14} />}
-            Solicitar
+            {loading ? (
+              <><Loader2 size={14} className="animate-spin" /> Validando regras...</>
+            ) : (
+              <><ArrowLeftRight size={14} /> Enviar para Aprovação</>
+            )}
           </button>
         </div>
       </form>

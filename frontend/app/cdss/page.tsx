@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useRef, useEffect } from 'react';
-import { Send, Bot, User, Loader, AlertCircle, BookOpen, ChevronDown, ChevronUp, Stethoscope } from 'lucide-react';
+import { Send, Bot, User, Loader, AlertCircle, BookOpen, ChevronDown, ChevronUp, Stethoscope, Wrench } from 'lucide-react';
 import { DashboardLayout } from '@/components/DashboardLayout';
 import { cdssApi } from '@/lib/api';
 import { CdssResponse, CdssCitation, CdssConfidence, RosteringChatMessage } from '@/types';
@@ -62,6 +62,8 @@ const SUGGESTED_QUESTIONS = [
   'Profilaxia antibiótica pré-cirúrgica?',
 ];
 
+const MAINTENANCE = true;
+
 export default function CdssPage() {
   const [entries, setEntries] = useState<ChatEntry[]>([]);
   const [inputMsg, setInputMsg] = useState('');
@@ -82,7 +84,6 @@ export default function CdssPage() {
     setIsLoading(true);
     setError(null);
 
-    // Build history for context
     const history: RosteringChatMessage[] = entries.flatMap(e =>
       e.cdssData ? [{ role: 'user' as const, content: e.content }] : [{ role: e.role, content: e.content }]
     );
@@ -107,6 +108,32 @@ export default function CdssPage() {
     e.preventDefault();
     handleAsk(inputMsg);
   };
+
+  if (MAINTENANCE) {
+    return (
+      <DashboardLayout requiredRole="doctor">
+        <div className="flex items-center justify-center h-[calc(100vh-80px)] px-4">
+          <div className="text-center max-w-md">
+            <div className="inline-flex items-center justify-center w-20 h-20 rounded-2xl bg-amber-500/10 border border-amber-500/20 mb-6">
+              <Wrench size={36} className="text-amber-400" />
+            </div>
+            <h1 className="text-2xl font-bold text-gray-900 dark:text-white mb-2">
+              Em Manutenção
+            </h1>
+            <p className="text-gray-500 dark:text-gray-400 text-sm leading-relaxed mb-6">
+              O módulo de Suporte à Decisão Clínica está temporariamente indisponível enquanto realizamos melhorias.
+              <br className="hidden sm:block" />
+              Em breve estará de volta.
+            </p>
+            <span className="inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-bold uppercase tracking-widest bg-amber-500/10 text-amber-400 border border-amber-500/20">
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
+              Previsão de retorno em breve
+            </span>
+          </div>
+        </div>
+      </DashboardLayout>
+    );
+  }
 
   return (
     <DashboardLayout requiredRole="doctor">

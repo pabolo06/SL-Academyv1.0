@@ -5,10 +5,11 @@ export const dynamic = 'force-dynamic';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   ArrowLeftRight, Calendar, User, CheckCircle, XCircle,
-  Clock, Loader, AlertCircle, Send,
+  Clock, Loader, AlertCircle, Send, Trash2,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { DashboardLayout } from '@/components/DashboardLayout';
+import { useAuth } from '@/lib/hooks/useAuth';
 import { scheduleApi, shiftSwapApi } from '@/lib/api';
 import { ScheduleSlot, ShiftSwapRequest, SwapStatus } from '@/types';
 import { useToast } from '@/components/Toast';
@@ -25,21 +26,29 @@ const SHIFT_COLORS: Record<string, string> = {
   night: '#00dce5',
 };
 
+const PENDING_STATUSES: SwapStatus[] = ['PENDING_PEER', 'PENDING_MANAGER'];
+
 const STATUS_STYLES: Record<SwapStatus, string> = {
-  pending: 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400',
-  approved: 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400',
-  rejected: 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400',
+  PENDING_PEER:    'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400',
+  PENDING_MANAGER: 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400',
+  APPROVED_MANUAL: 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400',
+  APPROVED_AUTO:   'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400',
+  REJECTED:        'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400',
+  CANCELLED:       'bg-slate-100 text-slate-500 dark:bg-slate-700/30 dark:text-slate-400',
 };
 
 const STATUS_LABELS: Record<SwapStatus, string> = {
-  pending: 'Pendente',
-  approved: 'Aprovada',
-  rejected: 'Rejeitada',
+  PENDING_PEER:    'Aguard. par',
+  PENDING_MANAGER: 'Pendente',
+  APPROVED_MANUAL: 'Aprovada',
+  APPROVED_AUTO:   'Auto-aprovada',
+  REJECTED:        'Rejeitada',
+  CANCELLED:       'Cancelada',
 };
 
 function StatusIcon({ status }: { status: SwapStatus }) {
-  if (status === 'approved') return <CheckCircle size={14} />;
-  if (status === 'rejected') return <XCircle size={14} />;
+  if (status === 'APPROVED_MANUAL' || status === 'APPROVED_AUTO') return <CheckCircle size={14} />;
+  if (status === 'REJECTED' || status === 'CANCELLED') return <XCircle size={14} />;
   return <Clock size={14} />;
 }
 
@@ -59,6 +68,7 @@ interface DoctorInfo {
 }
 
 export default function ShiftSwapPage() {
+  const { user } = useAuth();
   const { showToast } = useToast();
 
   // Form state
@@ -79,10 +89,13 @@ export default function ShiftSwapPage() {
   const [requests, setRequests] = useState<ShiftSwapRequest[]>([]);
   const [historyLoading, setHistoryLoading] = useState(true);
   const [historyError, setHistoryError] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [clearingAll, setClearingAll] = useState(false);
 
   const today = useMemo(() => new Date().toISOString().slice(0, 10), []);
 
   const loadSlots = useCallback(async () => {
+    if (!user || user.role !== 'doctor') return;
     setSlotsLoading(true);
     setSlotsError(null);
     try {
@@ -95,7 +108,7 @@ export default function ShiftSwapPage() {
     } finally {
       setSlotsLoading(false);
     }
-  }, [today]);
+  }, [user, today]);
 
   const loadHistory = useCallback(async () => {
     setHistoryLoading(true);
@@ -139,7 +152,7 @@ export default function ShiftSwapPage() {
 
     // Duplicate request guard
     const hasPending = requests.some(
-      (r) => r.slot_id === selectedSlot.id && r.status === 'pending'
+      (r) => r.slot_id === selectedSlot.id && PENDING_STATUSES.includes(r.status)
     );
     if (hasPending) {
       showToast('error', 'Solicitação duplicada', 'Já existe uma solicitação pendente para este plantão');
@@ -177,6 +190,36 @@ export default function ShiftSwapPage() {
       showToast('error', 'Erro', msg);
     }
   };
+
+  const handleDelete = async (id: string) => {
+    setDeletingId(id);
+    try {
+      await shiftSwapApi.deleteHistory(id);
+      setRequests((prev) => prev.filter((r) => r.id !== id));
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : 'Falha ao excluir';
+      showToast('error', 'Erro ao excluir', msg);
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const handleClearCompleted = async () => {
+    const completed = requests.filter((r) => !PENDING_STATUSES.includes(r.status));
+    if (completed.length === 0) return;
+    setClearingAll(true);
+    const results = await Promise.allSettled(
+      completed.map((r) => shiftSwapApi.deleteHistory(r.id))
+    );
+    const failed = results.filter((r) => r.status === 'rejected').length;
+    setRequests((prev) => prev.filter((r) => PENDING_STATUSES.includes(r.status)));
+    if (failed > 0) {
+      showToast('error', 'Erro parcial', `${failed} registro(s) não puderam ser removidos.`);
+    }
+    setClearingAll(false);
+  };
+
+  const completedCount = requests.filter((r) => !PENDING_STATUSES.includes(r.status)).length;
 
   return (
     <DashboardLayout requiredRole="doctor">
@@ -438,16 +481,34 @@ export default function ShiftSwapPage() {
             transition={{ delay: 0.1 }}
             className="bg-white dark:bg-[#0d1c32] rounded-[2rem] md:rounded-[2.5rem] p-6 md:p-10 shadow-[0_20px_40px_-15px_rgba(4,19,41,0.04)] dark:shadow-none border border-transparent dark:border-white/5 self-start"
           >
-            <div className="flex items-center justify-between mb-6">
+            <div className="flex items-center justify-between mb-6 gap-3">
               <div>
                 <h2 className="text-base font-black text-[#041329] dark:text-white tracking-tight">Minhas Solicitações</h2>
                 <p className="text-xs font-bold text-[#76849f] dark:text-slate-400 uppercase tracking-widest">Histórico de trocas</p>
               </div>
-              {requests.length > 0 && (
-                <span className="px-3 py-1 bg-[#E9C349]/20 text-[#E9C349] text-xs font-black rounded-full">
-                  {requests.length}
-                </span>
-              )}
+              <div className="flex items-center gap-2 flex-shrink-0">
+                {requests.length > 0 && (
+                  <span className="px-3 py-1 bg-[#E9C349]/20 text-[#E9C349] text-xs font-black rounded-full">
+                    {requests.length}
+                  </span>
+                )}
+                {completedCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleClearCompleted}
+                    disabled={clearingAll}
+                    title={`Limpar ${completedCount} concluída${completedCount !== 1 ? 's' : ''}`}
+                    className="flex items-center gap-1.5 px-3 py-1.5 bg-[#ba1a1a]/5 hover:bg-[#ba1a1a]/15 border border-[#ba1a1a]/20 text-[#ba1a1a] rounded-xl text-[11px] font-black uppercase tracking-widest transition-all disabled:opacity-50"
+                  >
+                    {clearingAll ? (
+                      <Loader size={12} className="animate-spin" />
+                    ) : (
+                      <Trash2 size={12} />
+                    )}
+                    Limpar
+                  </button>
+                )}
+              </div>
             </div>
 
             {historyLoading ? (
@@ -500,11 +561,17 @@ export default function ShiftSwapPage() {
                     <div className="space-y-1.5 text-xs text-[#76849f] dark:text-slate-400 font-semibold">
                       <div className="flex items-center gap-2">
                         <Calendar size={12} className="text-[#E9C349] flex-shrink-0" />
-                        <span>Plantão: <span className="font-black text-[#041329] dark:text-white font-mono">...{req.slot_id.slice(-8)}</span></span>
+                        <span>Plantão: <span className="font-black text-[#041329] dark:text-white">
+                          {req.slot_date
+                            ? `${new Date(req.slot_date + 'T12:00:00').toLocaleDateString('pt-BR')} · ${SHIFT_LABELS[req.slot_shift ?? ''] ?? req.slot_shift ?? '—'}`
+                            : `...${req.slot_id.slice(-8)}`}
+                        </span></span>
                       </div>
                       <div className="flex items-center gap-2">
                         <User size={12} className="text-[#00dce5] flex-shrink-0" />
-                        <span>Médico alvo: <span className="font-black text-[#041329] dark:text-white font-mono">...{req.target_id.slice(-6)}</span></span>
+                        <span>Médico alvo: <span className="font-black text-[#041329] dark:text-white">
+                          {req.target_name ?? `...${req.target_id.slice(-6)}`}
+                        </span></span>
                       </div>
                       {req.reason && (
                         <p className="border-t border-[#e2e8f0] dark:border-white/5 pt-2 mt-2 leading-relaxed line-clamp-2">
@@ -513,7 +580,7 @@ export default function ShiftSwapPage() {
                       )}
                     </div>
 
-                    {req.status === 'pending' && (
+                    {PENDING_STATUSES.includes(req.status) ? (
                       <button
                         type="button"
                         onClick={() => handleWithdraw(req.id)}
@@ -521,6 +588,21 @@ export default function ShiftSwapPage() {
                       >
                         <XCircle size={14} />
                         Cancelar
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => handleDelete(req.id)}
+                        disabled={deletingId === req.id}
+                        title="Remover do histórico"
+                        className="flex items-center justify-center gap-1.5 self-end py-1.5 px-3 mt-1 text-[11px] font-black uppercase tracking-widest text-[#76849f] hover:text-[#ba1a1a] bg-transparent hover:bg-[#ba1a1a]/5 rounded-xl transition-all disabled:opacity-50"
+                      >
+                        {deletingId === req.id ? (
+                          <Loader size={12} className="animate-spin" />
+                        ) : (
+                          <Trash2 size={12} />
+                        )}
+                        Remover
                       </button>
                     )}
                   </motion.div>

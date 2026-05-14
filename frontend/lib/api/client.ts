@@ -82,10 +82,15 @@ export async function fetchApi<T>(
 
     if (!response.ok) {
       const error = await response.json().catch(() => ({ message: 'Unknown error' }));
-      throw new ApiError(
-        response.status,
-        error.error?.message || error.message || 'Request failed'
-      );
+      // FastAPI returns { detail: "..." } or { detail: { message: "...", errors: [...] } }
+      const detail = error.detail;
+      const msg =
+        typeof detail === 'string'
+          ? detail
+          : detail?.message
+          ? `${detail.message}${detail.errors?.length ? `: ${detail.errors.join('; ')}` : ''}`
+          : error.error?.message || error.message || 'Request failed';
+      throw new ApiError(response.status, msg);
     }
 
     if (response.status === 204 || response.headers.get('content-length') === '0') {

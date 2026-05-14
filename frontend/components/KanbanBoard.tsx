@@ -134,7 +134,7 @@ const DropCell = memo(({
   return (
     <div
       ref={setNodeRef}
-      className={`min-h-[88px] p-2 rounded-xl border transition-all duration-150 space-y-1.5 ${
+      className={`min-h-[110px] p-2.5 rounded-xl border transition-all duration-150 space-y-1.5 ${
         isOver
           ? `${color.bg} ${color.border} border-dashed`
           : isEmpty
@@ -770,7 +770,7 @@ export default function KanbanBoard({
           <div className="hidden md:block">
           {/* Grid */}
           {isLoading ? (
-            <div className="grid gap-3" style={{ gridTemplateColumns: `160px repeat(7, 180px)`, minWidth: '1420px' }}>
+            <div className="grid gap-3" style={{ gridTemplateColumns: `190px repeat(7, 210px)`, minWidth: '1660px' }}>
               {Array.from({ length: (shifts.length + 1) * 8 }).map((_, i) => (
                 <div key={i} className="h-10 rounded-lg bg-white/5 animate-pulse" />
               ))}
@@ -808,7 +808,7 @@ export default function KanbanBoard({
               <div ref={scrollRef} className="overflow-x-auto kanban-scroll pb-3">
               <div
                 className="grid gap-px bg-white/5 rounded-2xl overflow-hidden border border-white/5"
-                style={{ gridTemplateColumns: `160px repeat(7, 180px)`, minWidth: '1420px' }}
+                style={{ gridTemplateColumns: `190px repeat(7, 210px)`, minWidth: '1660px' }}
               >
                 {/* Header: turno label + days */}
                 <div className="bg-[#0d1c32] px-4 py-3 flex items-center">

@@ -13,4 +13,6 @@ export const doubtApi = {
     fetchApi<Doubt>('/api/doubts', { method: 'POST', body: JSON.stringify(data) }),
   answer: (id: string, answer: string) =>
     fetchApi<Doubt>(`/api/doubts/${id}`, { method: 'PATCH', body: JSON.stringify({ answer }) }),
+  delete: (id: string) =>
+    fetchApi<undefined>(`/api/doubts/${id}`, { method: 'DELETE' }),
 };

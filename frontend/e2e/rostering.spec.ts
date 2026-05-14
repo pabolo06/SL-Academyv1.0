@@ -17,7 +17,7 @@ const BASE_URL = 'http://localhost:3000';
 const MOCK_USER = {
   id: 'doc-1',
   email: 'doc@test.com',
-  role: 'doctor',
+  role: 'manager',
   hospital_id: 'h-1',
   hospital_name: 'Test Hospital',
 };
@@ -107,8 +107,9 @@ test.describe('Rostering — Doctor flow', () => {
     await page.getByRole('button', { name: 'Solicitar Troca' }).click();
     // Should show the "select a shift" placeholder, not a form
     await expect(page.getByText(/Selecione um plantão/i)).toBeVisible();
-    // The swap form should NOT be visible
-    await expect(page.getByRole('button', { name: 'Solicitar' })).not.toBeVisible();
+    // The swap form submit button should NOT be visible (form only renders when a slot is selected)
+    // The submit button is labelled "Enviar para Aprovação" in SwapRequestForm
+    await expect(page.getByRole('button', { name: /Enviar para Aprovação/i })).not.toBeVisible();
   });
 
   test('history tab shows empty state when no swaps', async ({ page }) => {

@@ -16,7 +16,7 @@ import {
 } from '@dnd-kit/core';
 import { motion, AnimatePresence } from 'framer-motion';
 
-import { RefreshCw, Layout, Clock, CheckCircle2, Filter, AlertCircle, Search, MessageSquare } from 'lucide-react';
+import { RefreshCw, Layout, Clock, CheckCircle2, Filter, AlertCircle, Search, MessageSquare, Trash2 } from 'lucide-react';
 
 function SkeletonDoubt() {
   return (
@@ -35,6 +35,7 @@ export default function ManagerDoubtsPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [lessonFilter, setLessonFilter] = useState<string>('');
+  const [isClearing, setIsClearing] = useState(false);
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 8 } })
@@ -69,6 +70,19 @@ export default function ManagerDoubtsPage() {
 
   const pendingDoubts = doubts.filter((d) => d.status === 'pending');
   const answeredDoubts = doubts.filter((d) => d.status === 'answered');
+
+  const handleClearResolved = async () => {
+    if (!answeredDoubts.length) return;
+    setIsClearing(true);
+    try {
+      await Promise.all(answeredDoubts.map((d) => doubtApi.delete(d.id)));
+      setDoubts((prev) => prev.filter((d) => d.status !== 'answered'));
+    } catch {
+      setError('Erro ao limpar registros resolvidos');
+    } finally {
+      setIsClearing(false);
+    }
+  };
 
   return (
     <DashboardLayout requiredRole="manager">
@@ -256,8 +270,20 @@ export default function ManagerDoubtsPage() {
                 <div className="flex items-center gap-4 py-4 border-b border-[#e2e8f0] dark:border-white/5">
                   <div className="w-2 h-2 rounded-full bg-[#00dce5] shadow-[0_0_8px_#00dce5]" />
                   <span className="text-[11px] font-black text-[#041329] dark:text-white uppercase tracking-[0.2em]">RESOLVED LOGS</span>
-                  <div className="ml-auto px-4 py-1.5 bg-white dark:bg-[#0d1c32] rounded-lg border border-[#e2e8f0] dark:border-white/10 text-[10px] font-black text-[#00dce5] shadow-sm">
-                    {answeredDoubts.length.toString().padStart(2, '0')}
+                  <div className="ml-auto flex items-center gap-3">
+                    {answeredDoubts.length > 0 && (
+                      <button
+                        onClick={handleClearResolved}
+                        disabled={isClearing}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-widest text-[#ba1a1a] bg-[#ba1a1a]/5 hover:bg-[#ba1a1a]/10 border border-[#ba1a1a]/20 transition-all disabled:opacity-50"
+                      >
+                        {isClearing ? <RefreshCw size={11} className="animate-spin" /> : <Trash2 size={11} />}
+                        Limpar
+                      </button>
+                    )}
+                    <div className="px-4 py-1.5 bg-white dark:bg-[#0d1c32] rounded-lg border border-[#e2e8f0] dark:border-white/10 text-[10px] font-black text-[#00dce5] shadow-sm">
+                      {answeredDoubts.length.toString().padStart(2, '0')}
+                    </div>
                   </div>
                 </div>
 

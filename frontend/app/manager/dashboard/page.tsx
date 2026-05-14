@@ -1,42 +1,22 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import Link from 'next/link';
 import { DashboardLayout } from '@/components/DashboardLayout';
 import { useAuthContext } from '@/lib/contexts/AuthContext';
 import { indicatorApi, occupationalApi, trackApi, testAttemptApi, lessonApi } from '@/lib/api';
 import { cacheGet, cacheSet, TTL } from '@/lib/cache';
-import { Indicator, OccupationalAlert } from '@/types';
+import { Indicator } from '@/types';
+import { useDashboardRealtime } from '@/lib/hooks/useDashboardRealtime';
 import {
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend,
-  ScatterChart, Scatter, PieChart, Pie, Cell, Sector,
+  ScatterChart, Scatter, PieChart, Pie, Cell,
 } from 'recharts';
 import { motion } from 'framer-motion';
 import {
   TrendingUp, ShieldCheck, DollarSign, AlertTriangle,
-  BookOpen, MessageSquare, ChevronRight, Activity,
+  BookOpen, MessageSquare, ChevronRight, BarChart3,
 } from 'lucide-react';
-
-// ── Seed data used as baseline when indicator table is sparse ──────────────────
-const ECONOMY_SEED = [
-  { month: 'Jan', retencao: 28000, glosas: 12000 },
-  { month: 'Fev', retencao: 31000, glosas: 10500 },
-  { month: 'Mar', retencao: 34500, glosas: 9200 },
-  { month: 'Abr', retencao: 37000, glosas: 8400 },
-  { month: 'Mai', retencao: 41000, glosas: 7100 },
-  { month: 'Jun', retencao: 45000, glosas: 6500 },
-];
-
-const SCATTER_SEED = [
-  { conclusao: 45, reducao: 5200 },
-  { conclusao: 58, reducao: 7800 },
-  { conclusao: 67, reducao: 9300 },
-  { conclusao: 74, reducao: 11200 },
-  { conclusao: 82, reducao: 14600 },
-  { conclusao: 91, reducao: 18900 },
-  { conclusao: 95, reducao: 22400 },
-  { conclusao: 100, reducao: 27100 },
-];
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -46,6 +26,7 @@ interface KpiData {
   engagementScore: number;
   totalAlerts: number;
   ackedAlerts: number;
+  attemptCount: number;
 }
 
 interface EconomyPoint {
@@ -79,8 +60,7 @@ function buildEconomyData(indicators: Indicator[]): EconomyPoint[] {
       byMonth[m].glosas += ind.value * 0.4;
     }
   });
-  const points = Object.values(byMonth);
-  return points.length >= 3 ? points : ECONOMY_SEED;
+  return Object.values(byMonth);
 }
 
 function buildScatterData(indicators: Indicator[], avgScore: number): ScatterPoint[] {
@@ -88,13 +68,11 @@ function buildScatterData(indicators: Indicator[], avgScore: number): ScatterPoi
     const cat = i.category?.toLowerCase() || '';
     return cat.includes('financ') || cat.includes('custo') || cat.includes('glosa') || cat.includes('economia');
   });
-  if (financial.length >= 4) {
-    return financial.map((ind, idx) => ({
-      conclusao: Math.min(100, avgScore + (idx * 5) % 30),
-      reducao: ind.value,
-    }));
-  }
-  return SCATTER_SEED;
+  if (!financial.length || !avgScore) return [];
+  return financial.map((ind, idx) => ({
+    conclusao: Math.min(100, avgScore + (idx * 5) % 30),
+    reducao: ind.value,
+  }));
 }
 
 // ── Custom Gauge (RadialPie) ────────────────────────────────────────────────────
@@ -135,6 +113,19 @@ function BurnoutGauge({ pct }: { pct: number }) {
   );
 }
 
+// ── Empty state ────────────────────────────────────────────────────────────────
+
+function EmptyChart({ message }: { message: string }) {
+  return (
+    <div className="h-56 flex flex-col items-center justify-center gap-3 text-center px-6">
+      <div className="w-12 h-12 rounded-2xl bg-[#f7f9fb] dark:bg-[#041329] flex items-center justify-center text-[#76849f]">
+        <BarChart3 size={20} />
+      </div>
+      <p className="text-xs font-bold text-[#76849f] dark:text-slate-400 max-w-xs">{message}</p>
+    </div>
+  );
+}
+
 // ── Custom tooltip ─────────────────────────────────────────────────────────────
 
 function CurrencyTooltip({ active, payload, label }: any) {
@@ -153,28 +144,34 @@ function CurrencyTooltip({ active, payload, label }: any) {
 
 // ── Page ───────────────────────────────────────────────────────────────────────
 
+const EMPTY_KPI: KpiData = {
+  economiaTotal: 0,
+  burnoutReduction: 0,
+  engagementScore: 0,
+  totalAlerts: 0,
+  ackedAlerts: 0,
+  attemptCount: 0,
+};
+
 export default function ManagerDashboardPage() {
   const { user } = useAuthContext();
-  const [kpi, setKpi] = useState<KpiData>({ economiaTotal: 0, burnoutReduction: 0, engagementScore: 0, totalAlerts: 0, ackedAlerts: 0 });
-  const [economyData, setEconomyData] = useState<EconomyPoint[]>(ECONOMY_SEED);
-  const [scatterData, setScatterData] = useState<ScatterPoint[]>(SCATTER_SEED);
+  const [kpi, setKpi] = useState<KpiData>(EMPTY_KPI);
+  const [economyData, setEconomyData] = useState<EconomyPoint[]>([]);
+  const [scatterData, setScatterData] = useState<ScatterPoint[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (user) load();
-  }, [user?.id]);
-
-  async function load() {
+  const load = useCallback(async (forceRefresh = false) => {
     try {
-      // Show stale data instantly if cached
-      const cachedKpi = cacheGet<KpiData>('mgr_kpi', TTL.INDICATORS);
-      const cachedEcon = cacheGet<EconomyPoint[]>('mgr_economy', TTL.INDICATORS);
-      const cachedScatter = cacheGet<ScatterPoint[]>('mgr_scatter', TTL.INDICATORS);
-      if (cachedKpi) { setKpi(cachedKpi); setIsLoading(false); }
-      if (cachedEcon) setEconomyData(cachedEcon);
-      if (cachedScatter) setScatterData(cachedScatter);
-      if (cachedKpi && cachedEcon && cachedScatter) return; // fully cached
+      if (!forceRefresh) {
+        const cachedKpi = cacheGet<KpiData>('mgr_kpi', TTL.INDICATORS);
+        const cachedEcon = cacheGet<EconomyPoint[]>('mgr_economy', TTL.INDICATORS);
+        const cachedScatter = cacheGet<ScatterPoint[]>('mgr_scatter', TTL.INDICATORS);
+        if (cachedKpi) { setKpi(cachedKpi); setIsLoading(false); }
+        if (cachedEcon) setEconomyData(cachedEcon);
+        if (cachedScatter) setScatterData(cachedScatter);
+        if (cachedKpi && cachedEcon && cachedScatter) return;
+      }
 
       setIsLoading(true);
       setError(null);
@@ -194,16 +191,16 @@ export default function ManagerDashboardPage() {
 
       // Compute avg test score — cap at 5 tracks × 20 lessons to avoid N+1
       let avgScore = 0;
+      let attemptCount = 0;
       if (tracks.length > 0) {
         const lessons = (await Promise.all(tracks.slice(0, 5).map((t) => lessonApi.getByTrack(t.id).catch(() => [])))).flat();
         const attempts = (await Promise.all(lessons.slice(0, 20).map((l) => testAttemptApi.getByLesson(l.id).catch(() => [])))).flat();
-        avgScore = attempts.length > 0 ? attempts.reduce((s, a) => s + a.score, 0) / attempts.length : 72;
-      } else {
-        avgScore = 72;
+        attemptCount = attempts.length;
+        avgScore = attempts.length > 0 ? attempts.reduce((s, a) => s + a.score, 0) / attempts.length : 0;
       }
 
       const totalAlerts = unackedAlerts.length + ackedAlerts.length;
-      const burnoutReduction = totalAlerts > 0 ? (ackedAlerts.length / totalAlerts) * 100 : 68;
+      const burnoutReduction = totalAlerts > 0 ? (ackedAlerts.length / totalAlerts) * 100 : 0;
 
       const economiaTotal = indicators
         .filter((i) => {
@@ -213,11 +210,12 @@ export default function ManagerDashboardPage() {
         .reduce((s, i) => s + i.value, 0);
 
       const newKpi: KpiData = {
-        economiaTotal: economiaTotal || 247800,
+        economiaTotal,
         burnoutReduction,
         engagementScore: avgScore,
         totalAlerts,
         ackedAlerts: ackedAlerts.length,
+        attemptCount,
       };
       const newEcon = buildEconomyData(indicators);
       const newScatter = buildScatterData(indicators, avgScore);
@@ -234,31 +232,46 @@ export default function ManagerDashboardPage() {
     } finally {
       setIsLoading(false);
     }
-  }
+  }, []);
+
+  useEffect(() => {
+    if (user) load();
+  }, [user?.id, load]);
+
+  // Realtime: re-fetch dashboard quando indicators/burnout_alerts/test_attempts mudarem
+  useDashboardRealtime({
+    hospitalId: user?.hospital_id,
+    enabled: !!user,
+    onChange: () => load(true),
+  });
+
+  const hasEconomy = kpi.economiaTotal > 0;
+  const hasBurnout = kpi.totalAlerts > 0;
+  const hasEngagement = kpi.attemptCount > 0;
 
   const kpiCards = useMemo(() => [
     {
       label: 'Economia Projetada',
-      value: `R$ ${(kpi.economiaTotal / 1000).toFixed(0)}k`,
-      desc: 'Retenção + redução de glosas',
+      value: hasEconomy ? `R$ ${(kpi.economiaTotal / 1000).toFixed(0)}k` : '—',
+      desc: hasEconomy ? 'Retenção + redução de glosas' : 'Sem indicadores financeiros ainda',
       icon: <DollarSign size={22} />,
       color: '#00dce5',
     },
     {
       label: 'Redução de Burnout',
-      value: `${kpi.burnoutReduction.toFixed(0)}%`,
-      desc: 'Alertas resolvidos vs total',
+      value: hasBurnout ? `${kpi.burnoutReduction.toFixed(0)}%` : '—',
+      desc: hasBurnout ? 'Alertas resolvidos vs total' : 'Sem alertas registrados ainda',
       icon: <ShieldCheck size={22} />,
       color: '#22c55e',
     },
     {
       label: 'Score de Engajamento',
-      value: `${kpi.engagementScore.toFixed(0)}pts`,
-      desc: 'Média de proficiência clínica',
+      value: hasEngagement ? `${kpi.engagementScore.toFixed(0)}pts` : '—',
+      desc: hasEngagement ? `Média de ${kpi.attemptCount} avaliações` : 'Sem testes realizados ainda',
       icon: <TrendingUp size={22} />,
       color: '#E9C349',
     },
-  ], [kpi]);
+  ], [kpi, hasEconomy, hasBurnout, hasEngagement]);
 
   return (
     <DashboardLayout requiredRole="manager">
@@ -284,7 +297,7 @@ export default function ManagerDashboardPage() {
             <div className="bg-[#ba1a1a]/10 border border-[#ba1a1a]/20 px-4 py-3 rounded-2xl flex items-center gap-3">
               <AlertTriangle size={16} className="text-[#ba1a1a]" />
               <p className="text-xs font-bold text-[#041329] dark:text-white">{error}</p>
-              <button onClick={load} className="text-xs font-black text-[#ba1a1a] hover:underline ml-2">
+              <button onClick={() => load(true)} className="text-xs font-black text-[#ba1a1a] hover:underline ml-2">
                 Recarregar
               </button>
             </div>
@@ -312,7 +325,7 @@ export default function ManagerDashboardPage() {
                     {icon}
                   </div>
                   <p className="text-[10px] font-black text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-widest mb-1">{label}</p>
-                  <h3 className="text-4xl font-black tracking-tighter" style={{ color }}>{value}</h3>
+                  <h3 className="text-4xl font-black tracking-tighter" style={{ color: value === '—' ? '#76849f' : color }}>{value}</h3>
                   <p className="text-xs text-[#76849f] dark:text-slate-400 mt-2 font-medium">{desc}</p>
                 </>
               )}
@@ -336,6 +349,8 @@ export default function ManagerDashboardPage() {
             </div>
             {isLoading ? (
               <div className="h-56 bg-[#f2f4f6] dark:bg-[#041329] rounded-2xl animate-pulse" />
+            ) : economyData.length === 0 ? (
+              <EmptyChart message="Nenhum indicador financeiro registrado. Importe dados de retenção/glosas para ver a série temporal." />
             ) : (
               <ResponsiveContainer width="100%" height={220}>
                 <LineChart data={economyData} margin={{ top: 4, right: 4, left: -10, bottom: 0 }}>
@@ -366,12 +381,16 @@ export default function ManagerDashboardPage() {
               <div className="flex-1 flex items-center justify-center">
                 <div className="w-36 h-36 bg-[#f2f4f6] dark:bg-[#041329] rounded-full animate-pulse" />
               </div>
+            ) : !hasBurnout ? (
+              <div className="flex-1 flex items-center justify-center">
+                <EmptyChart message="Nenhum alerta de burnout registrado ainda." />
+              </div>
             ) : (
               <div className="flex-1 flex flex-col items-center justify-center gap-4">
                 <BurnoutGauge pct={kpi.burnoutReduction} />
                 <div className="text-center">
                   <p className="text-xs font-semibold text-[#76849f] dark:text-slate-400">
-                    {kpi.ackedAlerts} alertas resolvidos de {kpi.totalAlerts || '—'} total
+                    {kpi.ackedAlerts} alertas resolvidos de {kpi.totalAlerts} total
                   </p>
                   <p className="text-[10px] text-[#76849f] dark:text-slate-500 mt-1">
                     Módulo Occupational Health
@@ -396,13 +415,17 @@ export default function ManagerDashboardPage() {
                 Conclusão de Treinamentos vs Redução de Custos (R$)
               </h3>
             </div>
-            <div className="flex items-center gap-2 bg-[#00dce5]/10 px-3 py-1.5 rounded-full">
-              <div className="w-2 h-2 rounded-full bg-[#00dce5]" />
-              <span className="text-[10px] font-bold text-[#00dce5] uppercase tracking-wider">Correlação Positiva</span>
-            </div>
+            {scatterData.length > 0 && (
+              <div className="flex items-center gap-2 bg-[#00dce5]/10 px-3 py-1.5 rounded-full">
+                <div className="w-2 h-2 rounded-full bg-[#00dce5]" />
+                <span className="text-[10px] font-bold text-[#00dce5] uppercase tracking-wider">Correlação Positiva</span>
+              </div>
+            )}
           </div>
           {isLoading ? (
             <div className="h-52 bg-[#f2f4f6] dark:bg-[#041329] rounded-2xl animate-pulse" />
+          ) : scatterData.length === 0 ? (
+            <EmptyChart message="Dados insuficientes — é preciso ter indicadores financeiros e testes realizados pelos médicos." />
           ) : (
             <ResponsiveContainer width="100%" height={210}>
               <ScatterChart margin={{ top: 4, right: 20, left: -10, bottom: 0 }}>

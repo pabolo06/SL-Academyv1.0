@@ -61,6 +61,51 @@ cd backend && celery -A core.celery_app worker
 cd backend && celery -A core.celery_app beat
 ```
 
+## Linting & Formatação
+
+**Backend** (Python 3.11 · venv em `backend/.venv311`):
+- Formatação: `cd backend && .venv311/Scripts/python.exe -m black --line-length 100 .`
+- Lint: `cd backend && .venv311/Scripts/python.exe -m flake8 <arquivo> --max-line-length=100 --ignore=E501,W503`
+- Import sort: `cd backend && .venv311/Scripts/python.exe -m isort --profile black --skip .venv --skip .venv311 .`
+- Testes: `cd backend && .venv311/Scripts/python.exe -m pytest tests/ -v`
+- **Não usar `ruff`** — não está instalado neste projeto.
+
+**Frontend** (Next.js 14 · TypeScript):
+- Lint + fix: `cd frontend && npx eslint --fix <arquivo>`
+- Type check: `cd frontend && npx tsc --noEmit`
+- Testes unitários: `cd frontend && npm run test:ci`
+- E2E: `cd frontend && npm run test:e2e`
+
+**Hooks automáticos** (configurados em `.claude/settings.json`):
+- Ao editar `.py` → `black` auto-formata + `flake8` reporta erros
+- Ao editar `.ts/.tsx/.js/.jsx` → `eslint --fix` auto-corrige + reporta erros restantes
+
+## Gerenciamento de Processos
+
+- Antes de assumir que uma mudança de código entrou em vigor, verificar se não há processos stale (uvicorn, node) rodando código antigo.
+- No Windows, verificar processos tanto no WSL quanto no Windows nativo com `Get-Process python` ou `tasklist | findstr python`.
+- Após mudanças no backend, matar processos stale, reiniciar com o venv correto e bater um health endpoint antes de debugar qualquer erro reportado.
+
+## Restrições de Ambiente
+
+- Este projeto **não deve rodar** de dentro de um diretório sincronizado pelo OneDrive — file locking pode quebrar artefatos de build.
+- Processos Windows nativos devem ser encerrados com PowerShell/tasklist, não com comandos kill do WSL.
+
+## Arquitetura — Preferências
+
+- Para uploads de arquivos/vídeos, preferir uploads diretos client-side; **não usar presigned URL flows**.
+
+## Secrets & Deploy
+
+- Nunca commitar secrets; escanear por chaves expostas antes de qualquer commit.
+- Ao rotacionar chaves Supabase/API, atualizar tanto Vercel quanto Railway.
+- Para mudanças de env vars no Vercel, usar a CLI com project link explícito (o MCP não consegue setar env vars diretamente).
+
+## Debugging — Regra dos 2 Attempts
+
+- Se a mesma abordagem falhar 2 vezes, **parar** e apresentar 2-3 alternativas arquiteturais antes de continuar iterando.
+- Não continuar patchando a mesma abordagem indefinidamente.
+
 ## Erros Railway
 
 Antes de corrigir qualquer erro de startup no Railway, ler `RAILWAY_ERRORS.md` na raiz.

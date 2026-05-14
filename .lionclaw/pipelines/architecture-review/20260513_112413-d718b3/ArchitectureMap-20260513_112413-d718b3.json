@@ -1,0 +1,346 @@
+{
+  "runId": "20260513_112413-d718b3",
+  "summary": "SL Academy e uma plataforma B2B multi-tenant de educacao hospitalar que combina microlearning (video-aulas + avaliacoes pre/pos-teste) com gestao de indicadores hospitalares e escalas medicas. Backend FastAPI + Supabase (PostgreSQL com RLS), frontend Next.js 14 (App Router), deploy em Railway (API + Celery worker + cron) e Vercel (frontend).",
+  "domainVocabulary": [
+    { "term": "Hospital", "meaning": "Tenant raiz do sistema — cada hospital e um tenant isolado via RLS" },
+    { "term": "Profile", "meaning": "Usuario (medico ou gestor) vinculado a um hospital via auth.users do Supabase" },
+    { "term": "Track", "meaning": "Trilha de aprendizado — colecao ordenada de Lessons" },
+    { "term": "Lesson", "meaning": "Unidade de aprendizado com video, descricao e questoes pre/pos-teste" },
+    { "term": "Question", "meaning": "Questao de avaliacao (tipo pre ou post) vinculada a uma Lesson" },
+    { "term": "TestAttempt", "meaning": "Tentativa de avaliacao de um medico em uma Lesson com score" },
+    { "term": "Doubt", "meaning": "Duvida enviada por medico sobre uma Lesson (fluxo Kanban para gestores)" },
+    { "term": "Indicator", "meaning": "Metrica hospitalar (ex: taxa de infeccao) com categoria e data de referencia" },
+    { "term": "Schedule", "meaning": "Escala semanal de plantoes de um hospital" },
+    { "term": "ScheduleSlot", "meaning": "Slot individual: medico + data + turno dentro de um Schedule" },
+    { "term": "ShiftSwap", "meaning": "Solicitacao de troca de plantao com maquina de estados (6 status)" },
+    { "term": "Elite", "meaning": "Medico com alta performance (score >= 70, conclusao >= 80%) que obtem autoaprovacao de trocas" },
+    { "term": "CDSS", "meaning": "Clinical Decision Support System — RAG sobre protocolos internos via embeddings OpenAI + LLM Groq" },
+    { "term": "Watcher", "meaning": "Monitor de diretrizes clinicas externas (PubMed, Ministerio da Saude) via web scraping" },
+    { "term": "BurnoutAnalyzer", "meaning": "Servico que analisa carga horaria e gera alertas de risco de burnout" },
+    { "term": "MicroLearning", "meaning": "Recertificacao automatica de medicos com certificacoes vencidas (>180 dias)" },
+    { "term": "RLS", "meaning": "Row Level Security do PostgreSQL — mecanismo de isolamento multi-tenant" },
+    { "term": "Celery", "meaning": "Fila de tarefas async (embeddings, watcher semanal) via Redis" }
+  ],
+  "modules": [
+    {
+      "id": "backend-core",
+      "name": "Backend Core",
+      "path": "backend/core/",
+      "role": "Infraestrutura fundamental: configuracao (pydantic-settings), conexao Supabase (Database wrapper), app Celery, cache, monitoring, alertas e gestao de secrets",
+      "callers": ["backend-api-routes", "backend-services", "backend-middleware", "backend-utils", "backend-tasks", "backend-scripts"],
+      "dependencies": ["supabase-py", "celery", "redis", "pydantic-settings", "sentry-sdk"],
+      "risk": "medium",
+      "layer": "main",
+      "kind": "service"
+    },
+    {
+      "id": "backend-api-routes",
+      "name": "Backend API Routes",
+      "path": "backend/api/routes/",
+      "role": "18 route handlers FastAPI: auth, tracks, lessons, questions, test_attempts, doubts, indicators, ai, upload, admin, youtube, schedule, monitoring, cdss, rostering, watcher, occupational, health, shift_swap. ~4982 linhas totais",
+      "callers": ["frontend-api-proxy"],
+      "dependencies": ["backend-core", "backend-services", "backend-models", "backend-middleware", "backend-utils"],
+      "risk": "high",
+      "layer": "main",
+      "kind": "service"
+    },
+    {
+      "id": "backend-services",
+      "name": "Backend Services",
+      "path": "backend/services/",
+      "role": "Logica de negocio: 14 servicos — ai_service (Groq LLM), rostering_service (deterministico), shift_swap_service (maquina de estados + Elite), cdss_service (RAG), burnout_analyzer, fhir_integration, micro_learning, scrapling_watcher, scoring, indicators, idempotency, audit_logger, admin_supabase, authorization_audit. ~2538 linhas",
+      "callers": ["backend-api-routes", "backend-tasks", "backend-scripts"],
+      "dependencies": ["backend-core", "backend-models", "groq", "openai", "scrapling", "httpx", "tenacity"],
+      "risk": "high",
+      "layer": "main",
+      "kind": "engine"
+    },
+    {
+      "id": "backend-models",
+      "name": "Backend Models",
+      "path": "backend/models/",
+      "role": "Modelos Pydantic para validacao de request/response: auth, tracks, tests, doubts, indicators, schedule, shift_swap, ai",
+      "callers": ["backend-api-routes", "backend-services"],
+      "dependencies": ["pydantic"],
+      "risk": "low",
+      "layer": "shared",
+      "kind": "util"
+    },
+    {
+      "id": "backend-middleware",
+      "name": "Backend Middleware",
+      "path": "backend/middleware/",
+      "role": "Middleware HTTP: SessionValidationMiddleware (auth JWT + cookie), error_handler, monitoring. Decodifica JWT Supabase e cookies Iron Session",
+      "callers": ["backend-main"],
+      "dependencies": ["backend-core", "backend-utils"],
+      "risk": "high",
+      "layer": "main",
+      "kind": "adapter"
+    },
+    {
+      "id": "backend-utils",
+      "name": "Backend Utils",
+      "path": "backend/utils/",
+      "role": "Utilitarios transversais: audit_logger, celery_status, database_retry (tenacity), file_validation (magic), pii_scrubber, purge_deleted, rate_limiter (in-memory), session manager, input validation",
+      "callers": ["backend-middleware", "backend-api-routes", "backend-services"],
+      "dependencies": ["backend-core"],
+      "risk": "low",
+      "layer": "shared",
+      "kind": "util"
+    },
+    {
+      "id": "backend-tasks",
+      "name": "Backend Celery Tasks",
+      "path": "backend/tasks/",
+      "role": "Tarefas Celery assincronas: embed_single_lesson (embeddings OpenAI), weekly_watcher (scraping periodico). Executam fora do event loop FastAPI no Celery worker",
+      "callers": ["celery-beat", "backend-api-routes"],
+      "dependencies": ["backend-core", "backend-services"],
+      "risk": "medium",
+      "layer": "main",
+      "kind": "engine"
+    },
+    {
+      "id": "backend-scripts",
+      "name": "Backend Scripts",
+      "path": "backend/scripts/",
+      "role": "Scripts de manutencao: occupational_cron (Railway Cron — burnout + micro-learning), backup/restore DB, rotate_secrets, warm_cache",
+      "callers": ["railway-cron"],
+      "dependencies": ["backend-core", "backend-services"],
+      "risk": "low",
+      "layer": "main",
+      "kind": "service"
+    },
+    {
+      "id": "backend-main",
+      "name": "Backend Entry Point",
+      "path": "backend/main.py",
+      "role": "Entry point FastAPI: cria app, registra middlewares (CORS, SecurityHeaders, HTTPS redirect, SessionValidation), inclui todos os 18 routers, configura Sentry e JSON logging",
+      "callers": ["uvicorn", "railway"],
+      "dependencies": ["backend-core", "backend-api-routes", "backend-middleware"],
+      "risk": "medium",
+      "layer": "main",
+      "kind": "service"
+    },
+    {
+      "id": "frontend-app-pages",
+      "name": "Frontend Pages (App Router)",
+      "path": "frontend/app/",
+      "role": "Paginas Next.js 14: login medico/gestor, dashboard medico, area do gestor (dashboard, trilhas, duvidas, escala, shift-swaps, rostering, saude ocupacional, watcher, usuarios), trilhas/licoes, duvidas, CDSS, plantoes, privacidade/termos",
+      "callers": ["browser-users"],
+      "dependencies": ["frontend-components", "frontend-lib", "frontend-types"],
+      "risk": "medium",
+      "layer": "frontend",
+      "kind": "ui"
+    },
+    {
+      "id": "frontend-components",
+      "name": "Frontend Components",
+      "path": "frontend/components/",
+      "role": "Componentes React reutilizaveis: DashboardLayout, AIAssistant (chat), VideoPlayer, KanbanBoard (duvidas), ErrorBoundary, rostering/ (SwapRequestForm, PendingSwapsTable, MyScheduleTable, SwapHistoryTable), SystemHealthBanner, ImageUpload, SpreadsheetUpload, Toast, FormField, etc.",
+      "callers": ["frontend-app-pages"],
+      "dependencies": ["frontend-lib", "frontend-types", "radix-ui", "lucide-react", "framer-motion", "recharts", "react-hook-form"],
+      "risk": "medium",
+      "layer": "frontend",
+      "kind": "ui"
+    },
+    {
+      "id": "frontend-lib",
+      "name": "Frontend Lib",
+      "path": "frontend/lib/",
+      "role": "Infraestrutura frontend: API clients (fetchApi + modulos por dominio), AuthContext (estado global de auth), supabase client (browser/server), config, cache helper, offlineDb (IndexedDB), fileUpload utils",
+      "callers": ["frontend-components", "frontend-app-pages"],
+      "dependencies": ["@supabase/supabase-js", "@supabase/ssr", "iron-session", "swr", "idb"],
+      "risk": "medium",
+      "layer": "frontend",
+      "kind": "service"
+    },
+    {
+      "id": "frontend-types",
+      "name": "Frontend Types",
+      "path": "frontend/types/",
+      "role": "Definicoes TypeScript compartilhadas: UserProfile, Track, Lesson, Question, TestAttempt, Doubt, Indicator, Schedule, ShiftSwapRequest, CdssResponse, OccupationalAlert, etc. (~389 linhas)",
+      "callers": ["frontend-lib", "frontend-components", "frontend-app-pages"],
+      "dependencies": [],
+      "risk": "low",
+      "layer": "shared",
+      "kind": "util"
+    },
+    {
+      "id": "frontend-api-proxy",
+      "name": "Frontend API Proxy",
+      "path": "frontend/app/api/[...proxy]/route.ts",
+      "role": "Catch-all route handler Next.js que proxeia /api/* para o backend FastAPI em Railway. Garante forwarding correto de cookies (Set-Cookie) entre dominios. Seam critico entre frontend e backend",
+      "callers": ["frontend-lib"],
+      "dependencies": [],
+      "risk": "high",
+      "layer": "ipc",
+      "kind": "adapter"
+    },
+    {
+      "id": "frontend-middleware",
+      "name": "Frontend Middleware",
+      "path": "frontend/middleware.ts",
+      "role": "Next.js middleware: verifica cookie de presenca (sl_session_presence) em rotas protegidas e redireciona para login quando ausente. Separa rotas de medico vs gestor",
+      "callers": ["nextjs-runtime"],
+      "dependencies": [],
+      "risk": "low",
+      "layer": "frontend",
+      "kind": "adapter"
+    },
+    {
+      "id": "supabase-migrations",
+      "name": "Supabase Migrations",
+      "path": "supabase/migrations/",
+      "role": "33 migracoes SQL: schema core (hospitals, profiles, tracks, lessons, questions, test_attempts, doubts, indicators), schedules, shift_swaps (maquina de estados ENUM), cdss_functions, clinical_alerts, occupational_health, RLS policies, triggers, indexes, RPCs de aprovacao, audit logs imutaveis, session revocations, idempotency logs",
+      "callers": ["supabase-cli"],
+      "dependencies": ["supabase-postgresql"],
+      "risk": "high",
+      "layer": "data",
+      "kind": "store"
+    },
+    {
+      "id": "infra-deploy",
+      "name": "Infra & Deploy Config",
+      "path": "Dockerfile, railway.json, railway.worker.json, railway.cron.json, vercel.json",
+      "role": "Topologia de producao: Dockerfile Python 3.11, railway.json (API uvicorn), railway.worker.json (Celery worker), railway.cron.json (occupational_cron.py), vercel.json (frontend Next.js)",
+      "callers": ["ci-cd"],
+      "dependencies": ["docker", "railway", "vercel"],
+      "risk": "medium",
+      "layer": "external",
+      "kind": "adapter"
+    }
+  ],
+  "flows": [
+    {
+      "id": "flow-auth",
+      "name": "Autenticacao (Login Medico)",
+      "steps": [
+        "Medico submete email/senha no frontend (/login)",
+        "Frontend chama /api/auth/login/medico via proxy catch-all",
+        "Backend valida credenciais via Supabase Auth, gera sessao (cookie httpOnly)",
+        "Frontend recebe perfil do usuario, seta cookie de presenca (sl_session_presence)",
+        "AuthContext (React) armazena UserProfile e redireciona para /dashboard",
+        "Middleware Next.js verifica cookie de presenca em rotas protegidas"
+      ]
+    },
+    {
+      "id": "flow-learning",
+      "name": "Aprendizado (Medico Consome Trilha)",
+      "steps": [
+        "Medico navega para /tracks — lista trilhas do hospital via trackApi",
+        "Seleciona trilha -> /tracks/[trackId] -> lista licoes",
+        "Acessa licao -> /lessons/[lessonId] -> VideoPlayer + questoes",
+        "Faz pre-teste -> POST /api/test-attempts (scoring_service calcula nota)",
+        "Assiste video (progresso rastreado via VideoPlayer)",
+        "Faz pos-teste -> POST /api/test-attempts (score atualizado)",
+        "AI recomenda proximas licoes baseada em gap de score (ai_service via Groq)"
+      ]
+    },
+    {
+      "id": "flow-shift-swap",
+      "name": "Troca de Plantao (Shift Swap)",
+      "steps": [
+        "Medico acessa /shifts/swap -> SwapRequestForm",
+        "Frontend chama POST /api/shift-swap/ com slot_id e target_id",
+        "Backend valida constraints (Hard Rules): descanso 11h, carga semanal, conflito horario, competencia",
+        "Se medico Elite (score >= 70 E conclusao >= 80%) E constraints OK: status = APPROVED_AUTO, schedule atualizado",
+        "Caso contrario: status = PENDING_MANAGER, entra na fila do gestor",
+        "Gestor acessa /manager/shift-swaps -> PendingSwapsTable com badges de risco",
+        "Gestor aprova (POST /api/shift-swap/{id}/approve) ou rejeita -> schedule atualizado"
+      ]
+    },
+    {
+      "id": "flow-cdss",
+      "name": "CDSS (Suporte Clinico RAG)",
+      "steps": [
+        "Medico acessa /cdss -> envia pergunta clinica",
+        "Frontend chama POST /api/cdss/ask",
+        "Backend gera embedding da pergunta via OpenAI (text-embedding-3-small)",
+        "pgvector busca licoes/protocolos mais relevantes por similaridade de cosseno",
+        "LLM (Groq) recebe pergunta + contexto recuperado e gera resposta com citacoes",
+        "Frontend exibe resposta + links para licoes fonte com confidence level"
+      ]
+    },
+    {
+      "id": "flow-manager-dashboard",
+      "name": "Gestor (Dashboard + Indicadores)",
+      "steps": [
+        "Gestor acessa /manager/dashboard -> dashboards de efetividade",
+        "Acompanha indicadores hospitalares via /api/indicators",
+        "Importa dados CSV/Excel (SpreadsheetUpload -> indicatorApi)",
+        "Visualiza correlacao treinamento vs resultados (recharts)",
+        "Gerencia duvidas no Kanban (/manager/doubts)"
+      ]
+    }
+  ],
+  "hotspots": [
+    {
+      "id": "hotspot-1",
+      "title": "Shift Swap — maquina de estados, Elite e concorrencia",
+      "paths": [
+        "backend/api/routes/shift_swap.py",
+        "backend/services/shift_swap_service.py",
+        "supabase/migrations/012_shift_swaps.sql",
+        "supabase/migrations/020_refactor_shift_swap_states.sql",
+        "supabase/migrations/021_shift_swap_approve_rpc.sql",
+        "supabase/migrations/023_auto_approve_elite_rpc.sql",
+        "frontend/components/rostering/"
+      ],
+      "reason": "Maior module da codebase (897+433 linhas). Implementa maquina de estados com 6 status, regras de Elite auto-approval, validacao de constraints trabalhistas, idempotencia e prevencao de race conditions via SELECT FOR UPDATE (RPC). Refatoracao ativa em 5 sprints conforme SPEC_SPRINT_ROSTERING_REFACTOR.md. Alta superficie de bugs em concorrencia e transicao de estados.",
+      "suggestedNextPhase": "target-triage"
+    },
+    {
+      "id": "hotspot-2",
+      "title": "Auth cross-domain (JWT + cookies + proxy)",
+      "paths": [
+        "backend/middleware/auth.py",
+        "backend/utils/session.py",
+        "backend/api/routes/auth.py",
+        "frontend/app/api/[...proxy]/route.ts",
+        "frontend/middleware.ts",
+        "frontend/lib/contexts/AuthContext.tsx",
+        "frontend/lib/api/client.ts"
+      ],
+      "reason": "O fluxo de autenticacao cruza tres dominios: Supabase (JWT), Railway (cookie httpOnly sl_academy_session), Vercel (cookie de presenca sl_session_presence). O middleware auth tenta JWT Bearer, depois session cookie, depois fallback service-role. O proxy Next.js deve garantir forwarding perfeito de Set-Cookie. Fragilidade em qualquer mudanca de dominio/deploy. Rota auth com 710 linhas.",
+      "suggestedNextPhase": "target-triage"
+    },
+    {
+      "id": "hotspot-3",
+      "title": "CDSS + Embeddings (RAG pipeline)",
+      "paths": [
+        "backend/services/cdss_service.py",
+        "backend/tasks/ai_tasks.py",
+        "backend/api/routes/cdss.py",
+        "supabase/migrations/011_cdss_functions.sql"
+      ],
+      "reason": "408 linhas no servico com cache in-memory TTL, retry via tenacity, integracao dupla (OpenAI para embeddings + Groq para LLM), PII scrubbing. Depende de funcoes SQL customizadas com pgvector no Supabase. Qualquer mudanca no schema de embeddings ou nas funcoes SQL quebra o RAG silenciosamente. Ausencia de testes especificos visíveis para este modulo.",
+      "suggestedNextPhase": "target-triage"
+    },
+    {
+      "id": "hotspot-4",
+      "title": "Rostering — transicao IA -> deterministico",
+      "paths": [
+        "backend/api/routes/rostering.py",
+        "backend/services/rostering_service.py",
+        "frontend/hooks/useRostering.ts",
+        "frontend/app/manager/rostering/"
+      ],
+      "reason": "425 + 302 linhas. Em transicao ativa de 'IA como tomadora de decisao' para 'logica deterministica pura'. O servico mistura validacao de credenciais com queries complexas de disponibilidade. O AI chat de rostering (Groq) coexiste com o fluxo deterministico, gerando confusao de responsabilidades conforme documentado no spec de refatoracao.",
+      "suggestedNextPhase": "target-triage"
+    }
+  ],
+  "unknowns": [
+    "Conteudo detalhado de cada uma das 33 migracoes SQL (lidas apenas 001 e listadas as demais)",
+    "Corpo completo de todos os 18 route handlers (lidos cabecalhos e contagens, nao todas as linhas)",
+    "Componentes individuais do frontend: cada page.tsx nao lido em detalhe",
+    "Testes: 8 arquivos no backend (tests/) e Jest + Playwright no frontend — nao inspecionados em profundidade",
+    "CI/CD: GitHub Actions mencionado no README mas nenhum arquivo .github/ encontrado na raiz visivel",
+    "Arquivos .env e .env.local: nao lidos por seguranca",
+    "frontend/lib/hooks/ e frontend/hooks/: apenas listados, nao lidos em detalhe",
+    "frontend/public/ e assets PWA (manifest.json, service-worker): nao inspecionados",
+    "backend/core/alerts.py, cache.py, monitoring.py, secrets.py: apenas listados, nao lidos",
+    "Integracao real com Celery/Redis em producao: nao verificada",
+    "register_migrations.py e openapi_temp.json na raiz: nao lidos",
+    "supabase/seed.sql e supabase/config.toml: nao lidos"
+  ]
+}

@@ -12,6 +12,7 @@ import {
   ChevronRight, Clock, MapPin, Award, Zap, Lock, Shield,
   CheckCircle, TrendingUp,
 } from 'lucide-react';
+import { DossieCard } from '@/components/DossieCard';
 
 // ── Constants ──────────────────────────────────────────────────────────────────
 
@@ -212,6 +213,8 @@ export default function DashboardPage() {
   return (
     <DashboardLayout>
       <div className="max-w-7xl mx-auto space-y-10 pb-24">
+        {/* S5.4 — Elite Performance Dossier */}
+        <DossieCard />
 
         {/* Welcome Panel */}
         <motion.div

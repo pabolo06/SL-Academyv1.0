@@ -12,7 +12,7 @@ Endpoints:
 """
 
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
@@ -275,37 +275,36 @@ async def approve_swap(
             detail="Apenas gestores podem aprovar trocas. Médicos com prioridade ativa podem auto-aprovar as próprias solicitações.",
         )
 
-    if swap["status"] != "pending":
+    if swap["status"] != "PENDING_MANAGER":
         raise HTTPException(
             status_code=409,
             detail=f"Swap request is already '{swap['status']}'.",
         )
 
     def do_approve():
-        # Execute the slot transfer.
-        # Priority-doctor auto-approve path must bypass RLS (UPDATE policy is manager-only),
-        # so we use the service-key client. Manager path can also use it safely.
-        write_db = db if is_manager else Database.get_client()
+        # Execute the slot transfer using service client (manager-only RLS on schedule_slots).
+        write_db = Database.get_client()
 
         write_db.table("schedule_slots").update({"doctor_id": swap["target_id"]}).eq(
             "id", swap["slot_id"]
         ).execute()
 
-        # Mark as approved
+        auto = not is_manager and has_priority
+        new_status = "APPROVED_AUTO" if auto else "APPROVED_MANUAL"
+
         write_db.table("shift_swap_requests").update(
             {
-                "status": "approved",
+                "status": new_status,
                 "reviewed_by": current_user["user_id"],
-                "reviewed_at": datetime.utcnow().isoformat(),
+                "reviewed_at": datetime.now(timezone.utc).isoformat(),
             }
         ).eq("id", str(swap_id)).execute()
 
-        auto = not is_manager and has_priority
         logger.info(
             f"Swap {swap_id} {'auto-approved (priority doctor)' if auto else 'approved by manager'} "
             f"{current_user['user_id']} — slot {swap['slot_id']} transferred to {swap['target_id']}"
         )
-        return {"swap_id": str(swap_id), "status": "approved", "auto_approved": auto}
+        return {"swap_id": str(swap_id), "status": new_status, "auto_approved": auto}
 
     return idempotency_service.check_and_execute(
         idempotency_key, f"approve_swap:{swap_id}", do_approve
@@ -335,17 +334,17 @@ async def reject_swap(
     swap = swap_resp.data
     if swap["hospital_id"] != current_user["hospital_id"]:
         raise HTTPException(status_code=403, detail="Access denied")
-    if swap["status"] != "pending":
+    if swap["status"] != "PENDING_MANAGER":
         raise HTTPException(
             status_code=409,
             detail=f"Swap request is already '{swap['status']}'.",
         )
 
-    db.table("shift_swap_requests").update(
+    Database.get_client().table("shift_swap_requests").update(
         {
-            "status": "rejected",
+            "status": "REJECTED",
             "reviewed_by": current_user["user_id"],
-            "reviewed_at": datetime.utcnow().isoformat(),
+            "reviewed_at": datetime.now(timezone.utc).isoformat(),
         }
     ).eq("id", str(swap_id)).execute()
 
@@ -382,10 +381,16 @@ async def rostering_chat(
     """
     from core.config import settings
 
+    # S5.1: AI is an advisor only — no mutation tools allowed.
     system_prompt = (
-        "You are a helpful shift management assistant for healthcare professionals. "
-        "You help doctors understand their schedules, swap policies, and rostering rules. "
-        "Be concise and professional. Answer in the same language the user writes in."
+        "Você é uma assistente de apoio para escala de plantões em ambientes hospitalares. "
+        "Seu papel é EXCLUSIVAMENTE CONSULTIVO: explique regras, tire dúvidas e oriente o "
+        "profissional a usar os formulários corretos da plataforma. "
+        "VOCÊ NÃO PODE criar, aprovar, rejeitar nem modificar solicitações de troca de plantão. "
+        "Se alguém pedir para você aprovar ou modificar uma escala, responda: "
+        "'Não tenho permissão para alterar escalas. Use o formulário de troca de plantão "
+        "no seu painel para enviar a solicitação ao gestor.' "
+        "Seja conciso, profissional e responda no mesmo idioma em que o usuário escrever."
     )
 
     if not settings.groq_api_key:

@@ -201,7 +201,7 @@ app.include_router(cdss.router)  # prefix="/api/cdss" already set in router
 app.include_router(rostering.router)  # prefix="/api/rostering" already set in router
 app.include_router(watcher.router)  # prefix="/api/watcher" already set in router
 app.include_router(occupational.router)  # prefix="/api/occupational" already set in router
-app.include_router(health.router)  # /healthz/worker
+app.include_router(health.router, prefix="/api")  # /api/healthz/worker — aligns with frontend proxy /api/*
 app.include_router(shift_swap.router)  # prefix="/api/shift-swap" already set in router
 
 logger.info("All routers imported and registered successfully")

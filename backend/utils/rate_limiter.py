@@ -5,7 +5,7 @@ Simple in-memory rate limiter for API endpoints
 
 import asyncio
 from collections import defaultdict
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Callable, Dict, Tuple
 
 from fastapi import HTTPException, Request, status
@@ -29,7 +29,7 @@ class RateLimiter:
         Returns: (is_allowed, retry_after_seconds)
         """
         async with self._lock:
-            now = datetime.utcnow()
+            now = datetime.now(timezone.utc)
             window_start = now - timedelta(seconds=window_seconds)
 
             # Clean old requests
@@ -55,7 +55,7 @@ class RateLimiter:
     async def cleanup_old_entries(self, max_age_hours: int = 24) -> None:
         """Cleanup old entries to prevent memory leak"""
         async with self._lock:
-            cutoff = datetime.utcnow() - timedelta(hours=max_age_hours)
+            cutoff = datetime.now(timezone.utc) - timedelta(hours=max_age_hours)
 
             for identifier in list(self._requests.keys()):
                 self._requests[identifier] = [
@@ -194,4 +194,18 @@ check_swap_approve_rate_limit = rate_limit(
     window_seconds=60 * 60,
     prefix="swap_approve",
     message="Too many swap approvals. Please try again in an hour.",
+)
+
+check_elite_status_rate_limit = rate_limit(
+    max_requests=20,
+    window_seconds=60 * 60,
+    prefix="elite_status",
+    message="Muitas consultas de status Elite. Tente novamente em breve.",
+)
+
+check_constraints_rate_limit = rate_limit(
+    max_requests=30,
+    window_seconds=60 * 60,
+    prefix="swap_constraints",
+    message="Muitas consultas de restrições. Tente novamente em breve.",
 )

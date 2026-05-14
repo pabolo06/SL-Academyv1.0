@@ -243,34 +243,40 @@ async def answer_doubt(
 async def delete_doubt(
     doubt_id: UUID,
     current_user: dict = Depends(require_role("manager")),
-    db: Client = Depends(get_db),
 ):
     """
-    Soft delete doubt (manager only)
-
-    Sets deleted_at timestamp instead of permanent deletion
-    Automatically filtered by hospital_id via RLS
+    Soft delete doubt (manager only).
+    Uses service client to bypass RLS — hospital_id enforced manually.
     """
+    from core.database import Database
+    hospital_id = current_user["hospital_id"]
+    svc = Database.get_client()
+
     try:
-        response = (
-            db.table("doubts")
-            .update({"deleted_at": datetime.utcnow().isoformat()})
+        # Verify the doubt belongs to this hospital before deleting
+        check = (
+            svc.table("doubts")
+            .select("id")
             .eq("id", str(doubt_id))
+            .eq("hospital_id", str(hospital_id))
             .is_("deleted_at", "null")
+            .limit(1)
             .execute()
         )
-
-        if not response.data:
+        if not check.data:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Doubt not found")
 
-        logger.info(f"Doubt soft deleted: {doubt_id} by {current_user['email']}")
+        svc.table("doubts").update(
+            {"deleted_at": datetime.utcnow().isoformat()}
+        ).eq("id", str(doubt_id)).execute()
 
+        logger.info(f"Doubt soft deleted: {doubt_id} by {current_user['email']}")
         return None
 
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error deleting doubt {doubt_id}: {str(e)}")
+        logger.error(f"Error deleting doubt {doubt_id}: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="An error occurred while deleting doubt",

@@ -279,7 +279,7 @@ export function Header({ onMenuOpen }: HeaderProps) {
     if (pathname.includes('/tracks')) return 'Aprimoramento Cognitivo';
     if (pathname.includes('/doubts')) return 'Resolução de Casos';
     if (pathname.includes('/cdss')) return 'Suporte à Decisão (CDSS)';
-    if (pathname.includes('/shifts')) return 'Escala Cirúrgica';
+    if (pathname.includes('/shifts')) return 'Escala';
     if (pathname.includes('/occupational')) return 'Saúde Ocupacional';
     if (pathname.includes('/rostering')) return 'Rostering Inteligente';
     if (pathname.includes('/users')) return 'Gestão de Utilizadores';

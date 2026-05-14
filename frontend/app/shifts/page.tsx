@@ -1,8 +1,10 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Calendar, Sun, Sunset, Moon, Loader, AlertCircle, Send, Bot, User, RefreshCw, ChevronRight } from 'lucide-react';
+import { Calendar, Sun, Sunset, Moon, Loader, AlertCircle, Send, Bot, User, RefreshCw, ChevronRight, ArrowLeftRight } from 'lucide-react';
+import { useRouter } from 'next/navigation';
 import { DashboardLayout } from '@/components/DashboardLayout';
+import { useAuth } from '@/lib/hooks/useAuth';
 import { scheduleApi, rosteringApi } from '@/lib/api';
 import { ScheduleSlot, RosteringChatMessage } from '@/types';
 import { motion } from 'framer-motion';
@@ -36,6 +38,8 @@ function groupByDate(slots: ScheduleSlot[]) {
 }
 
 export default function ShiftsPage() {
+  const router = useRouter();
+  const { user } = useAuth();
   const [slots, setSlots] = useState<ScheduleSlot[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -49,6 +53,7 @@ export default function ShiftsPage() {
   const chatEndRef = useRef<HTMLDivElement>(null);
 
   const loadShifts = useCallback(async () => {
+    if (!user || user.role !== 'doctor') return;
     setIsLoading(true);
     setError(null);
     try {
@@ -59,7 +64,7 @@ export default function ShiftsPage() {
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [user]);
 
   useEffect(() => { loadShifts(); }, [loadShifts]);
 
@@ -131,12 +136,11 @@ export default function ShiftsPage() {
               <span className="hidden sm:inline">Sync Radar</span>
             </button>
             <button
-              onClick={() => setShowChat(v => !v)}
-              className={`px-8 py-4 rounded-2xl text-xs font-black uppercase tracking-widest transition-all shadow-[0_10px_30px_-10px_rgba(4,19,41,0.1)] flex items-center gap-3 ${showChat ? 'bg-[#041329] text-white hover:bg-black' : 'bg-[#E9C349] text-[#041329] hover:bg-[#facc15]'
-                }`}
+              onClick={() => router.push('/shifts/swap')}
+              className="px-8 py-4 rounded-2xl text-xs font-black uppercase tracking-widest transition-all shadow-[0_10px_30px_-10px_rgba(4,19,41,0.1)] flex items-center gap-3 bg-[#E9C349] text-[#041329] hover:bg-[#facc15]"
             >
-              <Bot size={18} />
-              {showChat ? 'Fechar A.I. Central' : 'Solicitar Remanejamento'}
+              <ArrowLeftRight size={18} />
+              Solicitar Remanejamento
             </button>
           </motion.div>
         </div>

@@ -74,7 +74,9 @@ async function proxy(request: NextRequest): Promise<NextResponse> {
     }
   });
 
-  const responseBody = await backendRes.arrayBuffer();
+  // 204/304 have no body — passing a body to NextResponse with these statuses throws in Next.js 14
+  const noBody = backendRes.status === 204 || backendRes.status === 304;
+  const responseBody = noBody ? null : await backendRes.arrayBuffer();
 
   return new NextResponse(responseBody, {
     status: backendRes.status,

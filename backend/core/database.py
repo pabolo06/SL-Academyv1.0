@@ -25,11 +25,12 @@ class Database:
 
     @classmethod
     def get_client(cls) -> Client:
-        """Get or create Supabase client using service key (JWT format) or anon key as fallback."""
+        """Get or create Supabase client using service key (bypasses RLS) or anon key fallback."""
         if cls._client is None:
             key = settings.supabase_service_key
-            if not _is_valid_jwt_key(key):
-                # New sb_secret_ format not supported by this supabase-py version — fall back to anon key
+            # Accept both legacy JWT format and new sb_secret_ format.
+            # Only fall back to anon when the key is missing or still the default placeholder.
+            if not key or key == "placeholder":
                 key = settings.supabase_anon_key
             cls._client = create_client(settings.supabase_url, key)
         return cls._client
@@ -44,8 +45,13 @@ def get_db(request: Request) -> Client:
     """
     FastAPI dependency: returns a Supabase client authenticated with the
     current user's JWT so RLS policies apply correctly.
-    Falls back to the shared service client if no user token is present.
+
+    Checks, in priority order:
+    1. Authorization: Bearer header (direct API / mobile callers)
+    2. Iron Session cookie's access_token (primary web app path via SessionValidationMiddleware)
+    3. Service-role client fallback (health checks, unauthenticated routes that reached here)
     """
+    # 1. Authorization header
     auth_header = request.headers.get("Authorization") or request.headers.get("authorization", "")
     if auth_header.startswith("Bearer "):
         token = auth_header[7:]
@@ -53,4 +59,15 @@ def get_db(request: Request) -> Client:
             client = Database.get_anon_client()
             client.postgrest.auth(token)
             return client
+
+    # 2. Session cookie (Iron Session stores access_token from Supabase login)
+    session = getattr(request.state, "session", None)
+    if session:
+        token = session.get("access_token", "")
+        if token:
+            client = Database.get_anon_client()
+            client.postgrest.auth(token)
+            return client
+
+    # 3. Service-role fallback — RLS does not apply; use only for admin/system routes
     return Database.get_client()

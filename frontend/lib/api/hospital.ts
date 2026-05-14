@@ -4,7 +4,7 @@ import { fetchApi } from './client';
 export const userApi = {
   getAll: () => fetchApi<User[]>('/api/admin/users'),
   invite: (data: CreateUserRequest) =>
-    fetchApi<{ status: string; user_id: string; email: string }>(
+    fetchApi<{ status: string; user_id: string; email: string; invite_link?: string }>(
       '/api/admin/users/invite',
       { method: 'POST', body: JSON.stringify(data) }
     ),
