@@ -1,0 +1,111 @@
+{
+  "runId": "20260514_214658-be3c15",
+  "candidateId": "C2",
+  "rootCause": "_validate_sync e uma closure monolitica de ~180 linhas (linhas 127-306) que encapsula 4 responsabilidades — JWT decode local, auth remoto Supabase, cache Redis, e lookup de perfil no DB — sem nenhum seam interno. Como roda sincronamente dentro de run_in_executor, nao pode usar o Redis client async compartilhado de core/cache.py, forcando criacao inline de nova conexao Redis a cada request Bearer. A ausencia de seams torna cada responsabilidade intestavel em isolamento: todos os testes contornam o middleware inteiro via patch global, deixando o caminho Bearer (mobile/API) com zero cobertura.",
+  "evidence": [
+    {
+      "path": "backend/middleware/auth.py",
+      "lines": "127-306",
+      "finding": "Closure _validate_sync com 180 linhas misturando 4 responsabilidades sem separacao: (1) JWT decode multi-tentativa, (2) fallback remoto Supabase via urllib, (3) cache Redis com client inline, (4) lookup de perfil no DB. Nenhuma funcao extraida, nenhuma dependencia injetada por parametro.",
+      "impact": "Impossivel testar qualquer fase em isolamento. Bug numa fase pode mascarar resultado de outra. Middleware e o unico ponto de autenticacao — afeta 117 call sites em 17 routers."
+    },
+    {
+      "path": "backend/middleware/auth.py",
+      "lines": "163-184",
+      "finding": "Loop de 3 tentativas de decode JWT com opcoes progressivamente mais fracas. Tentativa 3 usa verify_exp=False, verify_aud=False, verify_iss=False — aceitando silenciosamente tokens expirados como validos quando tentativas anteriores falham.",
+      "impact": "Risco de seguranca: tokens expirados aceitos sem advertencia especifica. Decisao de aceitar expirados enterrada num loop generico, nao numa politica explicita."
+    },
+    {
+      "path": "backend/middleware/auth.py",
+      "lines": "237-247",
+      "finding": "redis.from_url(settings.redis_url, ...) cria nova conexao Redis sincrona a cada chamada Bearer. Client nunca fechado explicitamente (sem close(), sem context manager). Projeto ja possui Redis compartilhado com pooling em core/cache.py (linhas 41-50), porem async e incompativel com a closure sincrona.",
+      "impact": "Leak de conexoes Redis em producao. Cada request Bearer cria conexao TCP nova, acumulando file descriptors. Multiplicado por replicas Railway."
+    },
+    {
+      "path": "backend/middleware/auth.py",
+      "lines": "206-218",
+      "finding": "Fallback remoto usa urllib.request.urlopen (stdlib) sem pool de conexoes, sem retry, com import inline. Cada chamada cria nova conexao TCP + TLS handshake.",
+      "impact": "Latencia elevada no fallback (~200-400ms adicional por TCP+TLS). Sem reuso de conexao, sem observabilidade."
+    },
+    {
+      "path": "backend/middleware/auth.py",
+      "lines": "308-312",
+      "finding": "asyncio.wait_for(..., timeout=10.0) cobre toda a cadeia com timeout unico: JWT local (0ms) + Supabase remoto (ate 5s) + Redis (ate 1s) + DB (indeterminado). Impossivel saber qual fase causou timeout.",
+      "impact": "Debugging de timeouts vira guesswork. Supabase lento consome budget e DB pode estourar limite sem visibilidade."
+    },
+    {
+      "path": "backend/middleware/auth.py",
+      "lines": "128-131,146,159,206,219,239,286",
+      "finding": "12 imports inline dentro da closure: json (3x como _json), os, base64, jose.jwt, urllib.request, core.config.settings (2x), core.secrets.JWT_SECRET_RESOLVED, redis. Obscurece dependencias reais; impede analise estatica.",
+      "impact": "Onboarding dificultado — novo dev precisa ler 180 linhas para descobrir dependencias. Linters nao detectam imports em closures."
+    },
+    {
+      "path": "backend/core/cache.py",
+      "lines": "17-50",
+      "finding": "Redis client compartilhado ja existe com pooling, ping healthcheck e circuit-breaker (_redis_disabled). O middleware de auth ignora esse client e cria o proprio inline porque _validate_sync roda sincrona.",
+      "impact": "Dois caminhos paralelos de acesso Redis: um com pooling e degradation (cache.py), outro sem nenhum (auth.py). Inconsistencia operacional."
+    },
+    {
+      "path": "backend/tests/test_rostering_routes.py",
+      "lines": "33-60",
+      "finding": "MOCK_DOCTOR, MOCK_MANAGER e _auth_patches() sao copy-paste identicos em 3 arquivos de teste (test_rostering_routes, test_sprint0_routes, test_shift_swap_routes). Todos contornam middleware via patch global. Nenhum teste exercita _get_session_from_bearer ou _validate_sync.",
+      "impact": "Caminho Bearer JWT tem cobertura de teste ZERO. Duplicacao de boilerplate auth em 3+ arquivos mostra falta de fixture reutilizavel."
+    }
+  ],
+  "dependencyCategories": [
+    {
+      "dependency": "python-jose (JWT decode)",
+      "category": "in-process",
+      "testStrategy": "Teste unitario puro com tokens JWT fabricados; funcao decode_jwt_local(token, secret) extraida e testavel diretamente"
+    },
+    {
+      "dependency": "core/secrets.JWT_SECRET_RESOLVED",
+      "category": "in-process",
+      "testStrategy": "Valor fixo em fixture de teste; variavel de modulo importavel"
+    },
+    {
+      "dependency": "core/config.settings",
+      "category": "in-process",
+      "testStrategy": "Override via pydantic-settings env vars ou fixture"
+    },
+    {
+      "dependency": "session_manager (Iron Session cookie)",
+      "category": "in-process",
+      "testStrategy": "Ja mockado nos testes existentes via patch; seam funcional"
+    },
+    {
+      "dependency": "Redis (cache de perfil)",
+      "category": "local-substitutable",
+      "testStrategy": "fakeredis como substituto local; adapter recebe client por parametro (injecao de dependencia)"
+    },
+    {
+      "dependency": "Supabase REST auth (/auth/v1/user)",
+      "category": "remote-owned",
+      "testStrategy": "Port RemoteAuthVerifier com adapter HTTP (httpx) + adapter in-memory para teste"
+    },
+    {
+      "dependency": "Supabase DB (tabela profiles)",
+      "category": "remote-owned",
+      "testStrategy": "Port ProfileRepository com adapter Supabase + adapter in-memory para teste"
+    },
+    {
+      "dependency": "urllib.request (HTTP stdlib)",
+      "category": "external",
+      "testStrategy": "Substituir por adapter HTTP injetavel; httpx client passado como parametro ao adapter remoto"
+    }
+  ],
+  "currentSeams": [
+    "session_manager.get_session(request) — seam entre cookie auth e middleware; testes fazem patch aqui para injetar sessao fake (cobre apenas caminho cookie)",
+    "JWT_SECRET_RESOLVED (core/secrets.py:258) — variavel de modulo resolvida no startup; separa deteccao de formato do segredo do decode",
+    "Database.get_anon_client() (core/database.py:39-41) — seam de acesso ao banco para profile lookup; poderia ser mockado mas nunca e testado diretamente",
+    "request.state.session (auth.py:82) — seam de output; resultado de auth injetado e consumido por get_current_user/require_role; funciona bem no lado consumo"
+  ],
+  "missingSeams": [
+    "Seam de JWT decode — nao existe funcao decode_jwt_local(token, secret) extraida e injetavel; logica inline na closure impede teste unitario do decode",
+    "Seam de auth remoto — nao existe funcao fetch_remote_user(token, url, anon_key) com HTTP client injetavel; urllib.request hardcoded inline",
+    "Seam de Redis client — nao existe parametro para injetar Redis client no middleware; redis.from_url() criado inline a cada request; deveria ser adapter com factory injetavel",
+    "Seam de profile resolver — nao existe funcao resolve_profile(user_id, token, db, redis) separada; logica de lookup + cache misturada com auth na closure"
+  ],
+  "testingImpact": "O caminho Bearer JWT — unico caminho para mobile e API externas — tem ZERO testes. Todos os 3 arquivos de teste existentes contornam o middleware via patch global. MOCK_DOCTOR, MOCK_MANAGER e _auth_patches() duplicados em 3 arquivos. 117 call sites em 17 routers dependem do session injetado por este middleware, fazendo dele o maior SPOF de testabilidade do backend.",
+  "riskOfNoChange": "1) Seguranca: tokens expirados aceitos via verify_exp=False sem politica explicita. 2) Operacional: redis.from_url() sem pool cria leak de conexoes a cada request Bearer; sob carga de medicos mobile, esgota file descriptors e causa falha cascata. 3) Testabilidade: cada novo arquivo de teste copia boilerplate _auth_patches; divida de teste cresce linearmente. 4) Onboarding: closure de 180 linhas sem funcoes nomeadas aumenta ramp-up de novos devs. 5) Observabilidade: zero metricas por fase (JWT/remoto/Redis/DB); debugging de timeouts em producao depende de logs genericos."
+}

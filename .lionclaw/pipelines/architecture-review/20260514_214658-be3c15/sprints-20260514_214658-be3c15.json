@@ -1,0 +1,317 @@
+{
+  "project": {
+    "id": "9800b50db3bf382d5b93b73de0d83349",
+    "name": "sla",
+    "description": "",
+    "path": "C:\\Users\\pablo\\OneDrive\\Documentos\\Oslo",
+    "stack": [],
+    "config": {
+      "max_rounds_per_sprint": 3,
+      "use_playwright": false,
+      "evaluator_agent_id": "harness-evaluator",
+      "planner_agent_id": "harness-planner"
+    }
+  },
+  "sprints": [
+    {
+      "id": "sprint-001",
+      "index": 0,
+      "name": "Foundation — Redis Sync Client + Setup de Imports",
+      "description": "Criar get_sync_redis_client() em core/cache.py com connection pool e circuit-breaker. Reorganizar imports de auth.py (mover inline para topo) e adicionar __init__ ao SessionValidationMiddleware com httpx.Client. Zero alteração de lógica funcional.",
+      "coder_agent_id": "python-pro",
+      "stack": [
+        "python",
+        "redis",
+        "httpx",
+        "fastapi"
+      ],
+      "features": [
+        {
+          "id": "feat-001",
+          "name": "get_sync_redis_client() em core/cache.py",
+          "description": "Adicionar client Redis síncrono com connection pool e circuit-breaker em core/cache.py, replicando o padrão do client async existente (_get_redis).",
+          "acceptance_criteria": [
+            "Arquivo backend/core/cache.py contém função exportada get_sync_redis_client() que retorna Optional[redis.Redis]",
+            "import redis as redis_sync adicionado no topo do arquivo junto aos imports existentes",
+            "Variáveis de módulo _sync_redis_client e _sync_redis_disabled adicionadas APÓS as variáveis async existentes (_redis_client, _redis_disabled)",
+            "Função usa redis_sync.ConnectionPool com max_connections=10, socket_connect_timeout=1, decode_responses=True",
+            "Circuit-breaker: se ping() falha, seta _sync_redis_disabled=True e retorna None nas chamadas seguintes — NUNCA reseta automaticamente",
+            "Se settings.redis_url vazio ou ausente, retorna None sem erro",
+            "NÃO usar threading.Lock — race condition no lazy init é benigna por design",
+            "Nenhuma função existente em cache.py foi modificada — apenas código novo adicionado",
+            "pytest backend/tests/ passa integralmente"
+          ]
+        },
+        {
+          "id": "feat-002",
+          "name": "Reorganização de imports + __init__ em auth.py",
+          "description": "Mover todos os imports inline de auth.py para o topo do arquivo e adicionar __init__ ao SessionValidationMiddleware com httpx.Client persistente.",
+          "acceptance_criteria": [
+            "Não existe nenhum import dentro de função, closure ou método em auth.py — todos no topo",
+            "Imports adicionados ao topo incluem: import base64, import json, import time, import httpx, from jose import jwt as jose_jwt, from core.cache import get_sync_redis_client, from core.config import settings, from core.database import Database, from core.secrets import JWT_SECRET_RESOLVED",
+            "SessionValidationMiddleware tem __init__(self, app) com super().__init__(app) e self._http_client = httpx.Client(timeout=5.0) inserido ANTES de _cors_error",
+            "Lógica funcional de _validate_sync e demais métodos permanece inalterada",
+            "pytest backend/tests/ passa integralmente"
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/core/cache.py",
+          "backend/middleware/auth.py",
+          "backend/core/config.py",
+          "backend/requirements.txt"
+        ],
+        "key_interfaces": [
+          "_get_redis() em cache.py — pattern de circuit-breaker async a replicar para sync",
+          "_redis_client e _redis_disabled — variáveis existentes; criar análogas _sync_redis_client e _sync_redis_disabled",
+          "settings.redis_url em core/config.py — URL do Redis para extrair host/port/db via urllib.parse.urlparse",
+          "SessionValidationMiddleware — classe em auth.py onde adicionar __init__ antes de _cors_error"
+        ],
+        "architecture_notes": "LEIA core/cache.py INTEIRO antes de começar. Replique o pattern de _get_redis() para sync: check disabled → check initialized → create pool → ping → set client → except: set disabled. Para auth.py: identifique TODOS os imports inline na closure _validate_sync e mova para o topo. Se import redis ou import urllib.request existem inline, mova-os para o topo TEMPORARIAMENTE — o código da closure ainda os usa. Serão removidos na Sprint 3. IMPORTANTE: import base64 DEVE existir no topo — usado pela detecção de algoritmo JWT no header."
+      },
+      "dependencies": [],
+      "complexity": "low",
+      "estimated_rounds": 1
+    },
+    {
+      "id": "sprint-002",
+      "index": 1,
+      "name": "Extração — 3 Funções com DI e Logging Estruturado",
+      "description": "Extrair _decode_jwt_local, _fetch_remote_user e _resolve_profile como funções de módulo com DI explícita, captura total de exceções e logging estruturado. Funções criadas mas NÃO chamadas pelo orquestrador ainda — wiring na Sprint 3.",
+      "coder_agent_id": "python-pro",
+      "stack": [
+        "python",
+        "httpx",
+        "jose",
+        "redis",
+        "fastapi"
+      ],
+      "features": [
+        {
+          "id": "feat-003",
+          "name": "_decode_jwt_local — decode JWT HS256 com 2 tentativas",
+          "description": "Função de módulo que decodifica JWT HS256 com exatamente 2 tentativas. Sem verify_exp=False. Captura todas as exceções.",
+          "acceptance_criteria": [
+            "Função def _decode_jwt_local(token: str, secret: str) -> Optional[dict] existe como função de módulo em auth.py ANTES da classe SessionValidationMiddleware",
+            "Tentativa 1: jose_jwt.decode(token, secret, algorithms=['HS256'], audience='authenticated')",
+            "Tentativa 2: jose_jwt.decode(token, secret, algorithms=['HS256'], options={'verify_aud': False})",
+            "NÃO existe tentativa com verify_exp=False dentro da função",
+            "Captura TODAS as exceções com except Exception como fallback final — retorna None, NUNCA propaga",
+            "Log sucesso: logger.debug com extra={'phase': 'jwt_local'} sem claims no log",
+            "Log falha: logger.debug com extra={'phase': 'jwt_local', 'error_type': type(e).__name__} — NUNCA loga str(e)"
+          ]
+        },
+        {
+          "id": "feat-004",
+          "name": "_fetch_remote_user — fallback Supabase via httpx",
+          "description": "Função de módulo que consulta /auth/v1/user no Supabase via httpx.Client injetado, com medição de latência.",
+          "acceptance_criteria": [
+            "Função def _fetch_remote_user(token: str, url: str, anon_key: str, http_client: httpx.Client) -> Optional[dict] existe como função de módulo em auth.py",
+            "Usa http_client.get() com headers Authorization e apikey — NÃO usa urllib",
+            "Retorna {'id': str, 'email': str} se status 200 e id não vazio; None caso contrário",
+            "Mede duration_ms com time.perf_counter() e inclui em extra do log de sucesso",
+            "Log com extra={'phase': 'remote_supabase'} — nunca loga token, email ou user_id",
+            "Captura TODAS as exceções com except Exception como fallback final — NUNCA propaga"
+          ]
+        },
+        {
+          "id": "feat-005",
+          "name": "_resolve_profile — cache Redis + DB lookup com DI",
+          "description": "Função de módulo que resolve perfil via cache Redis ou DB, com redis_client e db_client recebidos por parâmetro.",
+          "acceptance_criteria": [
+            "Função def _resolve_profile(user_id: str, user_email: str, token: str, redis_client, db_client) -> Optional[dict] existe como função de módulo em auth.py",
+            "redis_client recebido por parâmetro — NÃO cria redis client internamente, NÃO usa redis.from_url()",
+            "Se redis_client=None, consulta DB diretamente sem erro (graceful degradation)",
+            "Cache key 'user_profile:{user_id}' com TTL 900 segundos via SETEX",
+            "Retorna dict com user_id, email, hospital_id (str), role, created_at, last_activity — formato de now IDÊNTICO ao código original de _validate_sync",
+            "uid_ref = user_id[:8] + '…' em logs — NUNCA loga user_id completo em WARNING ou acima",
+            "Captura TODAS as exceções com except Exception como fallback final — NUNCA propaga",
+            "pytest backend/tests/ passa integralmente"
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/middleware/auth.py",
+          "backend/core/cache.py",
+          "backend/core/secrets.py",
+          "backend/core/database.py",
+          "backend/core/config.py"
+        ],
+        "key_interfaces": [
+          "get_sync_redis_client() em core/cache.py — Sprint 1, retorna Optional[redis.Redis]",
+          "JWT_SECRET_RESOLVED em core/secrets.py — importado no topo de auth.py",
+          "Database.get_anon_client() em core/database.py — client postgrest com .postgrest.auth(token) e .table().select().eq().execute()",
+          "settings.supabase_url e settings.supabase_anon_key em core/config.py",
+          "self._http_client — httpx.Client(timeout=5.0) no __init__ do middleware"
+        ],
+        "architecture_notes": "LEIA o corpo COMPLETO de _validate_sync (linhas ~127-306) ANTES de extrair. Posicione as 3 funções como funções de módulo ANTES da classe. CRÍTICO sobre _resolve_profile: inspecione o formato EXATO de 'now' no código original (provável datetime.datetime.utcnow().isoformat()) e replique literalmente — mudança no formato quebra 17 routers + core/database.py:get_db(). As funções existem mas NÃO são chamadas ainda — _validate_sync mantém corpo original. Contrato: except Exception: return None obrigatório em todas. Valores de phase: jwt_local, remote_supabase, redis_cache, profile_lookup."
+      },
+      "dependencies": [
+        "sprint-001"
+      ],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    },
+    {
+      "id": "sprint-003",
+      "index": 2,
+      "name": "Orquestrador + Hardening de Segurança e PII",
+      "description": "Reescrever _validate_sync como orquestrador de ~30 linhas chamando as 3 funções extraídas. Remover imports de redis e urllib. Corrigir PII em require_role. Auditar todos os WARNING+ logs.",
+      "coder_agent_id": "python-pro",
+      "stack": [
+        "python",
+        "fastapi"
+      ],
+      "features": [
+        {
+          "id": "feat-006",
+          "name": "Reescrever _validate_sync como orquestrador ~30 linhas",
+          "description": "Substituir corpo de ~180 linhas por ~30 linhas sequenciando _decode_jwt_local → _fetch_remote_user → _resolve_profile. Remover código morto e imports não usados.",
+          "acceptance_criteria": [
+            "_validate_sync tem no máximo 30 linhas não-vazias no corpo da closure",
+            "Sequência: resolve _anon_key → detecta alg JWT via base64.b64decode → se HS256: _decode_jwt_local → se None: _fetch_remote_user → get_sync_redis_client() + _resolve_profile",
+            "self._http_client passado para _fetch_remote_user via closure",
+            "Timeout em asyncio.wait_for reduzido de 10.0 para 8.0 segundos",
+            "Não existe import redis ou from redis em auth.py",
+            "Não existe import urllib ou from urllib em auth.py",
+            "Não existe verify_exp=False em auth.py",
+            "Não existe redis.from_url( em auth.py",
+            "pytest backend/tests/ passa integralmente"
+          ]
+        },
+        {
+          "id": "feat-007",
+          "name": "Redação de PII em require_role + auditoria de logs",
+          "description": "Substituir email raw em require_role por email_ref redatado. Auditar WARNING+ logs para eliminar vazamento de PII.",
+          "acceptance_criteria": [
+            "require_role usa email_ref = (email[:3] + '…@…') se email não vazio, senão 'unknown' — NUNCA loga session['email'] raw",
+            "Log de require_role usa logger.warning com extra={'phase': 'require_role', 'email_ref': email_ref, 'role': user_role, 'required_roles': list(allowed_roles)}",
+            "grep -nE 'str\\(e\\)' backend/middleware/auth.py NÃO retorna resultados em linhas com logger.warning ou logger.error",
+            "Nenhum logger.warning/error em auth.py contém user_id completo — apenas uid_ref permitido",
+            "Nenhum logger.warning/error em auth.py contém email completo — apenas email_ref permitido"
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/middleware/auth.py",
+          "backend/core/cache.py",
+          "backend/core/database.py"
+        ],
+        "key_interfaces": [
+          "_decode_jwt_local(token, secret) — função de módulo da Sprint 2",
+          "_fetch_remote_user(token, url, anon_key, http_client) — função de módulo da Sprint 2",
+          "_resolve_profile(user_id, user_email, token, redis_client, db_client) — função de módulo da Sprint 2",
+          "get_sync_redis_client() em core/cache.py",
+          "Database.get_anon_client() em core/database.py",
+          "require_role — decorator em auth.py ~linha 340+"
+        ],
+        "architecture_notes": "LEIA auth.py INTEIRO. As 3 funções da Sprint 2 estão ANTES da classe. SUBSTITUIR todo o corpo de _validate_sync (~linhas 127-306) por ~30 linhas. PRESERVAR literalmente: (1) ~5 linhas de resolução do _anon_key com fallback para env vars (2) ~7 linhas de detecção de alg JWT com base64.b64decode do header — copie do original. self._http_client acessível via closure do método externo. APÓS reescrita: remova import redis e import urllib.request do topo — nenhum código os referencia. Para require_role: localize logger.warning com session['email'] (~linha 355) e substitua por versão com email_ref. VALIDAÇÃO: grep redis.from_url, urllib, verify_exp, str(e) em WARNING — todos devem retornar zero."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002"
+      ],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    },
+    {
+      "id": "sprint-004",
+      "index": 3,
+      "name": "Cobertura de Testes — conftest + 12 Casos Bearer + Migração",
+      "description": "Criar conftest.py com fixtures, test_auth_bearer.py com 12 casos unitários do caminho Bearer JWT, adicionar fakeredis, e migrar boilerplate duplicado dos 3 arquivos de teste existentes.",
+      "coder_agent_id": "python-pro",
+      "stack": [
+        "python",
+        "pytest",
+        "fakeredis",
+        "httpx",
+        "jose"
+      ],
+      "features": [
+        {
+          "id": "feat-008",
+          "name": "conftest.py com fixtures compartilhadas de auth",
+          "description": "Criar backend/tests/conftest.py com 4 fixtures extraídas do boilerplate duplicado nos 3 arquivos de teste existentes.",
+          "acceptance_criteria": [
+            "Arquivo backend/tests/conftest.py existe",
+            "Fixture mock_doctor_session retorna dict com user_id='doc-1', email='doc@test.com', role='doctor', hospital_id='hosp-1', created_at e last_activity",
+            "Fixture mock_manager_session retorna dict com user_id='mgr-1', email='mgr@test.com', role='manager', hospital_id='hosp-1'",
+            "Fixture auth_patches recebe mock_doctor_session e retorna factory _make(user_session) que produz lista de patches para middleware.auth e utils.session",
+            "Fixture mock_app retorna TestClient com Database mockado (get_client e get_anon_client retornam MagicMock)"
+          ]
+        },
+        {
+          "id": "feat-009",
+          "name": "test_auth_bearer.py — 12 casos unitários do caminho Bearer",
+          "description": "12 testes cobrindo _decode_jwt_local (T01-T05), _fetch_remote_user (T06-T08) e _resolve_profile (T09-T12) sem subir o app FastAPI.",
+          "acceptance_criteria": [
+            "Arquivo backend/tests/test_auth_bearer.py existe com 12 casos de teste",
+            "T01: token HS256 válido com aud=authenticated → retorna claims",
+            "T02: token HS256 sem audience → retorna claims na tentativa 2",
+            "T03: token expirado → retorna None (confirma ausência de verify_exp=False)",
+            "T04: token RS256 → orquestrador NÃO chama _decode_jwt_local (assert_not_called via patch)",
+            "T05: secret vazio → retorna None",
+            "T06: Supabase 200 com id → retorna dict com id e email",
+            "T07: Supabase 401 → retorna None",
+            "T08: Supabase timeout → retorna None",
+            "T09: Redis cache hit → retorna session sem consultar DB",
+            "T10: Redis miss → consulta DB, popula cache, retorna session",
+            "T11: redis_client=None → consulta DB, retorna session",
+            "T12: perfil não encontrado → retorna None",
+            "pytest backend/tests/test_auth_bearer.py -v → 12/12 passing",
+            "Nenhum teste usa TestClient — testam funções de módulo diretamente",
+            "fakeredis>=2.20.0 presente em requirements-dev.txt ou requirements.txt"
+          ]
+        },
+        {
+          "id": "feat-010",
+          "name": "Migração de boilerplate dos 3 arquivos de teste",
+          "description": "Remover MOCK_DOCTOR, MOCK_MANAGER e _auth_patches duplicados e substituir pelo uso das fixtures do conftest.py.",
+          "acceptance_criteria": [
+            "test_sprint0_routes.py não contém definição local de MOCK_DOCTOR, MOCK_MANAGER ou _auth_patches",
+            "test_rostering_routes.py não contém definição local de MOCK_DOCTOR, MOCK_MANAGER ou _auth_patches",
+            "test_shift_swap_routes.py não contém definição local de MOCK_DOCTOR, MOCK_MANAGER ou _auth_patches",
+            "Os 3 arquivos usam fixtures do conftest.py em vez de definições locais",
+            "pytest backend/tests/ passa integralmente — todos os testes existentes + 12 novos"
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/middleware/auth.py",
+          "backend/core/cache.py",
+          "backend/tests/test_sprint0_routes.py",
+          "backend/tests/test_rostering_routes.py",
+          "backend/tests/test_shift_swap_routes.py",
+          "backend/requirements.txt"
+        ],
+        "key_interfaces": [
+          "_decode_jwt_local(token, secret) → Optional[dict] em auth.py",
+          "_fetch_remote_user(token, url, anon_key, http_client) → Optional[dict] em auth.py",
+          "_resolve_profile(user_id, user_email, token, redis_client, db_client) → Optional[dict] em auth.py",
+          "SessionValidationMiddleware em auth.py — para T04 instanciar com MagicMock",
+          "MOCK_DOCTOR em test_sprint0_routes.py:30-55 — boilerplate a migrar",
+          "MOCK_MANAGER em test_rostering_routes.py:33-60 — boilerplate a migrar",
+          "_auth_patches() em test_shift_swap_routes.py:95-148 — boilerplate a migrar"
+        ],
+        "architecture_notes": "LEIA os 3 arquivos de teste existentes E auth.py antes de começar. Para test_auth_bearer.py: (1) T01-T05 fabricam JWTs com jose.jwt.encode(payload, secret, algorithm='HS256') — testar com secret fixo (2) T06-T08 usam httpx.MockTransport(handler) para simular Supabase (3) T09-T12 usam fakeredis.FakeRedis() sync + MagicMock para db_client.postgrest (4) T04 instancia SessionValidationMiddleware(app=MagicMock()) e patcha middleware.auth._decode_jwt_local + middleware.auth.get_sync_redis_client(return_value=None). NENHUM teste sobe o app FastAPI. Para migração: substitua um arquivo por vez, rodando pytest após cada. conftest.py é auto-descoberto pelo pytest."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003"
+      ],
+      "complexity": "medium",
+      "estimated_rounds": 3
+    }
+  ],
+  "metadata": {
+    "version": 1,
+    "created_at": "2026-05-15T21:43:18.236Z",
+    "total_sprints": 4,
+    "total_features": 10
+  }
+}

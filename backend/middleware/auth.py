@@ -4,17 +4,275 @@ Validates sessions on protected routes and handles automatic refresh
 """
 
 import asyncio
+import json
 import logging
+import time
 from datetime import datetime, timedelta
 from typing import Optional
 
+import httpx
 from fastapi import HTTPException, Request, Response, status
+from jose import jwt as jose_jwt
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from core.database import Database
 from utils.session import session_manager
 
 logger = logging.getLogger(__name__)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Module-level DI helpers (Sprint 002)
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def _decode_jwt_local(token: str, secret: str) -> Optional[dict]:
+    """Decode a Supabase HS256 JWT locally without any network call.
+
+    Attempts exactly two decode strategies in order:
+      1. ``audience='authenticated'`` — strict Supabase default.
+      2. ``options={'verify_aud': False}`` — flexible audience check.
+
+    ``verify_exp=False`` is intentionally **not** used: expired tokens always
+    return ``None``. Never propagates exceptions.
+
+    Args:
+        token: Raw JWT string to decode.
+        secret: HS256 signing secret (pre-resolved by ``core.secrets``).
+
+    Returns:
+        Decoded payload dict on success, ``None`` on any failure.
+    """
+    attempts = [
+        {"audience": "authenticated"},
+        {"options": {"verify_aud": False}},
+    ]
+    last_error_type: str = "UnknownError"
+
+    for attempt_opts in attempts:
+        try:
+            payload = jose_jwt.decode(
+                token, secret, algorithms=["HS256"], **attempt_opts
+            )
+            logger.debug("jwt_local decode success", extra={"phase": "jwt_local"})
+            return payload
+        except Exception as e:
+            last_error_type = type(e).__name__
+
+    logger.debug(
+        "jwt_local decode failed after all attempts",
+        extra={"phase": "jwt_local", "error_type": last_error_type},
+    )
+    return None
+
+
+def _fetch_remote_user(
+    token: str,
+    url: str,
+    anon_key: str,
+    http_client: httpx.Client,
+) -> Optional[dict]:
+    """Fetch the authenticated user from the Supabase remote auth endpoint.
+
+    Uses the injected ``http_client`` (``httpx.Client``) — never ``urllib``.
+    Measures round-trip latency via ``time.perf_counter()``.
+    Never logs the token, email or user_id. Never propagates exceptions.
+
+    Args:
+        token: Bearer JWT token.
+        url: Supabase project base URL (e.g. ``https://xyz.supabase.co``).
+        anon_key: Supabase anon/public key for the ``apikey`` header.
+        http_client: Injected ``httpx.Client`` instance.
+
+    Returns:
+        ``{'id': str, 'email': str}`` on success (status 200, non-empty id),
+        ``None`` on any failure.
+    """
+    try:
+        t0 = time.perf_counter()
+        response = http_client.get(
+            f"{url}/auth/v1/user",
+            headers={
+                "Authorization": f"Bearer {token}",
+                "apikey": anon_key,
+            },
+        )
+        duration_ms = (time.perf_counter() - t0) * 1000
+
+        if response.status_code != 200:
+            logger.debug(
+                "remote_supabase fetch: non-200 response",
+                extra={
+                    "phase": "remote_supabase",
+                    "status_code": response.status_code,
+                },
+            )
+            return None
+
+        data = response.json()
+        user_id_val = data.get("id") or None
+        if not user_id_val:
+            logger.debug(
+                "remote_supabase fetch: empty id in response",
+                extra={"phase": "remote_supabase"},
+            )
+            return None
+
+        logger.debug(
+            "remote_supabase fetch success",
+            extra={
+                "phase": "remote_supabase",
+                "duration_ms": round(duration_ms, 2),
+            },
+        )
+        return {"id": str(user_id_val), "email": str(data.get("email") or "")}
+
+    except Exception as e:
+        logger.debug(
+            "remote_supabase fetch error",
+            extra={"phase": "remote_supabase", "error_type": type(e).__name__},
+        )
+        return None
+
+
+def _resolve_profile(
+    user_id: str,
+    user_email: str,
+    token: str,
+    redis_client,
+    db_client,
+) -> Optional[dict]:
+    """Resolve a user profile dict from Redis cache or DB.
+
+    Dependency-injected: ``redis_client`` and ``db_client`` are always
+    received as parameters — this function **never** calls ``redis.from_url()``
+    internally.
+
+    Cache strategy:
+      - Cache hit  → return immediately, no DB query.
+      - Cache miss → query DB, then write result to cache (TTL 900 s).
+      - ``redis_client=None`` → skip cache, query DB directly (graceful degradation).
+
+    Privacy: WARNING-level logs use ``uid_ref = user_id[:8] + '…'``,
+    never the full ``user_id``.  ``str(e)`` is **never** logged.
+    Never propagates exceptions.
+
+    Args:
+        user_id: Authenticated user UUID.
+        user_email: User email address.
+        token: JWT used to authenticate postgrest RLS calls.
+        redis_client: Synchronous Redis client, or ``None`` to skip cache.
+        db_client: Supabase DB client exposing ``.postgrest.auth()``.
+
+    Returns:
+        Dict with keys ``user_id``, ``email``, ``hospital_id`` (str), ``role``,
+        ``created_at``, ``last_activity``, or ``None`` on failure.
+    """
+    try:
+        uid_ref = (user_id[:8] + "…") if user_id else "None"
+        cache_key = f"user_profile:{user_id}"
+
+        # ── Redis cache read ───────────────────────────────────────────────
+        if redis_client is not None:
+            try:
+                raw = redis_client.get(cache_key)
+                if raw:
+                    cached = json.loads(raw)
+                    now = datetime.utcnow().isoformat()
+                    logger.debug(
+                        "profile cache hit",
+                        extra={"phase": "redis_cache"},
+                    )
+                    return {
+                        "user_id": user_id,
+                        "email": user_email,
+                        "hospital_id": str(cached["hospital_id"]),
+                        "role": cached["role"],
+                        "created_at": now,
+                        "last_activity": now,
+                    }
+            except Exception as _ce:
+                logger.debug(
+                    "redis cache read skipped",
+                    extra={
+                        "phase": "redis_cache",
+                        "error_type": type(_ce).__name__,
+                    },
+                )
+
+        # ── DB profile lookup ──────────────────────────────────────────────
+        try:
+            db_client.postgrest.auth(token)
+            profile_response = (
+                db_client.table("profiles")
+                .select("id, hospital_id, role")
+                .eq("id", user_id)
+                .is_("deleted_at", "null")
+                .single()
+                .execute()
+            )
+            if not profile_response.data:
+                logger.warning(
+                    f"no profile found for uid_ref={uid_ref}",
+                    extra={"phase": "profile_lookup"},
+                )
+                return None
+            profile = profile_response.data
+        except Exception as _de:
+            logger.warning(
+                f"profile lookup failed uid_ref={uid_ref}: {type(_de).__name__}",
+                extra={"phase": "profile_lookup"},
+            )
+            return None
+
+        logger.debug(
+            "profile fetched from db",
+            extra={"phase": "profile_lookup"},
+        )
+
+        # ── Redis cache write (TTL 900 s) ──────────────────────────────────
+        if redis_client is not None:
+            try:
+                redis_client.setex(
+                    cache_key,
+                    900,
+                    json.dumps(
+                        {
+                            "hospital_id": str(profile["hospital_id"]),
+                            "role": profile["role"],
+                        }
+                    ),
+                )
+            except Exception as _we:
+                logger.debug(
+                    "redis cache write skipped",
+                    extra={
+                        "phase": "redis_cache",
+                        "error_type": type(_we).__name__,
+                    },
+                )
+
+        now = datetime.utcnow().isoformat()
+        return {
+            "user_id": user_id,
+            "email": user_email,
+            "hospital_id": str(profile["hospital_id"]),
+            "role": profile["role"],
+            "created_at": now,
+            "last_activity": now,
+        }
+
+    except Exception as _ue:
+        logger.debug(
+            f"resolve_profile unexpected error: {type(_ue).__name__}",
+            extra={"phase": "profile_lookup"},
+        )
+        return None
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Middleware
+# ─────────────────────────────────────────────────────────────────────────────
 
 
 class SessionValidationMiddleware(BaseHTTPMiddleware):
@@ -125,7 +383,7 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
             return None
 
         def _validate_sync() -> Optional[dict]:
-            import json
+            import base64
             import os as _os
 
             from core.config import settings
@@ -143,8 +401,6 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
             # Detect JWT algorithm from header — skip local decode for non-HS256
             jwt_alg = "HS256"
             try:
-                import base64
-
                 header_b64 = token.split(".")[0]
                 header_b64 += "=" * (-len(header_b64) % 4)
                 _hdr = json.loads(base64.urlsafe_b64decode(header_b64))
@@ -153,157 +409,49 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
                 pass
 
             if JWT_SECRET_RESOLVED and jwt_alg == "HS256":
-                # Fast path: validate locally using the pre-resolved secret format.
-                # No loop — format was detected once at startup by core.secrets.
-                try:
-                    from jose import jwt as jose_jwt
-
-                    payload = None
-                    last_err = None
-                    for opts in [
-                        {"audience": "authenticated"},
-                        {"options": {"verify_aud": False}},
-                        {
-                            "options": {
-                                "verify_aud": False,
-                                "verify_exp": False,
-                                "verify_iss": False,
-                            }
-                        },
-                    ]:
-                        try:
-                            payload = jose_jwt.decode(
-                                token,
-                                JWT_SECRET_RESOLVED,
-                                algorithms=["HS256"],
-                                **opts,
-                            )
-                            break
-                        except Exception as e:
-                            last_err = e
-                            continue
-
-                    if payload is None:
-                        logger.warning(
-                            f"Local JWT decode TOTAL FAIL (last error: {type(last_err).__name__}: {last_err}) — falling back to remote validation"
-                        )
-                    else:
-                        logger.info(
-                            f"Local JWT decode SUCCESS: sub={payload.get('sub')}, exp={payload.get('exp')}"
-                        )
-                        user_id = payload.get("sub")
-                        user_email = payload.get("email", "")
-                        if not user_id:
-                            return None
-                except Exception as e:
-                    logger.warning(f"Local JWT decode error: {type(e).__name__}: {e}")
+                # Fast path: validate locally via _decode_jwt_local (no network, no verify_exp=False)
+                payload = _decode_jwt_local(token, JWT_SECRET_RESOLVED)
+                if payload is None:
+                    logger.warning(
+                        "Local JWT decode TOTAL FAIL — falling back to remote validation"
+                    )
+                else:
+                    user_id = payload.get("sub")
+                    user_email = payload.get("email", "")
+                    if not user_id:
+                        return None
 
             if not user_id:
-                # Slow path: remote Supabase auth call via raw HTTP.
-                # supabase-py create_client() rejects sb_publishable_ keys in older versions,
-                # so we call the REST endpoint directly — works with any key format.
+                # Slow path: remote Supabase auth call via httpx (no urllib)
+                _supabase_url = settings.supabase_url
                 try:
-                    import urllib.request as _urllib
-
-                    from core.config import settings as _s
-
-                    _auth_url = f"{_s.supabase_url}/auth/v1/user"
-                    _req = _urllib.Request(
-                        _auth_url,
-                        headers={
-                            "Authorization": f"Bearer {token}",
-                            "apikey": _anon_key,
-                        },
-                    )
-                    with _urllib.urlopen(_req, timeout=5) as _resp:
-                        import json as _json
-
-                        _data = _json.loads(_resp.read())
-                    user_id = str(_data.get("id") or "")
-                    user_email = _data.get("email") or ""
-                    if not user_id:
-                        logger.warning(
-                            "Bearer validation: Supabase remote auth returned no user id"
-                        )
-                        return None
-                except Exception as e:
+                    with httpx.Client(timeout=5.0) as _http:
+                        remote_user = _fetch_remote_user(token, _supabase_url, _anon_key, _http)
+                except Exception as _he:
                     logger.warning(
-                        f"Bearer token remote validation failed: {type(e).__name__}: {e}"
+                        f"Bearer token remote validation error: {type(_he).__name__}"
                     )
                     return None
 
-            # ── Redis profile cache (avoids N+1 DB queries per request) ───────
-            _cache_key = f"user_profile:{user_id}"
+                if remote_user is None:
+                    return None
+                user_id = remote_user["id"]
+                user_email = remote_user["email"]
+
+            # ── Redis client init (DI into _resolve_profile) ─────────────────
             _redis_client = None
             try:
-                import json as _json
-
                 import redis as _redis_lib
 
                 if settings.redis_url:
                     _redis_client = _redis_lib.from_url(
                         settings.redis_url, decode_responses=True, socket_connect_timeout=1
                     )
-                    _raw = _redis_client.get(_cache_key)
-                    if _raw:
-                        _cached = _json.loads(_raw)
-                        now = datetime.utcnow().isoformat()
-                        return {
-                            "user_id": user_id,
-                            "email": user_email,
-                            "hospital_id": str(_cached["hospital_id"]),
-                            "role": _cached["role"],
-                            "created_at": now,
-                            "last_activity": now,
-                        }
-            except Exception as _e:
-                logger.debug(f"Redis cache read skipped: {type(_e).__name__}: {_e}")
+            except Exception as _re:
+                logger.debug(f"Redis client init skipped: {type(_re).__name__}")
 
-            # Profile lookup (needed for hospital_id and role)
-            try:
-                db = Database.get_anon_client()
-                # Authenticate postgrest with user's JWT so RLS policies apply
-                db.postgrest.auth(token)
-                profile_response = (
-                    db.table("profiles")
-                    .select("id, hospital_id, role")
-                    .eq("id", user_id)
-                    .is_("deleted_at", "null")
-                    .single()
-                    .execute()
-                )
-                if not profile_response.data:
-                    logger.warning(f"Bearer validation: no profile found for user {user_id}")
-                    return None
-                profile = profile_response.data
-            except Exception as e:
-                logger.warning(f"Bearer validation: profile lookup failed: {type(e).__name__}: {e}")
-                return None
-
-            # ── Store in Redis cache (TTL = 900 s / 15 min) ─────────────────
-            try:
-                if _redis_client:
-                    import json as _json
-
-                    _redis_client.setex(
-                        _cache_key,
-                        900,
-                        _json.dumps(
-                            {"hospital_id": str(profile["hospital_id"]), "role": profile["role"]}
-                        ),
-                    )
-            except Exception as _e:
-                logger.debug(f"Redis cache write skipped: {type(_e).__name__}: {_e}")
-
-            now = datetime.utcnow().isoformat()
-            return {
-                "user_id": user_id,
-                "email": user_email,
-                "hospital_id": str(profile["hospital_id"]),
-                "role": profile["role"],
-                "created_at": now,
-                "last_activity": now,
-            }
+            db = Database.get_anon_client()
+            return _resolve_profile(user_id, user_email, token, _redis_client, db)
 
         try:
             return await asyncio.wait_for(
