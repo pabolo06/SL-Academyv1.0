@@ -3,7 +3,7 @@ SL Academy Platform - Database Connection
 Manages Supabase client connection
 """
 
-from fastapi import Request
+from fastapi import HTTPException, Request, status
 from supabase import Client, create_client
 
 from .config import settings
@@ -49,7 +49,8 @@ def get_db(request: Request) -> Client:
     Checks, in priority order:
     1. Authorization: Bearer header (direct API / mobile callers)
     2. Iron Session cookie's access_token (primary web app path via SessionValidationMiddleware)
-    3. Service-role client fallback (health checks, unauthenticated routes that reached here)
+    Raises HTTP 401 when no authenticated JWT is available. Service-role
+    access must be requested explicitly with get_admin_db().
     """
     # 1. Authorization header
     auth_header = request.headers.get("Authorization") or request.headers.get("authorization", "")
@@ -69,5 +70,23 @@ def get_db(request: Request) -> Client:
             client.postgrest.auth(token)
             return client
 
-    # 3. Service-role fallback — RLS does not apply; use only for admin/system routes
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Not authenticated",
+    )
+
+
+def get_anon_db() -> Client:
+    """FastAPI dependency: return an unauthenticated Supabase anon client."""
+    return Database.get_anon_client()
+
+
+def get_admin_db() -> Client:
+    """
+    Return the Supabase service-role client.
+
+    This bypasses Row Level Security. Use only in explicitly administrative
+    routes or trusted system tasks where tenancy and authorization checks are
+    enforced by application code before querying or mutating data.
+    """
     return Database.get_client()

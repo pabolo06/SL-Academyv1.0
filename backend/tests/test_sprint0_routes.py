@@ -135,7 +135,7 @@ class TestIdempotencyOnApprove:
         # Fetch swap (needed before idempotency check in the route)
         swap_data = {
             "id": "00000000-0000-0000-0000-000000000010",
-            "status": "pending",
+            "status": "PENDING_MANAGER",
             "slot_id": "00000000-0000-0000-0000-000000000001",
             "target_id": "00000000-0000-0000-0000-000000000002",
             "requester_id": "doc-1",
@@ -175,8 +175,10 @@ class TestAuthRefresh:
 
     def test_auth_refresh_returns_ok(self):
         """POST /api/auth/refresh with valid session returns 200 {"ok": True}."""
-        with patch("utils.session.session_manager.refresh_session", return_value=True):
-            resp = client.post("/api/auth/refresh")
+        patches = _auth_patches(MOCK_DOCTOR)
+        with patches[0], patches[1]:
+            with patch("utils.session.session_manager.refresh_session", return_value=True):
+                resp = client.post("/api/auth/refresh")
 
         assert resp.status_code == 200
         assert resp.json() == {"ok": True}

@@ -86,7 +86,18 @@ class SessionManager:
         )
 
     def get_session(self, request: Request) -> Optional[dict]:
-        """Get and decrypt session data from cookie"""
+        """Get and decrypt session data from cookie.
+
+        Validation order:
+          1. Cookie presence check.
+          2. Decryption and JSON parse.
+          3. Expiry check (``expires_at`` or legacy ``created_at`` + MAX_AGE).
+          4. Revocation check — queries ``session_revocations`` table for any
+             entry whose ``revoked_at`` is *after* the session's ``created_at``.
+             The DB import is deferred (lazy) so tests can patch
+             ``core.database.Database`` without special import-order tricks.
+             This step is fault-tolerant: a DB error never blocks a session.
+        """
         cookie_value = request.cookies.get(self.SESSION_COOKIE_NAME)
 
         if not cookie_value:
@@ -108,13 +119,51 @@ class SessionManager:
                 created_at = datetime.fromisoformat(session_data["created_at"])
                 if datetime.utcnow() - created_at >= timedelta(seconds=self.SESSION_MAX_AGE):
                     return None
-
-            return session_data
         except Exception:
             return None
 
+        # ── Revocation check (fault-tolerant) ─────────────────────────────────
+        # Lazy import so ``patch("core.database.Database")`` works in tests.
+        try:
+            from core.database import Database  # noqa: PLC0415
+
+            db_client = Database.get_client()
+            user_id = session_data.get("user_id", "")
+            created_at_str = session_data.get("created_at", "")
+            if user_id and created_at_str:
+                revoc = (
+                    db_client.table("session_revocations")
+                    .select("revoked_at")
+                    .eq("user_id", user_id)
+                    .order("revoked_at", desc=True)
+                    .limit(1)
+                    .execute()
+                )
+                if revoc.data:
+                    revoked_at = datetime.fromisoformat(
+                        revoc.data[0]["revoked_at"].rstrip("Z")
+                    )
+                    if revoked_at > datetime.fromisoformat(created_at_str):
+                        return None
+        except Exception:
+            pass  # Fault-tolerant: DB unreachable must not block all sessions
+
+        return session_data
+
     def refresh_session(self, request: Request, response: Response) -> bool:
-        """Refresh session activity timestamp"""
+        """Refresh session activity timestamp.
+
+        No-op when the request does not carry our session cookie (e.g. Bearer-
+        only authentication).  This prevents test mocks that patch
+        ``get_session`` from accidentally writing a real Fernet-encrypted
+        cookie into the response, which would persist across TestClient calls.
+        """
+        # Guard: only slide the window when the cookie is actually present in
+        # the request.  read it directly rather than via get_session() so we
+        # are immune to monkey-patching in tests.
+        if not request.cookies.get(self.SESSION_COOKIE_NAME):
+            return False
+
         session = self.get_session(request)
 
         if not session:

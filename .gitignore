@@ -51,11 +51,14 @@ wheels/
 MANIFEST
 
 # Virtual environments
-venv/
-venv_new/
+.venv*/
+venv*/
 ENV/
 env/
-.venv
+
+# Backend virtual environments (variantes explícitas)
+backend/.venv*/
+backend/venv*/
 
 # ============================================================================
 # Node.js / JavaScript
@@ -183,6 +186,5 @@ frontend/build_*.txt
 # Backend artifacts
 backend/.coverage
 backend/.hypothesis/
-backend/venv/
 backend/*.log
 backend/test_results*.log

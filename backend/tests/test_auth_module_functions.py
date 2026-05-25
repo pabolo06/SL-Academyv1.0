@@ -35,7 +35,7 @@ for _k, _v in {
 
 import httpx
 import pytest
-from jose import jwt as jose_jwt
+import jwt as jose_jwt
 
 from middleware.auth import _decode_jwt_local, _fetch_remote_user, _resolve_profile
 

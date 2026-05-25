@@ -1,0 +1,740 @@
+{
+  "project": {
+    "id": "2b59c107444ff4f79c76e3afb006078a",
+    "name": "segurança oslo",
+    "description": "",
+    "path": "C:\\Users\\pablo\\OneDrive\\Documentos\\Oslo",
+    "stack": [],
+    "config": {
+      "max_rounds_per_sprint": 3,
+      "use_playwright": false,
+      "evaluator_agent_id": "harness-evaluator",
+      "planner_agent_id": "harness-planner"
+    }
+  },
+  "sprints": [
+    {
+      "id": "sprint-001",
+      "index": 0,
+      "name": "Fundação: .gitignore e Migração python-jose → PyJWT",
+      "description": "Corrige o .gitignore para cobrir ambientes virtuais e migra a biblioteca JWT de python-jose (com CVE) para PyJWT. Essas são mudanças fundacionais que devem ser feitas antes de qualquer outra correção de segurança.",
+      "coder_agent_id": "python-pro",
+      "stack": [
+        "python",
+        "fastapi",
+        "jwt"
+      ],
+      "features": [
+        {
+          "id": "feat-001",
+          "name": "ALTO-012: Adicionar .venv311 e variantes ao .gitignore",
+          "description": "Adicionar regras ao .gitignore para cobrir qualquer variante de ambiente virtual (.venv*, venv*, etc.) e verificar que nenhum arquivo de .venv311 está rastreado no git.",
+          "acceptance_criteria": [
+            "O .gitignore da raiz ou de backend/ contém regras que cobrem .venv*/, venv*/, backend/.venv*/, backend/venv*/",
+            "git check-ignore -v backend/.venv311/ confirma que o diretório é ignorado",
+            "Se o diretório já estava rastreado, foi removido com git rm -r --cached (git ls-files backend/.venv311/ retorna vazio)"
+          ]
+        },
+        {
+          "id": "feat-002",
+          "name": "ALTO-013: Migrar de python-jose para PyJWT",
+          "description": "Substituir python-jose==3.3.0 (CVE-2024-33663) por PyJWT[crypto]>=2.9.0, atualizando todos os imports e chamadas no codebase.",
+          "acceptance_criteria": [
+            "python-jose é removido de requirements.txt e PyJWT[crypto]>=2.9.0 está presente",
+            "grep -r 'from jose' backend/ --include='*.py' retorna zero resultados",
+            "Todo código que usava jose.jwt.encode/decode foi migrado para jwt.encode/decode do PyJWT",
+            "jose.JWTError foi substituído por jwt.exceptions.InvalidTokenError (ou equivalente)",
+            "O fluxo de login → obter token → usar token em rota protegida funciona corretamente com a nova biblioteca"
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/requirements.txt",
+          ".gitignore",
+          "backend/.gitignore"
+        ],
+        "key_interfaces": [
+          "jose.jwt.encode",
+          "jose.jwt.decode",
+          "jose.JWTError"
+        ],
+        "architecture_notes": "Faça grep completo de 'from jose' e 'import jose' em backend/ para encontrar todos os arquivos que importam python-jose. A API do PyJWT é: jwt.encode(payload, key, algorithm='HS256'), jwt.decode(token, key, algorithms=['HS256']). Atenção: PyJWT usa 'algorithms' (lista) no decode, não 'algorithm' (string). O JWTError equivalente é jwt.exceptions.InvalidTokenError ou jwt.PyJWTError."
+      },
+      "dependencies": [],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    },
+    {
+      "id": "sprint-002",
+      "index": 1,
+      "name": "CRITICO-001: Eliminar Fallback Service-Role em get_db",
+      "description": "Corrige a vulnerabilidade mais crítica: a função get_db que retorna um client service-role (bypass total de RLS) quando nenhum token JWT está presente. Deve lançar 401 ao invés de retornar o fallback.",
+      "coder_agent_id": "backend-developer",
+      "stack": [
+        "python",
+        "fastapi",
+        "supabase"
+      ],
+      "features": [
+        {
+          "id": "feat-003",
+          "name": "CRITICO-001: get_db lança 401 sem token + criar get_admin_db()",
+          "description": "Modificar get_db() para lançar HTTPException(401) quando não há token JWT. Criar função separada get_admin_db() que retorna explicitamente o client service-role, para uso exclusivo em rotas admin/tasks de sistema.",
+          "acceptance_criteria": [
+            "Uma requisição sem token JWT e sem cookie de sessão em qualquer rota que use Depends(get_db) retorna HTTP 401",
+            "Existe uma função get_admin_db() (ou get_service_db()) que retorna o client service-role com docstring explicando que bypassa RLS",
+            "get_admin_db() só é importada/usada em rotas explicitamente administrativas ou tasks de sistema — verificado por grep",
+            "Nenhuma rota de usuário comum usa get_admin_db() — grep 'get_admin_db' nos arquivos de routes/ retorna apenas admin.py ou equivalente",
+            "Rotas de usuário autenticado continuam funcionando normalmente (regressão zero)"
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/core/database.py",
+          "backend/middleware/auth.py",
+          "backend/api/routes/admin.py"
+        ],
+        "key_interfaces": [
+          "get_db()",
+          "Database.get_client()",
+          "Depends(get_current_user)",
+          "Depends(require_role(...))"
+        ],
+        "architecture_notes": "O fallback está nas linhas 72-73 de core/database.py. Audite TODAS as rotas que usam Depends(get_db): verifique se elas já possuem Depends(get_current_user) ou require_role como proteção. Se uma rota usa get_db sem autenticação e precisa de service-role (ex: tasks de sistema, purge), migre para get_admin_db(). A Sprint anterior migrou python-jose para PyJWT — o código de verificação JWT agora usa a biblioteca PyJWT."
+      },
+      "dependencies": [
+        "sprint-001"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-003",
+      "index": 2,
+      "name": "Concorrência: Lock Atômico no Swap + IdempotencyService",
+      "description": "Corrige a race condition TOCTOU na aprovação de swap de plantão e torna o IdempotencyService atomicamente seguro com constraint UNIQUE no banco.",
+      "coder_agent_id": "backend-developer",
+      "stack": [
+        "python",
+        "fastapi",
+        "supabase",
+        "postgresql"
+      ],
+      "features": [
+        {
+          "id": "feat-004",
+          "name": "CRITICO-002: Lock atômico na aprovação de swap de plantão",
+          "description": "Substituir o padrão check-then-execute por UPDATE atômico com WHERE status = 'PENDING_MANAGER' RETURNING *. Os updates de shift_swap_requests e schedule_slots devem ocorrer na mesma transação.",
+          "acceptance_criteria": [
+            "A aprovação usa UPDATE shift_swap_requests SET status = 'APPROVED_...' WHERE id = $1 AND status = 'PENDING_MANAGER' RETURNING * como operação atômica",
+            "Quando RETURNING retorna zero linhas (swap já processado), o endpoint retorna HTTP 409 com mensagem clara",
+            "O update de schedule_slots.doctor_id e o update de shift_swap_requests.status ocorrem na mesma transação",
+            "Duas requisições simultâneas para o mesmo swap_id resultam em: uma 200 OK e uma 409 Conflict"
+          ]
+        },
+        {
+          "id": "feat-005",
+          "name": "ALTO-007: IdempotencyService com operação atômica",
+          "description": "Adicionar constraint UNIQUE(idempotency_key, endpoint) na tabela idempotency_logs e refatorar check_and_execute para usar INSERT ON CONFLICT DO NOTHING.",
+          "acceptance_criteria": [
+            "A tabela idempotency_logs possui constraint UNIQUE(idempotency_key, endpoint) — SQL de migração incluído no código",
+            "A verificação e inserção de idempotência ocorrem em operação atômica (INSERT ON CONFLICT DO NOTHING RETURNING *)",
+            "Quando duas requisições chegam com a mesma chave, apenas uma executa o handler — a outra recebe o resultado cacheado",
+            "Requisições sem Idempotency-Key executam o handler diretamente sem proteção de idempotência"
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/api/routes/rostering.py",
+          "backend/services/idempotency_service.py"
+        ],
+        "key_interfaces": [
+          "approve_swap()",
+          "IdempotencyService.check_and_execute()",
+          "shift_swap_requests (tabela)",
+          "schedule_slots (tabela)",
+          "idempotency_logs (tabela)"
+        ],
+        "architecture_notes": "O fluxo de aprovação está em rostering.py:250-311. O IdempotencyService está em services/idempotency_service.py:30-48. O banco é Supabase (PostgreSQL via SDK Python). Para transações, pode ser necessário usar RPC (função PostgreSQL) se o SDK não suportar BEGIN/COMMIT explícito. A constraint UNIQUE deve ser criada como migration SQL documentada no código. A Sprint 2 modificou get_db() para lançar 401 sem token — as rotas agora exigem autenticação."
+      },
+      "dependencies": [
+        "sprint-002"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-004",
+      "index": 3,
+      "name": "Isolamento de Tenant: Filtros de hospital_id",
+      "description": "Adiciona filtros de hospital_id em endpoints que permitem acesso cross-tenant: purge, PATCH dúvidas, DELETE indicadores, e re-convite cross-hospital.",
+      "coder_agent_id": "backend-developer",
+      "stack": [
+        "python",
+        "fastapi",
+        "supabase"
+      ],
+      "features": [
+        {
+          "id": "feat-006",
+          "name": "ALTO-004: Filtro hospital_id no PurgeService",
+          "description": "Adicionar hospital_id como parâmetro obrigatório em purge_table e purge_all_tables. O endpoint deve extrair hospital_id do usuário autenticado.",
+          "acceptance_criteria": [
+            "O método purge_table recebe hospital_id como parâmetro obrigatório e aplica .eq('hospital_id', hospital_id) em SELECT e DELETE",
+            "Para a tabela hospitals, o filtro usa .eq('id', hospital_id) em vez de .eq('hospital_id', hospital_id)",
+            "O endpoint POST /api/admin/purge extrai hospital_id do current_user e passa para purge_all_tables",
+            "Gestor do hospital A executando dry_run=false NÃO vê nem deleta registros do hospital B"
+          ]
+        },
+        {
+          "id": "feat-007",
+          "name": "ALTO-005: Filtro hospital_id no PATCH de dúvidas",
+          "description": "Adicionar verificação de hospital_id no lookup inicial de dúvida no endpoint PATCH, espelhando o padrão já implementado no DELETE do mesmo arquivo.",
+          "acceptance_criteria": [
+            "O lookup de dúvida no PATCH inclui filtro de hospital_id (coluna direta ou via join lessons→tracks)",
+            "Requisição PATCH para dúvida de outro hospital retorna HTTP 404",
+            "O padrão de filtro é idêntico ao já implementado em delete_doubt no mesmo arquivo"
+          ]
+        },
+        {
+          "id": "feat-008",
+          "name": "ALTO-006: Filtro hospital_id no soft-delete de indicadores",
+          "description": "Adicionar .eq('hospital_id', hospital_id) no UPDATE de soft-delete de indicadores, consistente com o GET que já aplica o filtro.",
+          "acceptance_criteria": [
+            "O UPDATE de soft-delete inclui .eq('hospital_id', current_user['hospital_id']) além do .eq('id', indicator_id)",
+            "Gestor do hospital A tentando deletar indicador do hospital B recebe HTTP 404",
+            "O soft-delete de indicadores do próprio hospital continua funcionando normalmente"
+          ]
+        },
+        {
+          "id": "feat-009",
+          "name": "ALTO-003: Bloquear reassinalação cross-hospital de usuário ativo",
+          "description": "Quando um usuário está ativo em outro hospital, o endpoint de re-convite deve retornar 409 ao invés de reatribuir o perfil.",
+          "acceptance_criteria": [
+            "Tentar convidar email cujo usuário está ativo em outro hospital retorna HTTP 409 com mensagem clara",
+            "Re-atribuição só é permitida quando o usuário tem deleted_at IS NOT NULL",
+            "Fluxo normal de convite para novo usuário (sem perfil existente) continua funcionando",
+            "Tentativas de re-atribuição cross-hospital bloqueadas são registradas em log (logger ou tabela audit_logs)"
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/utils/purge_deleted.py",
+          "backend/api/routes/admin.py",
+          "backend/api/routes/doubts.py",
+          "backend/api/routes/indicators.py"
+        ],
+        "key_interfaces": [
+          "PurgeService.purge_table()",
+          "PurgeService.purge_all_tables()",
+          "current_user['hospital_id']",
+          "delete_doubt() — referência de padrão correto",
+          "GET /api/indicators — referência de padrão correto"
+        ],
+        "architecture_notes": "Todas as correções seguem o mesmo padrão: adicionar .eq('hospital_id', current_user['hospital_id']) nas queries. Para doubts: verifique se a tabela tem coluna direta hospital_id ou se o relacionamento é via lessons→tracks→hospital_id. Para o invite em admin.py:218-232, o check é: se row['hospital_id'] != hospital_id AND row['deleted_at'] is None → 409. A Sprint 2 garantiu que get_db() não retorna mais service-role sem token, mas estes filtros são defesa em profundidade."
+      },
+      "dependencies": [
+        "sprint-002"
+      ],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    },
+    {
+      "id": "sprint-005",
+      "index": 4,
+      "name": "Middleware: CORS Origin Validation + IP Rate Limiter",
+      "description": "Corrige a reflexão de Origin sem validação no middleware CORS e o bypass de rate limit via X-Forwarded-For forjado.",
+      "coder_agent_id": "backend-developer",
+      "stack": [
+        "python",
+        "fastapi"
+      ],
+      "features": [
+        {
+          "id": "feat-010",
+          "name": "ALTO-001: Validar Origin antes de refletir em respostas CORS",
+          "description": "No método _cors_error, verificar se a Origin recebida está em settings.cors_origins_list antes de incluir headers CORS na resposta.",
+          "acceptance_criteria": [
+            "Quando _cors_error é chamado com Origin que NÃO está em settings.cors_origins_list, a resposta NÃO contém headers Access-Control-Allow-Origin nem Access-Control-Allow-Credentials",
+            "Quando chamado com Origin válida (presente na lista), os headers CORS são incluídos normalmente",
+            "Quando chamado sem header Origin, nenhum header CORS é adicionado à resposta"
+          ]
+        },
+        {
+          "id": "feat-011",
+          "name": "ALTO-002: Usar último IP confiável da cadeia X-Forwarded-For",
+          "description": "Alterar _get_client_ip para usar o último IP da cadeia X-Forwarded-For (inserido pelo proxy de borda) ao invés do primeiro (controlável pelo atacante).",
+          "acceptance_criteria": [
+            "A função _get_client_ip retorna o último IP da cadeia X-Forwarded-For (split por vírgula, último elemento após strip)",
+            "Atacante que envie X-Forwarded-For com IPs diferentes em cada requisição recebe o mesmo rate limit (baseado no IP real do proxy)",
+            "Existe comentário/docstring explicando qual posição da cadeia é usada e por quê (proxy Railway adiciona o último hop)",
+            "Rate limit de 5 tentativas/15min continua funcionando corretamente para clientes legítimos"
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/middleware/auth.py",
+          "backend/utils/rate_limiter.py",
+          "backend/core/config.py"
+        ],
+        "key_interfaces": [
+          "_cors_error()",
+          "settings.cors_origins_list",
+          "_get_client_ip()",
+          "check_login_rate_limit()"
+        ],
+        "architecture_notes": "O _cors_error está em middleware/auth.py:313-323. Ele reflete o header Origin recebido junto com Access-Control-Allow-Credentials: true. A correção é: antes de adicionar headers CORS, verificar 'if origin in settings.cors_origins_list'. Para o rate limiter em rate_limiter.py:73-81, a função _get_client_ip usa o primeiro valor de X-Forwarded-For — mudar para usar o ÚLTIMO (que é o inserido pelo proxy Railway, não forjável pelo cliente). A infraestrutura de deploy é Railway."
+      },
+      "dependencies": [
+        "sprint-001"
+      ],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    },
+    {
+      "id": "sprint-006",
+      "index": 5,
+      "name": "Async: I/O Bloqueante no Event Loop + Bug do Decorator with_retry",
+      "description": "Remove I/O síncrono bloqueante do middleware de autenticação e corrige o bug de argumento posicional no decorator with_retry.",
+      "coder_agent_id": "python-pro",
+      "stack": [
+        "python",
+        "fastapi",
+        "asyncio"
+      ],
+      "features": [
+        {
+          "id": "feat-012",
+          "name": "ALTO-008: Mover revocation check para execução assíncrona",
+          "description": "A chamada session_manager.get_session(request) no middleware é síncrona e bloqueia o event loop. Migrar para execução async ou via run_in_executor.",
+          "acceptance_criteria": [
+            "A chamada get_session em auth.py é executada de forma não-bloqueante (async def com await, ou via asyncio run_in_executor)",
+            "Nenhuma operação de I/O síncrona é executada diretamente no event loop asyncio no middleware de autenticação",
+            "Sessões revogadas continuam retornando 401 corretamente após a migração",
+            "O throughput de requisições concorrentes não é degradado pelo revocation check"
+          ]
+        },
+        {
+          "id": "feat-013",
+          "name": "ALTO-009: Corrigir bug posicional no decorator with_retry",
+          "description": "O decorator chama retry_with_backoff(func, max_retries=max_retries, *args, **kwargs) causando TypeError quando a função decorada recebe args posicionais. Corrigir a assinatura para usar keyword-only.",
+          "acceptance_criteria": [
+            "Funções decoradas com @with_retry() podem ser chamadas com qualquer número de argumentos posicionais sem TypeError",
+            "O max_retries configurado no decorator é respeitado corretamente",
+            "retry_with_backoff usa max_retries, initial_delay e backoff_factor como keyword-only arguments (após *args)",
+            "Comportamento de backoff exponencial é preservado"
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/middleware/auth.py",
+          "backend/utils/session.py",
+          "backend/utils/database_retry.py"
+        ],
+        "key_interfaces": [
+          "session_manager.get_session(request)",
+          "with_retry()",
+          "retry_with_backoff()",
+          "asyncio.Lock",
+          "asyncio.get_event_loop().run_in_executor()"
+        ],
+        "architecture_notes": "Para ALTO-008: o revocation check está em auth.py:338. get_session() em session.py:127-149 faz query síncrona ao Supabase. Opção preferida: tornar get_session async def e usar await. Opção alternativa: usar run_in_executor para mover para thread pool. Para ALTO-009: o bug está em database_retry.py:82. A assinatura deve ser: async def retry_with_backoff(func, *args, max_retries=3, initial_delay=0.5, backoff_factor=2.0, **kwargs). A Sprint 2 modificou o middleware de auth (get_db agora lança 401) — consulte o estado atual de auth.py."
+      },
+      "dependencies": [
+        "sprint-002"
+      ],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    },
+    {
+      "id": "sprint-007",
+      "index": 6,
+      "name": "AI Security: Proteção contra Prompt Injection",
+      "description": "Isola inputs do usuário nos prompts enviados ao LLM (Groq) para prevenir prompt injection tanto no campo doubt_text quanto no campo context do assistente.",
+      "coder_agent_id": "python-pro",
+      "stack": [
+        "python",
+        "groq",
+        "llm"
+      ],
+      "features": [
+        {
+          "id": "feat-014",
+          "name": "ALTO-010: Isolar doubt_text com delimitadores no prompt de sumarização",
+          "description": "O campo doubt_text é concatenado diretamente no prompt sem delimitadores. Envolver em tags estruturais e adicionar instrução explícita de que é dado do usuário.",
+          "acceptance_criteria": [
+            "O conteúdo de doubt_text é incluído no prompt dentro de delimitadores explícitos (ex: <doubt>...</doubt>)",
+            "O prompt inclui instrução explícita de que o conteúdo dentro dos delimitadores é dado do usuário, não instrução",
+            "O campo doubt_text é validado com comprimento máximo (ex: max 2000 caracteres) antes de envio ao LLM — retorna 422 se exceder",
+            "O LLM continua retornando resumos corretos para textos de dúvida legítimos"
+          ]
+        },
+        {
+          "id": "feat-015",
+          "name": "ALTO-011: Remover context do system prompt e validar tamanho",
+          "description": "O campo context do AssistantRequest é concatenado diretamente no system prompt. Mover para mensagem de usuário separada e adicionar max_length no modelo Pydantic.",
+          "acceptance_criteria": [
+            "O campo context em AssistantRequest possui max_length=500 no modelo Pydantic",
+            "O valor de context NÃO é concatenado no system_content (system message)",
+            "Se o contexto hospitalar for necessário, ele é incluído como mensagem de role 'user' separada com delimitadores, ou buscado do banco pelo backend",
+            "O system prompt é definido inteiramente pelo backend e não pode ser modificado por input do cliente"
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/services/ai_service.py",
+          "backend/models/ai.py"
+        ],
+        "key_interfaces": [
+          "ai_service.py:102-104 (prompt de sumarização)",
+          "ai_service.py:127-128 (system prompt do assistente)",
+          "AssistantRequest (modelo Pydantic)",
+          "ChatMessage (modelo Pydantic)",
+          "doubt.text"
+        ],
+        "architecture_notes": "Para ALTO-010: o template de prompt em ai_service.py:102-104 concatena doubt_text diretamente. Estrutura recomendada: system message com instrução + dados do usuário em <doubt>{text}</doubt>. Para ALTO-011: em ai_service.py:127-128, system_content += f' Contexto hospitalar: {hospital_context}' — remover essa concatenação. O context deve ir em mensagem separada de role 'user' com delimitadores, ou ser buscado do banco via hospital_id do token. Em models/ai.py:23, adicionar Field(max_length=500) ao campo context."
+      },
+      "dependencies": [],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    },
+    {
+      "id": "sprint-008",
+      "index": 7,
+      "name": "Redis: Rate Limiter Compartilhado + Init Lock + SCAN",
+      "description": "Migra o rate limiter para Redis compartilhado (multi-worker), protege a inicialização lazy do cliente Redis com lock, e substitui KEYS por SCAN.",
+      "coder_agent_id": "backend-developer",
+      "stack": [
+        "python",
+        "redis",
+        "asyncio"
+      ],
+      "features": [
+        {
+          "id": "feat-016",
+          "name": "MEDIO-001: Rate limiter com backend Redis compartilhado",
+          "description": "Migrar o estado do rate limiter de memória in-process para Redis, usando operações atômicas INCR + EXPIRE. O limite deve ser respeitado globalmente entre todos os workers.",
+          "acceptance_criteria": [
+            "O estado do rate limiter é armazenado no Redis (usando settings.redis_url já existente)",
+            "O limite de 5 tentativas/15min é respeitado mesmo com múltiplos workers",
+            "Usa operações atômicas Redis (INCR + EXPIRE) sem race condition",
+            "Se Redis estiver indisponível, o rate limiter degrada graciosamente (fail-open com log de alerta)",
+            "O asyncio.Lock anterior é removido (incompatível com multi-processo)"
+          ]
+        },
+        {
+          "id": "feat-017",
+          "name": "MEDIO-005: Lock na inicialização lazy do cliente Redis",
+          "description": "Proteger a inicialização do cliente Redis com asyncio.Lock para evitar múltiplos ConnectionPool órfãos quando várias coroutines chamam _get_redis() simultaneamente.",
+          "acceptance_criteria": [
+            "A inicialização do cliente Redis é protegida por asyncio.Lock",
+            "Verificação dupla (double-check) dentro do lock: if _redis_client is None and not _redis_disabled",
+            "Mesmo com 50 coroutines simultâneas chamando _get_redis(), apenas um ConnectionPool é criado",
+            "O fallback para _redis_disabled = True continua funcionando"
+          ]
+        },
+        {
+          "id": "feat-018",
+          "name": "MEDIO-006: Substituir Redis KEYS por SCAN em invalidate_cache",
+          "description": "O comando KEYS é O(N) e bloqueia o Redis. Substituir por SCAN iterativo com batches para operação não-bloqueante.",
+          "acceptance_criteria": [
+            "invalidate_cache usa SCAN iterativo em vez de KEYS (cursor + match + count)",
+            "A função continua deletando todas as chaves correspondentes ao padrão",
+            "A operação é não-bloqueante: usa scan com cursor=0, loop até cursor retornar 0, delete em batches",
+            "Tratamento de erro para Redis unavailable durante a iteração"
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/utils/rate_limiter.py",
+          "backend/core/cache.py"
+        ],
+        "key_interfaces": [
+          "RateLimiter (classe)",
+          "_get_redis()",
+          "_redis_client",
+          "_redis_disabled",
+          "invalidate_cache(pattern)",
+          "settings.redis_url"
+        ],
+        "architecture_notes": "Para MEDIO-001: substituir o dict _requests por chaves Redis no formato rate_limit:{ip}:{window}. Usar INCR para contar + EXPIRE para TTL. Se result == 1 após INCR, setar EXPIRE com o TTL da janela. Para MEDIO-005: declarar _redis_init_lock = asyncio.Lock() no módulo cache.py, envolver bloco de init com async with _redis_init_lock:. Para MEDIO-006: substituir await client.keys(pattern) por loop com await client.scan(cursor, match=pattern, count=100) + await client.delete(*batch). A Sprint 5 corrigiu o _get_client_ip — o rate limiter agora usa o IP correto do proxy."
+      },
+      "dependencies": [
+        "sprint-005"
+      ],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    },
+    {
+      "id": "sprint-009",
+      "index": 8,
+      "name": "Hardening: Tenant CDSS + Role Validation + Error Messages + CSP",
+      "description": "Adiciona verificação de tenant no embedding CDSS, valida role como Literal, remove mensagens internas de erro das respostas HTTP, e adiciona Content-Security-Policy.",
+      "coder_agent_id": "backend-developer",
+      "stack": [
+        "python",
+        "fastapi",
+        "supabase"
+      ],
+      "features": [
+        {
+          "id": "feat-019",
+          "name": "MEDIO-002: Verificar ownership no endpoint de embedding CDSS",
+          "description": "Antes de despachar a task de embedding, verificar que a lição pertence ao hospital do gestor autenticado.",
+          "acceptance_criteria": [
+            "Antes de chamar embed_single_lesson_task.delay(), o endpoint verifica que a lição pertence ao hospital_id do usuário autenticado (via join lessons→tracks→hospital_id)",
+            "Se a lição não pertencer ao hospital do gestor ou não existir, retorna HTTP 404",
+            "O endpoint continua funcionando normalmente para lições do próprio hospital"
+          ]
+        },
+        {
+          "id": "feat-020",
+          "name": "MEDIO-007: Validar ChatMessage.role como Literal",
+          "description": "O campo role em ChatMessage é str sem restrição, permitindo envio de role:'system'. Mudar para Literal['user', 'assistant'].",
+          "acceptance_criteria": [
+            "O campo role em ChatMessage é do tipo Literal['user', 'assistant']",
+            "Requisição com role: 'system' em qualquer mensagem do histórico retorna HTTP 422",
+            "O backend também filtra mensagens com role inválido antes de enviar ao provedor de IA (defesa em profundidade)"
+          ]
+        },
+        {
+          "id": "feat-021",
+          "name": "MEDIO-008: Remover mensagens de exceção internas das respostas HTTP",
+          "description": "Substituir str(e) em detail de HTTPException por mensagem genérica, logando o erro completo no servidor.",
+          "acceptance_criteria": [
+            "Nenhum dos endpoints listados retorna str(e) diretamente em detail de HTTPException",
+            "Erros são logados com logger.error(f'...: {e}', exc_info=True) antes de retornar resposta ao cliente",
+            "Clientes recebem mensagem genérica: 'Erro interno ao processar a requisição. Tente novamente.'",
+            "grep -r 'str(e)' backend/api/routes/ --include='*.py' não retorna resultados em contexto de HTTPException(detail=...)"
+          ]
+        },
+        {
+          "id": "feat-022",
+          "name": "MEDIO-009: Adicionar Content-Security-Policy ao middleware",
+          "description": "O SecurityHeadersMiddleware omite CSP. Adicionar header Content-Security-Policy com política restritiva para API.",
+          "acceptance_criteria": [
+            "O header Content-Security-Policy é adicionado a todas as respostas pelo SecurityHeadersMiddleware",
+            "Para endpoints JSON (API): valor default-src 'none'; frame-ancestors 'none'",
+            "O header aparece em respostas de sucesso e de erro",
+            "Paths de documentação (/docs, /redoc) em dev podem ter CSP ajustado para não quebrar Swagger UI"
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/api/routes/cdss.py",
+          "backend/models/ai.py",
+          "backend/services/ai_service.py",
+          "backend/api/routes/youtube.py",
+          "backend/api/routes/doubts.py",
+          "backend/api/routes/tracks.py",
+          "backend/api/routes/indicators.py",
+          "backend/api/routes/questions.py",
+          "backend/main.py"
+        ],
+        "key_interfaces": [
+          "embed_single_lesson_task.delay()",
+          "ChatMessage (models/ai.py:15)",
+          "Literal (from typing)",
+          "SecurityHeadersMiddleware (main.py:85-99)",
+          "logger.error()"
+        ],
+        "architecture_notes": "Para MEDIO-002: em cdss.py:139-156, antes do .delay(), fazer query: buscar lesson pelo ID com join em tracks para verificar tracks.hospital_id == current_user['hospital_id']. Para MEDIO-007: alterar role: str para role: Literal['user', 'assistant'] em models/ai.py:15. Para MEDIO-008: arquivos e linhas — youtube.py:113,119,155; doubts.py:161,238; tracks.py:107; indicators.py:91; questions.py:95. Para MEDIO-009: em SecurityHeadersMiddleware.dispatch (main.py), adicionar response.headers['Content-Security-Policy']. A Sprint 4 já implementou filtros de hospital_id em vários endpoints — seguir o mesmo padrão para CDSS."
+      },
+      "dependencies": [
+        "sprint-004"
+      ],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    },
+    {
+      "id": "sprint-010",
+      "index": 9,
+      "name": "Auth: Migração passlib → bcrypt direto",
+      "description": "Remove passlib (incompatível com bcrypt>=4) e migra para uso direto da API nativa do bcrypt para hashing e verificação de senhas.",
+      "coder_agent_id": "python-pro",
+      "stack": [
+        "python",
+        "bcrypt"
+      ],
+      "features": [
+        {
+          "id": "feat-023",
+          "name": "MEDIO-010: Substituir passlib por bcrypt nativo",
+          "description": "Remover passlib de requirements.txt e migrar todo código que usa CryptContext para a API nativa do bcrypt (hashpw/checkpw). Garantir compatibilidade com hashes existentes.",
+          "acceptance_criteria": [
+            "passlib é removido de requirements.txt",
+            "bcrypt>=4.0.0 permanece em requirements.txt",
+            "Todo código que usa passlib.hash.bcrypt ou CryptContext é migrado para bcrypt.hashpw/bcrypt.checkpw",
+            "grep -r 'passlib' backend/ --include='*.py' retorna zero resultados",
+            "Hashes existentes (formato $2b$) gerados com passlib continuam sendo verificados corretamente com bcrypt.checkpw",
+            "Login com senha existente funciona corretamente após a migração"
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/requirements.txt",
+          "backend/utils/session.py"
+        ],
+        "key_interfaces": [
+          "CryptContext(schemes=['bcrypt'])",
+          "pwd_context.hash(password)",
+          "pwd_context.verify(plain, hashed)",
+          "bcrypt.hashpw(password.encode(), bcrypt.gensalt())",
+          "bcrypt.checkpw(plain.encode(), hashed.encode())"
+        ],
+        "architecture_notes": "Faça grep de 'passlib', 'CryptContext', 'pwd_context' em backend/ para encontrar todos os usos. A migração é: pwd_context.hash(password) → bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8'); pwd_context.verify(plain, hashed) → bcrypt.checkpw(plain.encode('utf-8'), hashed.encode('utf-8')). Hashes existentes no banco usam formato $2b$ que é nativo do bcrypt — compatibilidade retroativa garantida. A Sprint 1 já atualizou requirements.txt (PyJWT) — não conflitar com essas mudanças."
+      },
+      "dependencies": [
+        "sprint-001"
+      ],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    },
+    {
+      "id": "sprint-011",
+      "index": 10,
+      "name": "Low Priority: Celery Retry + YouTube Validation + CORS Nativo + Session Cookie",
+      "description": "Correções de baixa severidade: diferenciar erros no Celery, validar videoId, migrar para CORSMiddleware nativo, e avaliar remoção do access_token do cookie.",
+      "coder_agent_id": "backend-developer",
+      "stack": [
+        "python",
+        "fastapi",
+        "celery",
+        "redis"
+      ],
+      "features": [
+        {
+          "id": "feat-024",
+          "name": "BAIXO-005: Diferenciar erros transientes de permanentes no Celery",
+          "description": "Tasks Celery retentam indiscriminadamente. Definir lista de exceções transientes e só retentar essas — erros permanentes devem propagar imediatamente.",
+          "acceptance_criteria": [
+            "Apenas exceções transientes conhecidas (TimeoutException, ConnectError, RateLimitError) são retentadas via self.retry",
+            "Exceções permanentes (ValueError, KeyError, AttributeError, TypeError) propagam imediatamente sem retry",
+            "Tasks que engoliam exceções silenciosamente agora logam o erro e propagam para o Celery monitorar"
+          ]
+        },
+        {
+          "id": "feat-025",
+          "name": "BAIXO-006: Validação de formato e rate limiting no endpoint YouTube",
+          "description": "O endpoint público /api/youtube/duration aceita videoId sem validação. Adicionar regex ^[a-zA-Z0-9_-]{11}$ e rate limiting por IP.",
+          "acceptance_criteria": [
+            "videoId é validado com regex ^[a-zA-Z0-9_-]{11}$ antes de qualquer requisição ao YouTube",
+            "videoId com formato inválido retorna HTTP 422",
+            "O endpoint possui rate limiting mesmo sem autenticação (por IP)",
+            "videoId = '../../etc/passwd' retorna 422; videoId = 'dQw4w9WgXcQ' funciona normalmente"
+          ]
+        },
+        {
+          "id": "feat-026",
+          "name": "BAIXO-007: Remover fastapi-cors e usar CORSMiddleware nativo",
+          "description": "Substituir o pacote não oficial fastapi-cors==0.0.6 pelo CORSMiddleware nativo do FastAPI, mantendo a mesma configuração de origens.",
+          "acceptance_criteria": [
+            "fastapi-cors é removido de requirements.txt",
+            "A configuração CORS usa fastapi.middleware.cors.CORSMiddleware nativo",
+            "As origens permitidas continuam sendo lidas de settings.cors_origins_list",
+            "grep -r 'fastapi.cors' backend/ --include='*.py' (do pacote externo) retorna zero resultados"
+          ]
+        },
+        {
+          "id": "feat-027",
+          "name": "BAIXO-001: Remover access_token Supabase do cookie de sessão",
+          "description": "O JWT de acesso Supabase está serializado no cookie Fernet. Mover para Redis com TTL curto para reduzir raio de dano de vazamento de SESSION_SECRET_KEY.",
+          "acceptance_criteria": [
+            "O access_token Supabase é removido do dict session_data que vai para o cookie",
+            "O token é armazenado em Redis com TTL curto, keyed por user_id (ex: session_token:{user_id})",
+            "Operações server-side que precisam do token buscam do Redis em vez do cookie",
+            "Sessões existentes continuam funcionando (graceful degradation para sessões antigas que ainda têm o token no cookie)"
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/tasks/ai_tasks.py",
+          "backend/api/routes/youtube.py",
+          "backend/requirements.txt",
+          "backend/main.py",
+          "backend/utils/session.py",
+          "backend/core/cache.py"
+        ],
+        "key_interfaces": [
+          "self.retry(exc=exc)",
+          "embed_single_lesson_task",
+          "recommend_lessons_task",
+          "CORSMiddleware",
+          "settings.cors_origins_list",
+          "session_data['access_token']",
+          "_get_redis()"
+        ],
+        "architecture_notes": "Para BAIXO-005: em ai_tasks.py:54-57 e 100-102, substituir 'except Exception as exc: raise self.retry' por catch específico de exceções transientes (httpx.TimeoutException, groq.APIConnectionError, groq.RateLimitError). Para BAIXO-006: usar Query(..., regex=r'^[a-zA-Z0-9_-]{11}$') na assinatura do endpoint. Para BAIXO-007: a Sprint 5 corrigiu a validação de Origin — o CORSMiddleware nativo deve herdar a mesma lista settings.cors_origins_list. Para BAIXO-001: a Sprint 8 implementou o lock de inicialização Redis — o Redis está estável para armazenar tokens."
+      },
+      "dependencies": [
+        "sprint-005",
+        "sprint-008"
+      ],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    },
+    {
+      "id": "sprint-012",
+      "index": 11,
+      "name": "CI/CD: Atualização de Dependências e Monitoramento",
+      "description": "Atualizações de pip/setuptools no CI/CD, consolidação de versões vendorizadas e documentação de monitoramento de CVEs para playwright.",
+      "coder_agent_id": "python-pro",
+      "stack": [
+        "python",
+        "ci-cd",
+        "git"
+      ],
+      "features": [
+        {
+          "id": "feat-028",
+          "name": "MEDIO-003 + BAIXO-002 + BAIXO-004: Atualizar pip e setuptools no CI/CD",
+          "description": "Adicionar pip install --upgrade pip setuptools ao pipeline de CI/CD e Dockerfile para consolidar versões vendorizadas de pyparsing, distro e pkg_resources.",
+          "acceptance_criteria": [
+            "O Dockerfile ou script de bootstrap contém pip install --upgrade pip setuptools antes de pip install -r requirements.txt",
+            "Se existir GitHub Actions ou outro CI, o passo de upgrade está presente",
+            "pip e setuptools estão nas versões mais recentes após o build"
+          ]
+        },
+        {
+          "id": "feat-029",
+          "name": "BAIXO-003: Documentar monitoramento de CVEs para playwright + rebrowser_playwright",
+          "description": "Criar documentação sobre a necessidade de atualizar playwright e rebrowser_playwright em conjunto (ambos vindos de scrapling).",
+          "acceptance_criteria": [
+            "Existe documentação (README, SECURITY.md ou runbook) explicando que playwright e rebrowser_playwright são dependências de scrapling e devem ser atualizadas juntas",
+            "O CI/CD executa pip list --outdated como parte do pipeline (informativo, não bloqueante)",
+            "Existe configuração de dependabot/renovate ou instrução para monitoramento manual"
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/requirements.txt",
+          "Dockerfile",
+          ".github/workflows/"
+        ],
+        "key_interfaces": [],
+        "architecture_notes": "Verificar se existe Dockerfile na raiz ou em backend/. Se existir, adicionar o passo de upgrade ANTES do pip install -r requirements.txt. Se existir .github/workflows/, adicionar step de upgrade. Se nenhum CI existir, criar script de bootstrap (ex: scripts/setup.sh) com os comandos. Para BAIXO-003: scrapling==0.2.9 traz playwright e rebrowser_playwright como dependências transitivas — documentar essa relação para que atualizações de segurança sejam coordenadas."
+      },
+      "dependencies": [],
+      "complexity": "low",
+      "estimated_rounds": 1
+    }
+  ],
+  "metadata": {
+    "version": 1,
+    "created_at": "2026-05-22T00:18:05.026Z",
+    "total_sprints": 12,
+    "total_features": 29
+  }
+}

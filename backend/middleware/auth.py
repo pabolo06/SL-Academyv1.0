@@ -4,18 +4,23 @@ Validates sessions on protected routes and handles automatic refresh
 """
 
 import asyncio
+import base64
 import json
 import logging
+import os
 import time
 from datetime import datetime, timedelta
 from typing import Optional
 
 import httpx
 from fastapi import HTTPException, Request, Response, status
-from jose import jwt as jose_jwt
+import jwt as jose_jwt
 from starlette.middleware.base import BaseHTTPMiddleware
 
+from core.cache import get_sync_redis_client
+from core.config import settings
 from core.database import Database
+from core.secrets import JWT_SECRET_RESOLVED
 from utils.session import session_manager
 
 logger = logging.getLogger(__name__)
@@ -33,8 +38,8 @@ def _decode_jwt_local(token: str, secret: str) -> Optional[dict]:
       1. ``audience='authenticated'`` — strict Supabase default.
       2. ``options={'verify_aud': False}`` — flexible audience check.
 
-    ``verify_exp=False`` is intentionally **not** used: expired tokens always
-    return ``None``. Never propagates exceptions.
+    Token expiry is always enforced — expired tokens always return ``None``.
+    Never propagates exceptions.
 
     Args:
         token: Raw JWT string to decode.
@@ -56,7 +61,7 @@ def _decode_jwt_local(token: str, secret: str) -> Optional[dict]:
             )
             logger.debug("jwt_local decode success", extra={"phase": "jwt_local"})
             return payload
-        except Exception as e:
+        except jose_jwt.exceptions.InvalidTokenError as e:
             last_error_type = type(e).__name__
 
     logger.debug(
@@ -145,7 +150,7 @@ def _resolve_profile(
     """Resolve a user profile dict from Redis cache or DB.
 
     Dependency-injected: ``redis_client`` and ``db_client`` are always
-    received as parameters — this function **never** calls ``redis.from_url()``
+    received as parameters — this function **never** creates a Redis client
     internally.
 
     Cache strategy:
@@ -301,6 +306,10 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
         "/api/youtube",  # YouTube metadata endpoints (public)
     ]
 
+    def __init__(self, app) -> None:
+        super().__init__(app)
+        self._http_client = httpx.Client(timeout=5.0)
+
     def _cors_error(self, request: Request, status_code: int, detail: str) -> Response:
         """Return an error response with CORS headers so the browser can read it."""
         origin = request.headers.get("origin", "")
@@ -368,7 +377,7 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
     async def _get_session_from_bearer(self, request: Request) -> Optional[dict]:
         """Validate a Supabase JWT from the Authorization header.
 
-        Primary path: local JWT decode with python-jose (instant, no network).
+        Primary path: local JWT decode with PyJWT (instant, no network).
         Fallback: remote Supabase get_user() when JWT secret is not configured.
         """
         auth_header = request.headers.get("Authorization") or request.headers.get(
@@ -383,38 +392,23 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
             return None
 
         def _validate_sync() -> Optional[dict]:
-            import base64
-            import os as _os
-
-            from core.config import settings
-            from core.secrets import JWT_SECRET_RESOLVED
-
-            user_id: Optional[str] = None
-            user_email: str = ""
-
             _anon_key = settings.supabase_anon_key
             if not _anon_key or _anon_key == "placeholder":
-                _anon_key = _os.environ.get("SUPABASE_KEY", "") or _os.environ.get(
-                    "SUPABASE_ANON_KEY", ""
-                )
+                _anon_key = os.environ.get("SUPABASE_KEY") or os.environ.get("SUPABASE_ANON_KEY", "")
 
-            # Detect JWT algorithm from header — skip local decode for non-HS256
             jwt_alg = "HS256"
             try:
                 header_b64 = token.split(".")[0]
                 header_b64 += "=" * (-len(header_b64) % 4)
-                _hdr = json.loads(base64.urlsafe_b64decode(header_b64))
-                jwt_alg = _hdr.get("alg", "HS256")
+                jwt_alg = json.loads(base64.urlsafe_b64decode(header_b64)).get("alg", "HS256")
             except Exception:
                 pass
 
+            user_id, user_email = None, ""
             if JWT_SECRET_RESOLVED and jwt_alg == "HS256":
-                # Fast path: validate locally via _decode_jwt_local (no network, no verify_exp=False)
                 payload = _decode_jwt_local(token, JWT_SECRET_RESOLVED)
                 if payload is None:
-                    logger.warning(
-                        "Local JWT decode TOTAL FAIL — falling back to remote validation"
-                    )
+                    logger.warning("Local JWT decode TOTAL FAIL — falling back to remote validation")
                 else:
                     user_id = payload.get("sub")
                     user_email = payload.get("email", "")
@@ -422,47 +416,23 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
                         return None
 
             if not user_id:
-                # Slow path: remote Supabase auth call via httpx (no urllib)
-                _supabase_url = settings.supabase_url
-                try:
-                    with httpx.Client(timeout=5.0) as _http:
-                        remote_user = _fetch_remote_user(token, _supabase_url, _anon_key, _http)
-                except Exception as _he:
-                    logger.warning(
-                        f"Bearer token remote validation error: {type(_he).__name__}"
-                    )
-                    return None
-
+                remote_user = _fetch_remote_user(token, settings.supabase_url, _anon_key, self._http_client)
                 if remote_user is None:
                     return None
-                user_id = remote_user["id"]
-                user_email = remote_user["email"]
+                user_id, user_email = remote_user["id"], remote_user["email"]
 
-            # ── Redis client init (DI into _resolve_profile) ─────────────────
-            _redis_client = None
-            try:
-                import redis as _redis_lib
-
-                if settings.redis_url:
-                    _redis_client = _redis_lib.from_url(
-                        settings.redis_url, decode_responses=True, socket_connect_timeout=1
-                    )
-            except Exception as _re:
-                logger.debug(f"Redis client init skipped: {type(_re).__name__}")
-
-            db = Database.get_anon_client()
-            return _resolve_profile(user_id, user_email, token, _redis_client, db)
+            return _resolve_profile(user_id, user_email, token, get_sync_redis_client(), Database.get_anon_client())
 
         try:
             return await asyncio.wait_for(
                 asyncio.get_running_loop().run_in_executor(None, _validate_sync),
-                timeout=10.0,
+                timeout=8.0,
             )
         except asyncio.TimeoutError:
-            logger.warning("Bearer token validation timed out after 10s")
+            logger.warning("Bearer token validation timed out after 8s")
             return None
         except Exception as e:
-            logger.warning(f"Bearer token validation error: {type(e).__name__}: {e}")
+            logger.warning(f"Bearer token validation error: {type(e).__name__}")
             return None
 
     def _is_public_route(self, path: str) -> bool:
@@ -497,11 +467,18 @@ def require_role(*allowed_roles: str):
             )
 
         user_role = session.get("role")
+        email = session.get("email", "")
+        email_ref = (email[:3] + "…@…") if email else "unknown"
 
         if user_role not in allowed_roles:
             logger.warning(
-                f"Forbidden access attempt: user {session['email']} "
-                f"(role: {user_role}) tried to access endpoint requiring {allowed_roles}"
+                "Forbidden access attempt",
+                extra={
+                    "phase": "require_role",
+                    "email_ref": email_ref,
+                    "role": user_role,
+                    "required_roles": list(allowed_roles),
+                },
             )
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,

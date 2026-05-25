@@ -318,7 +318,7 @@ class TestApproveSwapExists:
 
         swap_data = {
             "id": "00000000-0000-0000-0000-000000000010",
-            "status": "pending",
+            "status": "PENDING_MANAGER",
             "slot_id": "00000000-0000-0000-0000-000000000001",
             "target_id": "00000000-0000-0000-0000-000000000002",
             "requester_id": "doc-1",
@@ -358,7 +358,7 @@ class TestApproveSwapExists:
 
         assert resp.status_code == 200
         data = resp.json()
-        assert data["status"] == "approved"
+        assert data["status"] == "APPROVED_MANUAL"
 
 
 class TestCreateSwapSelfSwap:

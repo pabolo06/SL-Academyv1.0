@@ -9,6 +9,7 @@ import logging
 from functools import wraps
 from typing import Callable, Optional
 
+import redis as redis_sync
 import redis.asyncio as redis
 
 logger = logging.getLogger(__name__)
@@ -16,6 +17,10 @@ logger = logging.getLogger(__name__)
 # Lazy async client — initialized on first use inside an async context
 _redis_client: Optional[redis.Redis] = None
 _redis_disabled: bool = False  # set to True after a failed connection attempt
+
+# Lazy sync client — initialized on first use (no threading.Lock; race condition is benign by design)
+_sync_redis_client: Optional[redis_sync.Redis] = None
+_sync_redis_disabled: bool = False  # set to True after a failed ping; NEVER resets automatically
 
 
 async def _get_redis() -> Optional[redis.Redis]:
@@ -140,6 +145,57 @@ async def get_redis_client() -> Optional[redis.Redis]:
 
 # Alias for backwards compatibility with tests
 redis_client = get_redis_client
+
+
+def get_sync_redis_client() -> Optional[redis_sync.Redis]:
+    """
+    Returns the synchronous Redis client, connecting on first call.
+
+    Uses a ``ConnectionPool`` with ``max_connections=10`` and a 1-second
+    connect timeout.  Once a connection failure is detected (ping raises),
+    the circuit-breaker flag ``_sync_redis_disabled`` is set to ``True``
+    permanently for the lifetime of the process — it is **never** reset
+    automatically.
+
+    No ``threading.Lock`` is used: a race condition during lazy
+    initialization is benign by design (two threads may briefly create
+    duplicate pools; the surviving reference is stable thereafter).
+
+    Returns:
+        Synchronous ``redis.Redis`` client or ``None`` if Redis is
+        unavailable or ``settings.redis_url`` is empty / not configured.
+    """
+    global _sync_redis_client, _sync_redis_disabled
+
+    if _sync_redis_disabled:
+        return None
+
+    if _sync_redis_client is not None:
+        return _sync_redis_client
+
+    try:
+        from core.config import settings
+
+        if not settings.redis_url:
+            _sync_redis_disabled = True
+            return None
+
+        pool = redis_sync.ConnectionPool.from_url(
+            settings.redis_url,
+            max_connections=10,
+            socket_connect_timeout=1,
+            decode_responses=True,
+        )
+        client = redis_sync.Redis(connection_pool=pool)
+        client.ping()
+        _sync_redis_client = client
+        logger.info("Sync Redis connected successfully.")
+        return _sync_redis_client
+
+    except Exception as e:
+        logger.warning(f"Sync Redis unavailable, cache disabled: {e}")
+        _sync_redis_disabled = True
+        return None
 
 
 async def get_cache_stats() -> dict:
