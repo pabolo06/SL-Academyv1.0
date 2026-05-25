@@ -21,11 +21,11 @@ logger = logging.getLogger("occupational_cron")
 
 
 async def main() -> None:
-    from core.database import get_db
+    from core.database import get_admin_db
     from services.burnout_analyzer import burnout_analyzer
     from services.micro_learning_service import micro_learning_service
 
-    db = get_db()
+    db = get_admin_db()
 
     # 1. Fetch all active hospitals (without deleted_at)
     resp = db.table("hospitals").select("id, name").is_("deleted_at", "null").execute()

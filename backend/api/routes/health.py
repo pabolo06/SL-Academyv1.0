@@ -2,8 +2,11 @@
 Health check endpoints for Railway worker and cron services.
 """
 
+import logging
+
 from fastapi import APIRouter, HTTPException
 
+logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Health"])
 
 
@@ -20,4 +23,5 @@ async def worker_health():
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=503, detail=str(e))
+        logger.error(f"Worker health check failed: {e}", exc_info=True)
+        raise HTTPException(status_code=503, detail="Worker health check failed")

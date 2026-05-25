@@ -3,15 +3,19 @@ SL Academy Platform - YouTube API Routes
 Fetch YouTube video metadata including duration
 """
 
-import json
+import logging
 import re
-import subprocess
 from typing import Optional
 
 import httpx
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+
+from utils.rate_limiter import check_youtube_duration_rate_limit
 
 router = APIRouter(prefix="/youtube", tags=["youtube"])
+logger = logging.getLogger(__name__)
+INTERNAL_ERROR_MESSAGE = "Erro interno ao processar a requisição. Tente novamente."
+YOUTUBE_VIDEO_ID_PATTERN = r"^[a-zA-Z0-9_-]{11}$"
 
 
 def extract_video_id(url: str) -> Optional[str]:
@@ -65,13 +69,21 @@ async def get_youtube_duration_simple(video_id: str) -> Optional[int]:
             return None
 
     except Exception as e:
-        print(f"Error fetching YouTube duration: {e}")
+        logger.error(
+            "Error fetching YouTube duration",
+            extra={"error_type": type(e).__name__},
+        )
         return None
 
 
 @router.get("/duration")
 async def get_video_duration(
-    videoId: str = Query(..., description="YouTube video ID"),
+    _: None = Depends(check_youtube_duration_rate_limit),
+    videoId: str = Query(
+        ...,
+        pattern=YOUTUBE_VIDEO_ID_PATTERN,
+        description="YouTube video ID",
+    ),
     url: Optional[str] = Query(None, description="Full YouTube URL (alternative to videoId)"),
 ):
     """
@@ -86,9 +98,10 @@ async def get_video_duration(
         if extracted_id:
             videoId = extracted_id
 
-    if not videoId:
+    if not videoId or not re.fullmatch(YOUTUBE_VIDEO_ID_PATTERN, videoId):
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid YouTube URL or video ID"
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Invalid YouTube video ID format",
         )
 
     try:
@@ -108,21 +121,27 @@ async def get_video_duration(
             status_code=status.HTTP_504_GATEWAY_TIMEOUT, detail="Request to YouTube timed out"
         )
     except httpx.HTTPError as e:
+        logger.error(f"Error connecting to YouTube: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=f"Error connecting to YouTube: {str(e)}",
+            detail=INTERNAL_ERROR_MESSAGE,
         )
     except HTTPException:
         raise
     except Exception as e:
+        logger.error(f"Unexpected error fetching YouTube duration: {e}", exc_info=True)
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Unexpected error: {str(e)}"
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=INTERNAL_ERROR_MESSAGE
         )
 
 
 @router.get("/info")
 async def get_video_info(
-    videoId: str = Query(..., description="YouTube video ID"),
+    videoId: str = Query(
+        ...,
+        pattern=YOUTUBE_VIDEO_ID_PATTERN,
+        description="YouTube video ID",
+    ),
 ):
     """
     Get basic information about a YouTube video
@@ -152,4 +171,7 @@ async def get_video_info(
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+        logger.error(f"Unexpected error fetching YouTube info: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=INTERNAL_ERROR_MESSAGE
+        )

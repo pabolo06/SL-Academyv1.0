@@ -3,6 +3,7 @@ SL Academy Platform - Redis Caching Layer
 Provides caching decorators and utilities for performance optimization
 """
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -17,8 +18,10 @@ logger = logging.getLogger(__name__)
 # Lazy async client — initialized on first use inside an async context
 _redis_client: Optional[redis.Redis] = None
 _redis_disabled: bool = False  # set to True after a failed connection attempt
+_redis_init_lock = asyncio.Lock()
 
-# Lazy sync client — initialized on first use (no threading.Lock; race condition is benign by design)
+# Lazy sync client — initialized on first use.
+# No threading.Lock is used because this race is benign by design.
 _sync_redis_client: Optional[redis_sync.Redis] = None
 _sync_redis_disabled: bool = False  # set to True after a failed ping; NEVER resets automatically
 
@@ -36,28 +39,42 @@ async def _get_redis() -> Optional[redis.Redis]:
     if _redis_client is not None:
         return _redis_client
 
-    try:
-        from core.config import settings
+    async with _redis_init_lock:
+        if _redis_client is not None:
+            return _redis_client
 
-        if not settings.redis_url:
-            _redis_disabled = True
+        if _redis_disabled:
             return None
 
-        client = redis.from_url(
-            settings.redis_url,
-            socket_connect_timeout=2,
-            socket_timeout=2,
-            decode_responses=True,
-        )
-        await client.ping()
-        _redis_client = client
-        logger.info("Redis connected successfully.")
-        return _redis_client
+        client: Optional[redis.Redis] = None
 
-    except Exception as e:
-        logger.warning(f"Redis unavailable, cache disabled: {e}")
-        _redis_disabled = True  # persists across calls — read at the top of this function
-        return None
+        try:
+            from core.config import settings
+
+            if not settings.redis_url:
+                _redis_disabled = True
+                return None
+
+            client = redis.from_url(
+                settings.redis_url,
+                socket_connect_timeout=2,
+                socket_timeout=2,
+                decode_responses=True,
+            )
+            await client.ping()
+            _redis_client = client
+            logger.info("Redis connected successfully.")
+            return _redis_client
+
+        except Exception as e:
+            if client is not None:
+                try:
+                    await client.aclose()
+                except Exception as close_error:
+                    logger.debug(f"Error closing failed Redis client: {close_error}")
+            logger.warning(f"Redis unavailable, cache disabled: {e}")
+            _redis_disabled = True  # persists across calls — read at the top of this function
+            return None
 
 
 def cache_key(*args, **kwargs) -> str:
@@ -125,10 +142,19 @@ async def invalidate_cache(pattern: str) -> None:
         return
 
     try:
-        keys = await client.keys(pattern)
-        if keys:
-            await client.delete(*keys)
-            logger.info(f"Invalidated {len(keys)} cache keys matching pattern: {pattern}")
+        cursor = 0
+        deleted_count = 0
+
+        while True:
+            cursor, keys = await client.scan(cursor=cursor, match=pattern, count=100)
+            if keys:
+                deleted_count += await client.delete(*keys)
+
+            if cursor == 0:
+                break
+
+        if deleted_count:
+            logger.info(f"Invalidated {deleted_count} cache keys matching pattern: {pattern}")
     except Exception as e:
         logger.error(f"Cache invalidation error: {str(e)}")
 

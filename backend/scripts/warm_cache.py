@@ -16,7 +16,7 @@ import logging
 from supabase import Client
 
 from core.cache import redis_client
-from core.database import get_db
+from core.database import get_admin_db
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -71,7 +71,7 @@ async def warm_cache():
 
     try:
         # Get database client
-        db = next(get_db())
+        db = get_admin_db()
 
         # Get all hospitals
         hospitals_response = (

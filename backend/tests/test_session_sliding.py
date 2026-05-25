@@ -92,6 +92,63 @@ def test_create_session_sets_expires_at():
     assert expires_at > datetime.utcnow(), "expires_at must be in the future"
 
 
+def test_create_session_stores_access_token_in_redis_not_cookie():
+    """New encrypted cookies must not serialize the Supabase access token."""
+    manager = _make_manager()
+    redis_client = MagicMock()
+    resp = _fake_response()
+
+    with patch("core.cache.get_sync_redis_client", return_value=redis_client):
+        manager.create_session(
+            response=resp,
+            user_id="user-test",
+            email="test@test.com",
+            hospital_id="hosp-test",
+            role="doctor",
+            access_token="supabase-token",
+        )
+
+    cookie_value = resp.set_cookie.call_args[1]["value"]
+    session_data = _decrypt_cookie(manager, cookie_value)
+
+    assert "access_token" not in session_data
+    redis_client.setex.assert_called_once_with(
+        "session_token:user-test",
+        60 * 60,
+        "supabase-token",
+    )
+
+
+def test_get_session_migrates_legacy_cookie_access_token_to_redis():
+    """Legacy cookies with access_token keep working and are migrated to Redis."""
+    manager = _make_manager()
+    redis_client = MagicMock()
+    session_data = {
+        "user_id": "user-test",
+        "email": "test@test.com",
+        "hospital_id": "hosp-test",
+        "role": "doctor",
+        "access_token": "legacy-token",
+        "created_at": datetime.utcnow().isoformat(),
+        "last_activity": datetime.utcnow().isoformat(),
+        "expires_at": (datetime.utcnow() + timedelta(hours=1)).isoformat(),
+    }
+    req = _fake_request(_encrypt_session(manager, session_data), manager)
+
+    with patch("core.cache.get_sync_redis_client", return_value=redis_client):
+        with patch("core.database.Database") as mD:
+            mD.get_client.return_value = _mock_db_no_revocations()
+            result = manager.get_session(req)
+
+    assert result is not None
+    assert result["access_token"] == "legacy-token"
+    redis_client.setex.assert_called_once_with(
+        "session_token:user-test",
+        60 * 60,
+        "legacy-token",
+    )
+
+
 def test_get_session_respects_expires_at():
     """get_session returns None when expires_at is in the past."""
     manager = _make_manager()

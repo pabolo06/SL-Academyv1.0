@@ -16,7 +16,9 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
+from supabase import Client
 
+from core.database import get_db
 from middleware.auth import require_role
 from services.cdss_service import cdss_service
 from utils.rate_limiter import rate_limiter
@@ -139,6 +141,7 @@ async def ask_clinical_question(
 async def embed_lesson(
     lesson_id: UUID,
     current_user: dict = Depends(require_role("manager")),
+    db: Client = Depends(get_db),
 ):
     """
     Queue embedding generation for a specific lesson (manager only).
@@ -146,6 +149,21 @@ async def embed_lesson(
     Returns 202 Accepted with a task_id for polling via GET /api/cdss/tasks/{task_id}.
     Idempotent — safe to call multiple times.
     """
+    lesson_response = (
+        db.table("lessons")
+        .select("id, tracks!inner(hospital_id)")
+        .eq("id", str(lesson_id))
+        .eq("tracks.hospital_id", current_user["hospital_id"])
+        .is_("deleted_at", "null")
+        .maybe_single()
+        .execute()
+    )
+    if not lesson_response.data:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Lesson not found",
+        )
+
     from tasks.ai_tasks import embed_single_lesson_task
 
     task = embed_single_lesson_task.delay(str(lesson_id))

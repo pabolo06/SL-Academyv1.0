@@ -5,6 +5,7 @@ Iron-session style encrypted cookie management for FastAPI
 
 import base64
 import json
+import logging
 from datetime import datetime, timedelta
 from typing import Optional
 
@@ -14,6 +15,71 @@ from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 from fastapi import HTTPException, Request, Response, status
 
 from core.config import settings
+
+logger = logging.getLogger(__name__)
+SESSION_TOKEN_TTL_SECONDS = 60 * 60
+
+
+def _session_token_key(user_id: str) -> str:
+    return f"session_token:{user_id}"
+
+
+def store_session_access_token(user_id: str, access_token: str) -> bool:
+    """Store the Supabase access token server-side with a short TTL."""
+    if not user_id or not access_token:
+        return False
+
+    try:
+        from core.cache import get_sync_redis_client  # noqa: PLC0415
+
+        client = get_sync_redis_client()
+        if client is None:
+            logger.warning(
+                "Redis unavailable while storing session access token.",
+                extra={"user_ref": user_id[:8] if user_id else ""},
+            )
+            return False
+        client.setex(_session_token_key(user_id), SESSION_TOKEN_TTL_SECONDS, access_token)
+        return True
+    except Exception as exc:
+        logger.warning(
+            "Failed to store session access token.",
+            extra={
+                "user_ref": user_id[:8] if user_id else "",
+                "error_type": type(exc).__name__,
+            },
+        )
+        return False
+
+
+def get_session_access_token(session_data: Optional[dict]) -> str:
+    """Resolve the Supabase access token from Redis, falling back to legacy cookies."""
+    if not session_data:
+        return ""
+
+    user_id = session_data.get("user_id", "")
+    if user_id:
+        try:
+            from core.cache import get_sync_redis_client  # noqa: PLC0415
+
+            client = get_sync_redis_client()
+            if client is not None:
+                token = client.get(_session_token_key(user_id))
+                if token:
+                    return str(token)
+        except Exception as exc:
+            logger.warning(
+                "Failed to read session access token.",
+                extra={
+                    "user_ref": user_id[:8] if user_id else "",
+                    "error_type": type(exc).__name__,
+                },
+            )
+
+    legacy_token = session_data.get("access_token", "")
+    if legacy_token and user_id:
+        store_session_access_token(user_id, legacy_token)
+    return legacy_token
 
 
 class SessionManager:
@@ -56,7 +122,6 @@ class SessionManager:
             "email": email,
             "hospital_id": hospital_id,
             "role": role,
-            "access_token": access_token,
             "hospital_name": hospital_name,
             "display_name": display_name,
             "is_focal_point": is_focal_point,
@@ -64,6 +129,8 @@ class SessionManager:
             "last_activity": now.isoformat(),
             "expires_at": (now + timedelta(seconds=self.SESSION_MAX_AGE)).isoformat(),
         }
+        if access_token:
+            store_session_access_token(user_id, access_token)
 
         # Encrypt session data
         json_data = json.dumps(session_data)
@@ -119,6 +186,10 @@ class SessionManager:
                 created_at = datetime.fromisoformat(session_data["created_at"])
                 if datetime.utcnow() - created_at >= timedelta(seconds=self.SESSION_MAX_AGE):
                     return None
+
+            legacy_token = session_data.get("access_token", "")
+            if legacy_token:
+                store_session_access_token(session_data.get("user_id", ""), legacy_token)
         except Exception:
             return None
 
@@ -170,6 +241,10 @@ class SessionManager:
             return False
 
         # Slide the expiry window forward from now
+        legacy_token = session.get("access_token", "")
+        if legacy_token:
+            store_session_access_token(session.get("user_id", ""), legacy_token)
+            session.pop("access_token", None)
         session["last_activity"] = datetime.utcnow().isoformat()
         session["expires_at"] = (
             datetime.utcnow() + timedelta(seconds=self.SESSION_MAX_AGE)

@@ -15,10 +15,10 @@ T = TypeVar("T")
 
 async def retry_with_backoff(
     func: Callable[..., T],
+    *args,
     max_retries: int = 3,
     initial_delay: float = 0.5,
     backoff_factor: float = 2.0,
-    *args,
     **kwargs,
 ) -> T:
     """
@@ -26,11 +26,11 @@ async def retry_with_backoff(
 
     Args:
         func: Function to retry
-        max_retries: Maximum number of retries
-        initial_delay: Initial delay in seconds
-        backoff_factor: Multiplier for delay on each retry
-        *args: Function arguments
-        **kwargs: Function keyword arguments
+        *args: Positional arguments forwarded to func
+        max_retries: Maximum number of retries (keyword-only)
+        initial_delay: Initial delay in seconds (keyword-only)
+        backoff_factor: Multiplier for delay on each retry (keyword-only)
+        **kwargs: Keyword arguments forwarded to func
 
     Returns:
         Function result
@@ -79,7 +79,7 @@ def with_retry(max_retries: int = 3):
     def decorator(func: Callable) -> Callable:
         @wraps(func)
         async def wrapper(*args, **kwargs):
-            return await retry_with_backoff(func, max_retries=max_retries, *args, **kwargs)
+            return await retry_with_backoff(func, *args, max_retries=max_retries, **kwargs)
 
         return wrapper
 

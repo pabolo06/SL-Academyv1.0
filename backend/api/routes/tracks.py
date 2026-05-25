@@ -17,6 +17,7 @@ from models.tracks import Track, TrackCreate, TrackUpdate, TrackWithLessons
 from utils.session import get_current_user
 
 logger = logging.getLogger(__name__)
+INTERNAL_ERROR_MESSAGE = "Erro interno ao processar a requisição. Tente novamente."
 
 router = APIRouter()
 
@@ -101,10 +102,10 @@ async def get_track(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error fetching track {track_id}: {str(e)}", exc_info=True)
+        logger.error(f"Error fetching track {track_id}: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"An error occurred while fetching track: {str(e)}",
+            detail=INTERNAL_ERROR_MESSAGE,
         )
 
 

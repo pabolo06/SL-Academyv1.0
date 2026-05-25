@@ -4,7 +4,7 @@ Pydantic models for AI assistant requests and responses
 """
 
 from datetime import datetime
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -12,7 +12,9 @@ from pydantic import BaseModel, Field
 class ChatMessage(BaseModel):
     """Individual chat message"""
 
-    role: str = Field(..., description="Message role: 'user' or 'assistant'")
+    role: Literal["user", "assistant"] = Field(
+        ..., description="Message role: 'user' or 'assistant'"
+    )
     content: str = Field(..., description="Message content")
 
 

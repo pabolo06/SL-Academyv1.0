@@ -19,9 +19,6 @@ python-dotenv==1.0.0
 cryptography==44.0.0
 email-validator==2.1.0
 
-# CORS & Middleware
-fastapi-cors==0.0.6
-
 # Rate Limiting
 # Simple in-memory rate limiter used instead of slowapi
 

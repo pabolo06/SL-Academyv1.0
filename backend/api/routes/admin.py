@@ -14,7 +14,7 @@ from supabase import Client
 
 from core.cache import get_cache_stats
 from core.config import settings
-from core.database import get_db
+from core.database import get_admin_db, get_db
 from middleware.auth import require_role
 from services.admin_supabase import get_admin_supabase
 from utils.purge_deleted import purge_service
@@ -42,10 +42,8 @@ async def list_users(
     current_user: dict = Depends(require_role("manager")),
 ):
     """List all users in the same hospital (manager only)"""
-    from core.database import Database
-
     # Use service client to bypass RLS for admin listing
-    svc = Database.get_client()
+    svc = get_admin_db()
     response = (
         svc.from_("profiles")
         .select("id, full_name, role, is_focal_point, created_at, hospital_id")
@@ -57,6 +55,7 @@ async def list_users(
     return response.data or []
 
 
+@router.post("/purge", status_code=status.HTTP_200_OK)
 @router.post("/purge-deleted", status_code=status.HTTP_200_OK)
 async def purge_deleted_records(
     dry_run: bool = Query(False, description="If true, only count records without deleting"),
@@ -74,7 +73,9 @@ async def purge_deleted_records(
     Returns summary with count of purged records per table.
     """
     try:
-        result = await purge_service.purge_all_tables(db=db, dry_run=dry_run)
+        result = await purge_service.purge_all_tables(
+            db=db, hospital_id=current_user["hospital_id"], dry_run=dry_run
+        )
 
         logger.info(
             f"Purge operation {'(dry run) ' if dry_run else ''}completed by {current_user['email']}: "
@@ -187,9 +188,7 @@ async def invite_user(
             # If user already registered, try to attach an existing profile to
             # this hospital instead of failing — handles re-invites cleanly.
             if "already" in msg and ("registered" in msg or "exists" in msg):
-                from core.database import Database as _Db
-
-                _svc = _Db.get_client()
+                _svc = get_admin_db()
                 # Look up the auth user by email via admin listUsers
                 async with httpx.AsyncClient(timeout=30.0) as client:
                     lookup = await client.get(
@@ -220,6 +219,26 @@ async def invite_user(
                                 raise HTTPException(
                                     status_code=400,
                                     detail="Já existe um usuário ativo com este e-mail neste hospital",
+                                )
+                            if row.get("hospital_id") != hospital_id and not row.get("deleted_at"):
+                                from utils.audit_logger import audit_logger
+
+                                logger.warning(
+                                    "Blocked cross-hospital invite reassignment for active user "
+                                    f"{request.email} by {current_user['email']}"
+                                )
+                                await audit_logger.log_cross_hospital_access(
+                                    db=_svc,
+                                    user_id=current_user["user_id"],
+                                    user_hospital_id=hospital_id,
+                                    attempted_hospital_id=row["hospital_id"],
+                                    resource="profiles.invite_reassignment",
+                                )
+                                raise HTTPException(
+                                    status_code=status.HTTP_409_CONFLICT,
+                                    detail=(
+                                        "Este e-mail pertence a um usuário ativo em outro hospital"
+                                    ),
                                 )
                             # Reassign profile to current hospital
                             _svc.from_("profiles").update(
@@ -289,9 +308,35 @@ async def invite_user(
 
         # Create profile using service client (bypasses RLS — manager cannot
         # insert a profile row for another user's id via anon/user JWT)
-        from core.database import Database as _Db
+        _svc = get_admin_db()
+        existing_profile = (
+            _svc.from_("profiles")
+            .select("id, hospital_id, deleted_at")
+            .eq("id", user_id)
+            .limit(1)
+            .execute()
+        )
+        if existing_profile.data:
+            row = existing_profile.data[0]
+            if row.get("hospital_id") != hospital_id and not row.get("deleted_at"):
+                from utils.audit_logger import audit_logger
 
-        _svc = _Db.get_client()
+                logger.warning(
+                    "Blocked cross-hospital invite reassignment for active user "
+                    f"{request.email} by {current_user['email']}"
+                )
+                await audit_logger.log_cross_hospital_access(
+                    db=_svc,
+                    user_id=current_user["user_id"],
+                    user_hospital_id=hospital_id,
+                    attempted_hospital_id=row["hospital_id"],
+                    resource="profiles.invite_reassignment",
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Este e-mail pertence a um usuário ativo em outro hospital",
+                )
+
         _svc.from_("profiles").upsert(
             {
                 "id": user_id,
@@ -299,6 +344,7 @@ async def invite_user(
                 "full_name": request.full_name,
                 "role": request.role,
                 "is_focal_point": False,
+                "deleted_at": None,
             },
             on_conflict="id",
         ).execute()
@@ -357,9 +403,7 @@ async def update_user(
     # Revoke existing sessions immediately when a role change is applied
     if "role" in updates:
         try:
-            from core.database import Database as _Db
-
-            _Db.get_client().table("session_revocations").insert(
+            get_admin_db().table("session_revocations").insert(
                 {
                     "user_id": user_id,
                     "reason": f"Role changed to {updates['role']}",
@@ -377,9 +421,7 @@ async def get_hospital_user_stats(
     current_user: dict = Depends(require_role("manager")),
 ):
     """Return aggregate user counts for the manager's hospital."""
-    from core.database import Database
-
-    svc = Database.get_client()
+    svc = get_admin_db()
     rows = (
         svc.from_("profiles")
         .select("role, is_focal_point")
@@ -446,9 +488,7 @@ async def delete_user(
         raise HTTPException(status_code=400, detail="Cannot delete your own account")
 
     # Service-role client: tenancy enforced server-side via current_user
-    from core.database import Database as _Db
-
-    svc = _Db.get_client()
+    svc = get_admin_db()
     check = (
         svc.from_("profiles")
         .select("hospital_id, deleted_at")

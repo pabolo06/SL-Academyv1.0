@@ -132,7 +132,12 @@ class AIService:
                     "Foque em metricas, gestao de equipe e eficiencia operacional."
                 )
 
-            full_messages = [{"role": "system", "content": system_content}, *messages]
+            safe_messages = [
+                message
+                for message in messages
+                if message.get("role") in {"user", "assistant"}
+            ]
+            full_messages = [{"role": "system", "content": system_content}, *safe_messages]
 
             client = self._get_client()
             response = await client.chat.completions.create(

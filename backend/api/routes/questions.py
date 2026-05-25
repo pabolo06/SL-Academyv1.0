@@ -4,7 +4,6 @@ Handles question retrieval with security (excludes correct answers)
 """
 
 import logging
-import traceback
 from typing import List, Optional
 from uuid import UUID
 
@@ -33,6 +32,7 @@ class QuestionUpdate(BaseModel):
         return v
 
 logger = logging.getLogger(__name__)
+INTERNAL_ERROR_MESSAGE = "Erro interno ao processar a requisição. Tente novamente."
 
 router = APIRouter()
 
@@ -87,12 +87,10 @@ async def get_lesson_questions(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(
-            f"Error fetching questions for lesson {lesson_id}: {str(e)}\n{traceback.format_exc()}"
-        )
+        logger.error(f"Error fetching questions for lesson {lesson_id}: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"An error occurred while fetching questions: {str(e)}",
+            detail=INTERNAL_ERROR_MESSAGE,
         )
 
 

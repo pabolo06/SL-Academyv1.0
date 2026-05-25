@@ -275,36 +275,58 @@ async def approve_swap(
             detail="Apenas gestores podem aprovar trocas. Médicos com prioridade ativa podem auto-aprovar as próprias solicitações.",
         )
 
-    if swap["status"] != "PENDING_MANAGER":
-        raise HTTPException(
-            status_code=409,
-            detail=f"Swap request is already '{swap['status']}'.",
-        )
-
     def do_approve():
-        # Execute the slot transfer using service client (manager-only RLS on schedule_slots).
-        write_db = Database.get_client()
-
-        write_db.table("schedule_slots").update({"doctor_id": swap["target_id"]}).eq(
-            "id", swap["slot_id"]
-        ).execute()
-
         auto = not is_manager and has_priority
         new_status = "APPROVED_AUTO" if auto else "APPROVED_MANUAL"
 
-        write_db.table("shift_swap_requests").update(
-            {
-                "status": new_status,
-                "reviewed_by": current_user["user_id"],
-                "reviewed_at": datetime.now(timezone.utc).isoformat(),
-            }
-        ).eq("id", str(swap_id)).execute()
+        # The RPC performs the status transition and slot transfer in one DB transaction.
+        write_db = Database.get_client()
+        try:
+            approval_resp = write_db.rpc(
+                "approve_shift_swap_atomic",
+                {
+                    "p_request_id": str(swap_id),
+                    "p_manager_id": current_user["user_id"],
+                    "p_hospital_id": current_user["hospital_id"],
+                    "p_new_status": new_status,
+                },
+            ).execute()
+        except Exception as rpc_err:
+            err_str = str(rpc_err)
+            if "swap_not_pending" in err_str:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Swap already processed; only PENDING_MANAGER swaps can be approved.",
+                )
+            if "slot_already_reassigned" in err_str:
+                raise HTTPException(status_code=409, detail="Slot was already reassigned.")
+            logger.error(f"approve_shift_swap_atomic RPC error: {rpc_err}")
+            raise HTTPException(status_code=500, detail="Failed to approve swap request")
+
+        if not approval_resp.data:
+            raise HTTPException(
+                status_code=409,
+                detail="Swap already processed; only PENDING_MANAGER swaps can be approved.",
+            )
+
+        approved_swap = approval_resp.data[0]
 
         logger.info(
-            f"Swap {swap_id} {'auto-approved (priority doctor)' if auto else 'approved by manager'} "
-            f"{current_user['user_id']} — slot {swap['slot_id']} transferred to {swap['target_id']}"
+            {
+                "event": "rostering.swap_approved",
+                "swap_id": str(swap_id),
+                "reviewer_id": current_user["user_id"],
+                "slot_id": swap["slot_id"],
+                "target_id": swap["target_id"],
+                "status": new_status,
+                "auto_approved": auto,
+            }
         )
-        return {"swap_id": str(swap_id), "status": new_status, "auto_approved": auto}
+        return {
+            "swap_id": str(approved_swap["id"]),
+            "status": approved_swap["status"],
+            "auto_approved": auto,
+        }
 
     return idempotency_service.check_and_execute(
         idempotency_key, f"approve_swap:{swap_id}", do_approve

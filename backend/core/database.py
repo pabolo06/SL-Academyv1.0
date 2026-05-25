@@ -7,6 +7,7 @@ from fastapi import HTTPException, Request, status
 from supabase import Client, create_client
 
 from .config import settings
+from utils.session import get_session_access_token
 
 
 def _is_valid_jwt_key(key: str) -> bool:
@@ -48,7 +49,7 @@ def get_db(request: Request) -> Client:
 
     Checks, in priority order:
     1. Authorization: Bearer header (direct API / mobile callers)
-    2. Iron Session cookie's access_token (primary web app path via SessionValidationMiddleware)
+    2. Server-side session token stored in Redis, with legacy cookie fallback.
     Raises HTTP 401 when no authenticated JWT is available. Service-role
     access must be requested explicitly with get_admin_db().
     """
@@ -61,10 +62,10 @@ def get_db(request: Request) -> Client:
             client.postgrest.auth(token)
             return client
 
-    # 2. Session cookie (Iron Session stores access_token from Supabase login)
+    # 2. Session token (Redis for new sessions, cookie field only for legacy sessions)
     session = getattr(request.state, "session", None)
     if session:
-        token = session.get("access_token", "")
+        token = get_session_access_token(session)
         if token:
             client = Database.get_anon_client()
             client.postgrest.auth(token)

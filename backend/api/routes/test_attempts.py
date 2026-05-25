@@ -17,6 +17,7 @@ from utils.rate_limiter import check_test_submission_rate_limit
 from utils.session import get_current_user
 
 logger = logging.getLogger(__name__)
+INVALID_ANSWERS_MESSAGE = "Invalid test answers"
 
 router = APIRouter()
 
@@ -95,7 +96,10 @@ def submit_test_attempt(
                 answers=attempt.answers, correct_answers=correct_answers
             )
         except ValueError as e:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+            logger.warning(f"Invalid test attempt answers: {e}")
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, detail=INVALID_ANSWERS_MESSAGE
+            )
 
         # Prepare answers dict for storage
         answers_dict = {

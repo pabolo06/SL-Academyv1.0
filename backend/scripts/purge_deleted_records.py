@@ -4,9 +4,10 @@ SL Academy Platform - Purge Deleted Records Script
 CLI script for purging soft-deleted records older than 90 days
 
 Usage:
-    python scripts/purge_deleted_records.py [--dry-run]
+    python scripts/purge_deleted_records.py --hospital-id <uuid> [--dry-run]
 
 Options:
+    --hospital-id Hospital UUID to purge
     --dry-run    Preview what would be deleted without actually deleting
 """
 
@@ -20,7 +21,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 
 import logging
 
-from core.database import Database
+from core.database import get_admin_db
 from utils.purge_deleted import purge_service
 
 # Configure logging
@@ -34,6 +35,11 @@ async def main():
     """Main function to run purge operation"""
     parser = argparse.ArgumentParser(description="Purge soft-deleted records older than 90 days")
     parser.add_argument(
+        "--hospital-id",
+        required=True,
+        help="Hospital UUID to purge",
+    )
+    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="Preview what would be deleted without actually deleting",
@@ -43,7 +49,7 @@ async def main():
 
     try:
         # Get database client
-        db = Database.get_client()
+        db = get_admin_db()
 
         logger.info("=" * 80)
         logger.info("SL Academy Platform - Purge Deleted Records")
@@ -57,7 +63,9 @@ async def main():
         logger.info("")
 
         # Run purge operation
-        result = await purge_service.purge_all_tables(db=db, dry_run=args.dry_run)
+        result = await purge_service.purge_all_tables(
+            db=db, hospital_id=args.hospital_id, dry_run=args.dry_run
+        )
 
         # Print summary
         logger.info("")

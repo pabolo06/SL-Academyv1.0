@@ -49,15 +49,16 @@ def test_no_key_executes_handler():
 
 
 def test_cache_hit_returns_cached():
-    """When existing.data is non-empty, handler is NOT called; cached response is returned."""
+    """When reservation conflicts, handler is NOT called; cached response is returned."""
     cached_response = {"swap_id": "sw-1", "status": "approved", "auto_approved": False}
     handler = MagicMock(return_value={"swap_id": "sw-NEW"})
 
     mock_db = MagicMock()
-    # select chain returns an existing record
-    (
-        mock_db.table.return_value.select.return_value.eq.return_value.eq.return_value.execute.return_value
-    ) = _mk_exec([{"response": cached_response}])
+    table = mock_db.table.return_value
+    mock_db.rpc.return_value.execute.return_value = _mk_exec([])
+    table.select.return_value.eq.return_value.eq.return_value.execute.return_value = _mk_exec(
+        [{"response": cached_response}]
+    )
 
     svc = IdempotencyService()
 
@@ -74,19 +75,14 @@ def test_cache_hit_returns_cached():
 
 
 def test_cache_miss_executes_and_stores():
-    """When existing.data is empty, handler IS called and result is stored."""
+    """When reservation is inserted, handler IS called and result is stored."""
     new_result = {"swap_id": "sw-2", "status": "approved", "auto_approved": False}
     handler = MagicMock(return_value=new_result)
 
     mock_db = MagicMock()
-
-    # select — no existing record
-    (
-        mock_db.table.return_value.select.return_value.eq.return_value.eq.return_value.execute.return_value
-    ) = _mk_exec([])
-
-    # insert — store result
-    mock_db.table.return_value.insert.return_value.execute.return_value = _mk_exec(
+    table = mock_db.table.return_value
+    mock_db.rpc.return_value.execute.return_value = _mk_exec([{"id": "idem-1"}])
+    table.update.return_value.eq.return_value.eq.return_value.execute.return_value = _mk_exec(
         [{"id": "idem-1"}]
     )
 
@@ -103,12 +99,14 @@ def test_cache_miss_executes_and_stores():
     handler.assert_called_once()
     assert result == new_result
 
-    # Verify insert was called with the right data
-    mock_db.table.return_value.insert.assert_called_once()
-    inserted_data = mock_db.table.return_value.insert.call_args[0][0]
-    assert inserted_data["idempotency_key"] == "key-miss"
-    assert inserted_data["endpoint"] == "/api/rostering/swaps/456/approve"
-    assert inserted_data["response"] == new_result
+    mock_db.rpc.assert_called_once_with(
+        "claim_idempotency_log",
+        {
+            "p_idempotency_key": "key-miss",
+            "p_endpoint": "/api/rostering/swaps/456/approve",
+        },
+    )
+    table.update.assert_called_once_with({"response": new_result})
 
 
 def test_different_endpoints_same_key_are_separate():
@@ -116,11 +114,12 @@ def test_different_endpoints_same_key_are_separate():
     handler = MagicMock(side_effect=[{"result": "A"}, {"result": "B"}])
 
     mock_db = MagicMock()
-    # Both calls: no existing record (cache miss each time)
-    (
-        mock_db.table.return_value.select.return_value.eq.return_value.eq.return_value.execute.return_value
-    ) = _mk_exec([])
-    mock_db.table.return_value.insert.return_value.execute.return_value = _mk_exec(
+    table = mock_db.table.return_value
+    mock_db.rpc.return_value.execute.side_effect = [
+        _mk_exec([{"id": "idem-a"}]),
+        _mk_exec([{"id": "idem-b"}]),
+    ]
+    table.update.return_value.eq.return_value.eq.return_value.execute.return_value = _mk_exec(
         [{"id": "idem-x"}]
     )
 

@@ -19,6 +19,7 @@ from utils.rate_limiter import check_doubt_submission_rate_limit
 from utils.session import get_current_user
 
 logger = logging.getLogger(__name__)
+INTERNAL_ERROR_MESSAGE = "Erro interno ao processar a requisição. Tente novamente."
 
 router = APIRouter()
 
@@ -155,10 +156,10 @@ async def get_doubts(
         return [Doubt(**doubt) for doubt in response.data]
 
     except Exception as e:
-        logger.error(f"Error fetching doubts: {str(e)}\n{traceback.format_exc()}")
+        logger.error(f"Error fetching doubts: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"An error occurred while fetching doubts: {str(e)}",
+            detail=INTERNAL_ERROR_MESSAGE,
         )
 
 
@@ -183,6 +184,7 @@ async def answer_doubt(
             db.table("doubts")
             .select("id, status")
             .eq("id", str(doubt_id))
+            .eq("hospital_id", str(current_user["hospital_id"]))
             .is_("deleted_at", "null")
             .limit(1)
             .execute()
@@ -218,6 +220,7 @@ async def answer_doubt(
                 }
             )
             .eq("id", str(doubt_id))
+            .eq("hospital_id", str(current_user["hospital_id"]))
             .is_("deleted_at", "null")
             .execute()
         )
@@ -232,10 +235,10 @@ async def answer_doubt(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error answering doubt {doubt_id}: {str(e)}\n{traceback.format_exc()}")
+        logger.error(f"Error answering doubt {doubt_id}: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"An error occurred while answering doubt: {str(e)}",
+            detail=INTERNAL_ERROR_MESSAGE,
         )
 
 

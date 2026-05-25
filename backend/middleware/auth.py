@@ -314,7 +314,7 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
         """Return an error response with CORS headers so the browser can read it."""
         origin = request.headers.get("origin", "")
         headers = {"content-type": "application/json"}
-        if origin:
+        if origin and origin in settings.cors_origins_list:
             headers["access-control-allow-origin"] = origin
             headers["access-control-allow-credentials"] = "true"
         return Response(
@@ -335,7 +335,16 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
                 return await call_next(request)
 
             # 1. Try session cookie
-            session = session_manager.get_session(request)
+            # get_session() executes a synchronous Supabase I/O query (revocation
+            # check). Running it directly in dispatch() would block the asyncio
+            # event loop, degrading throughput under concurrency.  Moving it to
+            # the default ThreadPoolExecutor via run_in_executor() keeps the I/O
+            # off the event loop while preserving the existing sync API of
+            # SessionManager (used by other sync callers such as require_role).
+            loop = asyncio.get_running_loop()
+            session = await loop.run_in_executor(
+                None, session_manager.get_session, request
+            )
 
             # 2. Fallback: validate Supabase JWT from Authorization header
             if not session:

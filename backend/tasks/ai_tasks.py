@@ -10,11 +10,19 @@ worker outside the FastAPI event loop.
 import asyncio
 import logging
 
-from celery import states
+import httpx
+from groq import APIConnectionError, RateLimitError
 
 from core.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
+TRANSIENT_TASK_EXCEPTIONS = (
+    httpx.TimeoutException,
+    httpx.ConnectError,
+    APIConnectionError,
+    RateLimitError,
+)
+PERMANENT_TASK_EXCEPTIONS = (ValueError, KeyError, AttributeError, TypeError)
 
 
 def _run_async(coro):
@@ -24,6 +32,18 @@ def _run_async(coro):
         return loop.run_until_complete(coro)
     finally:
         loop.close()
+
+
+def _handle_task_error(task, task_name: str, exc: Exception):
+    logger.exception(
+        "Celery task failed",
+        extra={"task_name": task_name, "error_type": type(exc).__name__},
+    )
+    if isinstance(exc, TRANSIENT_TASK_EXCEPTIONS):
+        raise task.retry(exc=exc)
+    if isinstance(exc, PERMANENT_TASK_EXCEPTIONS):
+        raise exc
+    raise exc
 
 
 @celery_app.task(
@@ -52,9 +72,7 @@ def embed_single_lesson_task(self, lesson_id: str) -> dict:
         return result
 
     except Exception as exc:
-        logger.error(f"Celery task embed_single_lesson failed: {exc}")
-        # Retry with exponential backoff
-        raise self.retry(exc=exc)
+        _handle_task_error(self, "embed_single_lesson", exc)
 
 
 @celery_app.task(
@@ -98,8 +116,7 @@ def embed_all_lessons_task(self, hospital_id: str) -> dict:
         return result
 
     except Exception as exc:
-        logger.error(f"Celery task embed_all_lessons failed: {exc}")
-        raise self.retry(exc=exc)
+        _handle_task_error(self, "embed_all_lessons", exc)
 
 
 @celery_app.task(
@@ -154,8 +171,7 @@ def cdss_ask_task(
         return result
 
     except Exception as exc:
-        logger.error(f"Celery task cdss_ask failed: {exc}")
-        raise self.retry(exc=exc)
+        _handle_task_error(self, "cdss_ask", exc)
 
 
 @celery_app.task(
@@ -228,20 +244,7 @@ def recommend_lessons_task(
         return {"recommendations": recommendation_items}
 
     except Exception as exc:
-        logger.error(f"Celery task recommend_lessons failed: {exc}")
-        # Graceful fallback: return top 3 lessons
-        fallback_recommendations = [
-            {
-                "lesson_id": l["id"],
-                "lesson_title": l.get("title", "Lesson"),
-                "reason": "This lesson covers related topics that may help reinforce your understanding.",
-            }
-            for l in (available_lessons or [])[:3]
-        ]
-        logger.info(
-            f"Celery task recommend_lessons: using fallback with {len(fallback_recommendations)} items"
-        )
-        return {"recommendations": fallback_recommendations}
+        _handle_task_error(self, "recommend_lessons", exc)
 
 
 @celery_app.task(
@@ -291,10 +294,4 @@ def assistant_chat_task(
         return {"response": response_text, "role": role}
 
     except Exception as exc:
-        logger.error(f"Celery task assistant_chat failed: {exc}")
-        # Graceful fallback
-        fallback_response = (
-            "I'm unable to process your request at the moment. Please try again later."
-        )
-        logger.info("Celery task assistant_chat: using fallback response")
-        return {"response": fallback_response, "role": role}
+        _handle_task_error(self, "assistant_chat", exc)

@@ -4,7 +4,6 @@ Handles hospital performance and safety metrics
 """
 
 import logging
-import traceback
 from datetime import datetime
 from typing import List
 from uuid import UUID
@@ -19,6 +18,7 @@ from models.indicators import Indicator, IndicatorImportRequest, IndicatorImport
 from utils.session import get_current_user
 
 logger = logging.getLogger(__name__)
+INTERNAL_ERROR_MESSAGE = "Erro interno ao processar a requisição. Tente novamente."
 
 router = APIRouter()
 
@@ -85,10 +85,10 @@ async def import_indicators(
         return result
 
     except Exception as e:
-        logger.error(f"Error importing indicators: {str(e)}\n{traceback.format_exc()}")
+        logger.error(f"Error importing indicators: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"An error occurred during import: {str(e)}",
+            detail=INTERNAL_ERROR_MESSAGE,
         )
 
 
@@ -108,6 +108,7 @@ async def delete_indicator(
             db.table("indicators")
             .update({"deleted_at": datetime.utcnow().isoformat()})
             .eq("id", str(indicator_id))
+            .eq("hospital_id", current_user["hospital_id"])
             .is_("deleted_at", "null")
             .execute()
         )

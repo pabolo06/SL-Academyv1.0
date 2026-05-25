@@ -38,7 +38,11 @@ class PurgeService:
 
     @staticmethod
     async def purge_table(
-        db: Client, table_name: str, cutoff_date: str, dry_run: bool = False
+        db: Client,
+        table_name: str,
+        cutoff_date: str,
+        hospital_id: str,
+        dry_run: bool = False,
     ) -> dict:
         """
         Purge soft-deleted records from a table
@@ -47,16 +51,20 @@ class PurgeService:
             db: Supabase client
             table_name: Name of the table to purge
             cutoff_date: ISO format date string for cutoff
+            hospital_id: Hospital UUID used to scope purge operations
             dry_run: If True, only count records without deleting
 
         Returns:
             Dict with table_name, count, and status
         """
         try:
+            hospital_filter_column = "id" if table_name == "hospitals" else "hospital_id"
+
             # First, count records to be purged
             count_response = (
                 db.table(table_name)
                 .select("id", count="exact")
+                .eq(hospital_filter_column, str(hospital_id))
                 .not_.is_("deleted_at", "null")
                 .lt("deleted_at", cutoff_date)
                 .execute()
@@ -80,6 +88,7 @@ class PurgeService:
             delete_response = (
                 db.table(table_name)
                 .delete()
+                .eq(hospital_filter_column, str(hospital_id))
                 .not_.is_("deleted_at", "null")
                 .lt("deleted_at", cutoff_date)
                 .execute()
@@ -96,12 +105,13 @@ class PurgeService:
             return {"table": table_name, "count": 0, "status": "error", "error": str(e)}
 
     @staticmethod
-    async def purge_all_tables(db: Client, dry_run: bool = False) -> dict:
+    async def purge_all_tables(db: Client, hospital_id: str, dry_run: bool = False) -> dict:
         """
         Purge soft-deleted records from all tables
 
         Args:
             db: Supabase client
+            hospital_id: Hospital UUID used to scope purge operations
             dry_run: If True, only count records without deleting
 
         Returns:
@@ -119,7 +129,11 @@ class PurgeService:
 
         for table_name in PurgeService.SOFT_DELETE_TABLES:
             result = await PurgeService.purge_table(
-                db=db, table_name=table_name, cutoff_date=cutoff_date, dry_run=dry_run
+                db=db,
+                table_name=table_name,
+                cutoff_date=cutoff_date,
+                hospital_id=hospital_id,
+                dry_run=dry_run,
             )
 
             results.append(result)

@@ -16,7 +16,7 @@ from pydantic import BaseModel
 from supabase import Client
 
 from core.config import settings
-from core.database import get_db
+from core.database import get_anon_db, get_db
 from models.auth import LoginRequest, LoginResponse, LogoutResponse, UserDataExport
 from utils.audit_logger import AuditLogger, audit_logger
 from utils.rate_limiter import check_login_rate_limit
@@ -100,6 +100,8 @@ async def _domain_login(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password"
         )
+    if access_token:
+        db.postgrest.auth(access_token)
 
     # Fetch profile via Supabase REST API using the user's own access token.
     # This avoids supabase-py passing the legacy anon key (now disabled).
@@ -209,7 +211,7 @@ async def login_medico(
     request: Request,
     response: Response,
     credentials: LoginRequest,
-    db: Client = Depends(get_db),
+    db: Client = Depends(get_anon_db),
     logger_service: AuditLogger = Depends(get_audit_logger),
 ):
     """
@@ -248,7 +250,7 @@ async def login_gestor(
     request: Request,
     response: Response,
     credentials: LoginRequest,
-    db: Client = Depends(get_db),
+    db: Client = Depends(get_anon_db),
     logger_service: AuditLogger = Depends(get_audit_logger),
 ):
     """
@@ -287,7 +289,7 @@ async def login(
     request: Request,
     response: Response,
     credentials: LoginRequest,
-    db: Client = Depends(get_db),
+    db: Client = Depends(get_anon_db),
     logger_service: AuditLogger = Depends(get_audit_logger),
 ):
     """

@@ -333,25 +333,18 @@ class TestApproveSwapExists:
             swap_table.select.return_value.eq.return_value.single.return_value.execute.return_value
         ) = single_exec
 
-        # Second table call: update schedule_slots (returns anything truthy)
-        update_slots_exec = MagicMock()
-        update_slots_exec.data = [{}]
-        slots_table = MagicMock()
-        slots_table.update.return_value.eq.return_value.execute.return_value = update_slots_exec
+        mock_db.table.return_value = swap_table
 
-        # Third table call: update shift_swap_requests status
-        update_swap_exec = MagicMock()
-        update_swap_exec.data = [{}]
-        update_swap_table = MagicMock()
-        update_swap_table.update.return_value.eq.return_value.execute.return_value = (
-            update_swap_exec
-        )
-
-        mock_db.table.side_effect = [swap_table, slots_table, update_swap_table]
+        rpc_exec = MagicMock()
+        rpc_exec.data = [{**swap_data, "status": "APPROVED_MANUAL"}]
+        service_db = MagicMock()
+        service_db.rpc.return_value.execute.return_value = rpc_exec
 
         patches = _auth_patches(MOCK_MANAGER)
         with patches[0], patches[1]:
-            with patch("api.routes.rostering._compute_has_priority", return_value=False):
+            with patch("api.routes.rostering._compute_has_priority", return_value=False), patch(
+                "api.routes.rostering.Database.get_client", return_value=service_db
+            ):
                 resp = client.patch(
                     "/api/rostering/swaps/00000000-0000-0000-0000-000000000010/approve"
                 )
@@ -359,6 +352,47 @@ class TestApproveSwapExists:
         assert resp.status_code == 200
         data = resp.json()
         assert data["status"] == "APPROVED_MANUAL"
+        service_db.rpc.assert_called_once()
+
+    def test_approve_swap_atomic_conflict_returns_409(self):
+        """Atomic RPC returning no rows means another request already processed it."""
+        mock_db = MagicMock()
+        _override_user(MOCK_MANAGER)
+        _override_db(mock_db)
+
+        swap_data = {
+            "id": "00000000-0000-0000-0000-000000000010",
+            "status": "PENDING_MANAGER",
+            "slot_id": "00000000-0000-0000-0000-000000000001",
+            "target_id": "00000000-0000-0000-0000-000000000002",
+            "requester_id": "doc-1",
+            "hospital_id": "hosp-1",
+        }
+
+        single_exec = MagicMock()
+        single_exec.data = swap_data
+        swap_table = MagicMock()
+        swap_table.select.return_value.eq.return_value.single.return_value.execute.return_value = (
+            single_exec
+        )
+        mock_db.table.return_value = swap_table
+
+        rpc_exec = MagicMock()
+        rpc_exec.data = []
+        service_db = MagicMock()
+        service_db.rpc.return_value.execute.return_value = rpc_exec
+
+        patches = _auth_patches(MOCK_MANAGER)
+        with patches[0], patches[1]:
+            with patch("api.routes.rostering._compute_has_priority", return_value=False), patch(
+                "api.routes.rostering.Database.get_client", return_value=service_db
+            ):
+                resp = client.patch(
+                    "/api/rostering/swaps/00000000-0000-0000-0000-000000000010/approve"
+                )
+
+        assert resp.status_code == 409
+        assert "already processed" in resp.json()["detail"]
 
 
 class TestCreateSwapSelfSwap:

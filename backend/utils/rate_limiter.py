@@ -1,25 +1,30 @@
 """
 SL Academy Platform - Rate Limiting
-Simple in-memory rate limiter for API endpoints
+Redis-backed rate limiter for API endpoints
 """
 
-import asyncio
-from collections import defaultdict
-from datetime import datetime, timedelta, timezone
-from typing import Callable, Dict, Tuple
+import logging
+from typing import Callable, Tuple
 
 from fastapi import HTTPException, Request, status
 
 from core.config import settings
+from core.cache import get_redis_client
+
+logger = logging.getLogger(__name__)
+
+_INCREMENT_RATE_LIMIT_SCRIPT = """
+local current = redis.call("INCR", KEYS[1])
+if current == 1 then
+    redis.call("EXPIRE", KEYS[1], ARGV[1])
+end
+local ttl = redis.call("TTL", KEYS[1])
+return {current, ttl}
+"""
 
 
 class RateLimiter:
-    """In-memory rate limiter with sliding window"""
-
-    def __init__(self):
-        # Store: {identifier: [(timestamp, count)]}
-        self._requests: Dict[str, list] = defaultdict(list)
-        self._lock = asyncio.Lock()
+    """Redis-backed fixed-window rate limiter."""
 
     async def check_rate_limit(
         self, identifier: str, max_requests: int, window_seconds: int
@@ -28,42 +33,40 @@ class RateLimiter:
         Check if request is within rate limit
         Returns: (is_allowed, retry_after_seconds)
         """
-        async with self._lock:
-            now = datetime.now(timezone.utc)
-            window_start = now - timedelta(seconds=window_seconds)
-
-            # Clean old requests
-            self._requests[identifier] = [
-                req_time for req_time in self._requests[identifier] if req_time > window_start
-            ]
-
-            # Check limit
-            current_count = len(self._requests[identifier])
-
-            if current_count >= max_requests:
-                # Calculate retry after
-                oldest_request = min(self._requests[identifier])
-                retry_after = int(
-                    (oldest_request + timedelta(seconds=window_seconds) - now).total_seconds()
-                )
-                return False, max(retry_after, 1)
-
-            # Add current request
-            self._requests[identifier].append(now)
+        client = await get_redis_client()
+        if client is None:
+            logger.warning(
+                "Rate limiter Redis backend unavailable; failing open.",
+                extra={"rate_limit_identifier": identifier},
+            )
             return True, 0
 
+        key = f"rate_limit:{identifier}:{window_seconds}"
+
+        try:
+            current_count, ttl = await client.eval(
+                _INCREMENT_RATE_LIMIT_SCRIPT,
+                1,
+                key,
+                window_seconds,
+            )
+        except Exception as exc:
+            logger.warning(
+                "Rate limiter Redis operation failed; failing open.",
+                extra={"rate_limit_identifier": identifier, "error": str(exc)},
+            )
+            return True, 0
+
+        if int(current_count) > max_requests:
+            retry_after = int(ttl)
+            if retry_after < 1:
+                retry_after = window_seconds
+            return False, retry_after
+
+        return True, 0
+
     async def cleanup_old_entries(self, max_age_hours: int = 24) -> None:
-        """Cleanup old entries to prevent memory leak"""
-        async with self._lock:
-            cutoff = datetime.now(timezone.utc) - timedelta(hours=max_age_hours)
-
-            for identifier in list(self._requests.keys()):
-                self._requests[identifier] = [
-                    req_time for req_time in self._requests[identifier] if req_time > cutoff
-                ]
-
-                if not self._requests[identifier]:
-                    del self._requests[identifier]
+        """Compatibility hook; Redis TTL handles rate-limit cleanup."""
 
 
 # Global rate limiter instance
@@ -71,10 +74,14 @@ rate_limiter = RateLimiter()
 
 
 def _get_client_ip(request: Request) -> str:
-    """Extract real client IP respecting X-Forwarded-For from proxies (Railway, Vercel)"""
+    """Extract client IP from trusted proxy headers.
+
+    Railway appends the edge proxy hop as the last X-Forwarded-For entry, so use
+    the last value instead of the attacker-controlled first value.
+    """
     forwarded_for = request.headers.get("X-Forwarded-For")
     if forwarded_for:
-        return forwarded_for.split(",")[0].strip()
+        return forwarded_for.split(",")[-1].strip()
     real_ip = request.headers.get("X-Real-IP")
     if real_ip:
         return real_ip.strip()
@@ -93,7 +100,7 @@ def rate_limit(
 
     Args:
         max_requests: Maximum number of requests allowed in the window.
-        window_seconds: Sliding window duration in seconds.
+        window_seconds: Fixed window duration in seconds.
         prefix: Key prefix used to namespace the rate-limit bucket.
         message: Custom 429 detail message. Defaults to a generic one.
         use_ip: If True, identify the caller by IP (e.g. unauthenticated routes).
@@ -180,6 +187,14 @@ check_chat_rate_limit = rate_limit(
     window_seconds=60 * 60,
     prefix="chat_request",
     message="Limite de mensagens atingido. Tente novamente mais tarde.",
+)
+
+check_youtube_duration_rate_limit = rate_limit(
+    max_requests=30,
+    window_seconds=60,
+    prefix="youtube_duration",
+    message="Too many YouTube duration requests. Please try again later.",
+    use_ip=True,
 )
 
 check_swap_request_rate_limit = rate_limit(
