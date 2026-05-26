@@ -13,6 +13,12 @@ RUN apt-get update && apt-get install -y \
 
 # Copy requirements
 COPY backend/requirements.txt ./requirements.txt
+
+# Upgrade pip and setuptools to consolidate vendored copies of pyparsing,
+# distro and pkg_resources that ship with older pip/setuptools versions
+# (MEDIO-003 / BAIXO-002 / BAIXO-004)
+RUN pip install --upgrade pip setuptools
+
 RUN echo "Installing Python dependencies..." && \
     pip install --no-cache-dir -r requirements.txt && \
     echo "Dependencies installed successfully"

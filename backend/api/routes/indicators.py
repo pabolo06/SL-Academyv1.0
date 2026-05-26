@@ -47,10 +47,10 @@ async def get_indicators(
         return [Indicator(**indicator) for indicator in response.data]
 
     except Exception as e:
-        logger.error(f"Error fetching indicators: {str(e)}")
+        logger.error(f"Error fetching indicators: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="An error occurred while fetching indicators",
+            detail=INTERNAL_ERROR_MESSAGE,
         )
 
 
@@ -124,8 +124,8 @@ async def delete_indicator(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error deleting indicator {indicator_id}: {str(e)}")
+        logger.error(f"Error deleting indicator {indicator_id}: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="An error occurred while deleting indicator",
+            detail=INTERNAL_ERROR_MESSAGE,
         )

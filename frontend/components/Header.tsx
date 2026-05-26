@@ -66,8 +66,8 @@ function NotificationsDropdown({ hospitalId, onClose }: { hospitalId: string; on
 
   const load = useCallback(async () => {
     const [doubtsRes, alertsRes] = await Promise.all([
-      fetch(`${API_URL}/api/doubts?status=pending`, { credentials: 'include' }).then(r => r.ok ? r.json() : []),
-      fetch(`${API_URL}/api/occupational/alerts?acknowledged=false`, { credentials: 'include' }).then(r => r.ok ? r.json() : { alerts: [] }),
+      fetch('/api/doubts?status=pending', { credentials: 'include' }).then(r => r.ok ? r.json() : []).catch(() => []),
+      fetch('/api/occupational/alerts?acknowledged=false', { credentials: 'include' }).then(r => r.ok ? r.json() : { alerts: [] }).catch(() => ({ alerts: [] })),
     ]);
 
     const doubtsData: any[] = Array.isArray(doubtsRes) ? doubtsRes : [];
@@ -260,8 +260,8 @@ export function Header({ onMenuOpen }: HeaderProps) {
 
     const countPending = async () => {
       const [doubtsRes, alertsRes] = await Promise.all([
-        fetch(`${API_URL}/api/doubts?status=pending`, { credentials: 'include' }).then(r => r.ok ? r.json() : []),
-        fetch(`${API_URL}/api/occupational/alerts?acknowledged=false`, { credentials: 'include' }).then(r => r.ok ? r.json() : { count: 0 }),
+        fetch('/api/doubts?status=pending', { credentials: 'include' }).then(r => r.ok ? r.json() : []).catch(() => []),
+        fetch('/api/occupational/alerts?acknowledged=false', { credentials: 'include' }).then(r => r.ok ? r.json() : { count: 0 }).catch(() => ({ count: 0 })),
       ]);
       const doubtsCount = Array.isArray(doubtsRes) ? doubtsRes.length : 0;
       const alertsCount = alertsRes?.count ?? (Array.isArray(alertsRes?.alerts) ? alertsRes.alerts.length : 0);

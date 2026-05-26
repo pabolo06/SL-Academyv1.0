@@ -65,6 +65,8 @@ def get_session_access_token(session_data: Optional[dict]) -> str:
             client = get_sync_redis_client()
             if client is not None:
                 token = client.get(_session_token_key(user_id))
+                if isinstance(token, bytes):
+                    return token.decode("utf-8")
                 if token:
                     return str(token)
         except Exception as exc:

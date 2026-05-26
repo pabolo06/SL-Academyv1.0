@@ -59,6 +59,41 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+  # Python dependency freshness check (BAIXO-003)
+  python-outdated-check:
+    name: Python Outdated Dependencies
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Upgrade pip and setuptools
+        run: python -m pip install --upgrade pip setuptools
+
+      - name: Install backend dependencies
+        working-directory: ./backend
+        run: pip install -r requirements.txt
+
+      - name: List outdated packages (informativo, não bloqueante)
+        # Rastreia pacotes desatualizados. Atenção especial a playwright e
+        # rebrowser_playwright (dependências transitivas de scrapling) — devem
+        # ser atualizadas juntas. Ver SECURITY.md para o procedimento completo.
+        working-directory: ./backend
+        run: |
+          echo "=== Relatório de dependências desatualizadas ==="
+          pip list --outdated --format=columns || true
+          echo ""
+          echo "=== playwright / rebrowser_playwright / scrapling ==="
+          pip list --outdated --format=columns | grep -iE "playwright|scrapling|rebrowser" || echo "Sem atualizações pendentes para playwright/scrapling/rebrowser_playwright"
+        continue-on-error: true
+
   # Code quality analysis
   code-quality:
     name: Code Quality Analysis

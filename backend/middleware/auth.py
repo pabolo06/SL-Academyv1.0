@@ -61,7 +61,7 @@ def _decode_jwt_local(token: str, secret: str) -> Optional[dict]:
             )
             logger.debug("jwt_local decode success", extra={"phase": "jwt_local"})
             return payload
-        except jose_jwt.exceptions.InvalidTokenError as e:
+        except Exception as e:  # noqa: BLE001 — contract: never propagates
             last_error_type = type(e).__name__
 
     logger.debug(

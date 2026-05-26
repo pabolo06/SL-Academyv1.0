@@ -23,7 +23,13 @@ class AssistantRequest(BaseModel):
 
     messages: List[ChatMessage] = Field(..., description="Chat history with at least one message")
     context: Optional[str] = Field(
-        default=None, description="Optional context about hospital or domain"
+        default=None,
+        max_length=500,
+        description=(
+            "Optional context about hospital or domain (max 500 characters). "
+            "This field is sent as a separate user message and is NEVER injected "
+            "into the system prompt."
+        ),
     )
 
     class Config:

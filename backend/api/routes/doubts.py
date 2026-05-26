@@ -4,7 +4,6 @@ Handles doubt creation, querying, and answering with RBAC
 """
 
 import logging
-import traceback
 from datetime import datetime
 from typing import List, Optional
 from uuid import UUID
@@ -64,6 +63,19 @@ async def create_doubt(
                     detail="Image URL must be from Supabase Storage",
                 )
 
+        # Validate doubt text length for AI processing (prompt injection mitigation)
+        # The LLM accepts at most 2000 characters; larger texts are rejected
+        # with 422 rather than silently truncated, to give feedback to the caller.
+        _MAX_AI_TEXT_LENGTH = 2000
+        if len(doubt.text) > _MAX_AI_TEXT_LENGTH:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=(
+                    f"O texto da duvida excede o limite de {_MAX_AI_TEXT_LENGTH} "
+                    "caracteres permitido para processamento de IA."
+                ),
+            )
+
         # Optionally generate AI summary
         ai_summary = None
         try:
@@ -102,10 +114,10 @@ async def create_doubt(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error creating doubt: {str(e)}\n{traceback.format_exc()}")
+        logger.error(f"Error creating doubt: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="An error occurred while creating doubt",
+            detail=INTERNAL_ERROR_MESSAGE,
         )
 
 
@@ -279,8 +291,8 @@ async def delete_doubt(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error deleting doubt {doubt_id}: {e}")
+        logger.error(f"Error deleting doubt {doubt_id}: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="An error occurred while deleting doubt",
+            detail=INTERNAL_ERROR_MESSAGE,
         )

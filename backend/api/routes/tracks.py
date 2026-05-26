@@ -59,10 +59,10 @@ async def get_tracks(
         return tracks_data
 
     except Exception as e:
-        logger.error(f"Error fetching tracks: {str(e)}")
+        logger.error(f"Error fetching tracks: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="An error occurred while fetching tracks",
+            detail=INTERNAL_ERROR_MESSAGE,
         )
 
 
@@ -148,10 +148,10 @@ async def create_track(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error creating track: {str(e)}")
+        logger.error(f"Error creating track: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="An error occurred while creating track",
+            detail=INTERNAL_ERROR_MESSAGE,
         )
 
 
@@ -206,10 +206,10 @@ async def update_track(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error updating track {track_id}: {str(e)}")
+        logger.error(f"Error updating track {track_id}: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="An error occurred while updating track",
+            detail=INTERNAL_ERROR_MESSAGE,
         )
 
 
@@ -250,8 +250,8 @@ async def delete_track(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error deleting track {track_id}: {str(e)}")
+        logger.error(f"Error deleting track {track_id}: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="An error occurred while deleting track",
+            detail=INTERNAL_ERROR_MESSAGE,
         )

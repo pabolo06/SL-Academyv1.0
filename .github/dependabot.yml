@@ -1,0 +1,87 @@
+version: 2
+
+updates:
+  # ----------------------------------------------------------------
+  # Backend Python (pip)
+  # ----------------------------------------------------------------
+  - package-ecosystem: "pip"
+    directory: "/backend"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "America/Sao_Paulo"
+    open-pull-requests-limit: 10
+    labels:
+      - "dependencies"
+      - "python"
+    commit-message:
+      prefix: "chore(deps)"
+    # Grupos facilitam revisão de pacotes relacionados
+    groups:
+      # scrapling, playwright e rebrowser_playwright devem ser avaliados
+      # em conjunto — ver SECURITY.md (BAIXO-003)
+      scrapling-and-playwright:
+        patterns:
+          - "scrapling"
+          - "playwright"
+          - "rebrowser-playwright"
+          - "rebrowser_playwright"
+      fastapi-stack:
+        patterns:
+          - "fastapi"
+          - "uvicorn"
+          - "gunicorn"
+          - "pydantic*"
+      ai-stack:
+        patterns:
+          - "openai"
+          - "groq"
+      security:
+        patterns:
+          - "cryptography"
+          - "PyJWT"
+          - "bcrypt"
+      celery-stack:
+        patterns:
+          - "celery*"
+          - "redis"
+
+  # ----------------------------------------------------------------
+  # Frontend Node.js (npm)
+  # ----------------------------------------------------------------
+  - package-ecosystem: "npm"
+    directory: "/frontend"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "America/Sao_Paulo"
+    open-pull-requests-limit: 10
+    labels:
+      - "dependencies"
+      - "javascript"
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      next-stack:
+        patterns:
+          - "next"
+          - "react"
+          - "react-dom"
+          - "@types/react*"
+
+  # ----------------------------------------------------------------
+  # GitHub Actions
+  # ----------------------------------------------------------------
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+      time: "09:00"
+      timezone: "America/Sao_Paulo"
+    labels:
+      - "dependencies"
+      - "github-actions"
+    commit-message:
+      prefix: "chore(ci)"

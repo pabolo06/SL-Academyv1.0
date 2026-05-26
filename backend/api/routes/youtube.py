@@ -116,9 +116,11 @@ async def get_video_duration(
             detail="Could not fetch video duration. Please enter manually.",
         )
 
-    except httpx.TimeoutException:
+    except httpx.TimeoutException as e:
+        logger.error(f"Request to YouTube timed out: {e}", exc_info=True)
         raise HTTPException(
-            status_code=status.HTTP_504_GATEWAY_TIMEOUT, detail="Request to YouTube timed out"
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail=INTERNAL_ERROR_MESSAGE,
         )
     except httpx.HTTPError as e:
         logger.error(f"Error connecting to YouTube: {e}", exc_info=True)
