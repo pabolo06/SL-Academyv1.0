@@ -31,10 +31,45 @@ class QuestionUpdate(BaseModel):
             raise ValueError("correct_option_index must be within options range")
         return v
 
+
 logger = logging.getLogger(__name__)
 INTERNAL_ERROR_MESSAGE = "Erro interno ao processar a requisição. Tente novamente."
 
 router = APIRouter()
+
+
+def _get_admin_db() -> Client:
+    return Database.get_client()
+
+
+def _assert_lesson_in_user_hospital(admin_db: Client, lesson_id: UUID, hospital_id: str) -> None:
+    lesson_response = (
+        admin_db.table("lessons")
+        .select("id, tracks!inner(hospital_id)")
+        .eq("id", str(lesson_id))
+        .eq("tracks.hospital_id", str(hospital_id))
+        .is_("deleted_at", "null")
+        .limit(1)
+        .execute()
+    )
+    if not (lesson_response.data or []):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lesson not found")
+
+
+def _assert_question_in_user_hospital(
+    admin_db: Client, question_id: UUID, hospital_id: str
+) -> None:
+    question_response = (
+        admin_db.table("questions")
+        .select("id, lessons!inner(track_id, tracks!inner(hospital_id))")
+        .eq("id", str(question_id))
+        .eq("lessons.tracks.hospital_id", str(hospital_id))
+        .is_("deleted_at", "null")
+        .limit(1)
+        .execute()
+    )
+    if not (question_response.data or []):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Question not found")
 
 
 @router.get("/lessons/{lesson_id}/questions", response_model=List[QuestionPublic])
@@ -98,10 +133,11 @@ async def get_lesson_questions(
 async def get_lesson_questions_admin(
     lesson_id: UUID,
     type: Optional[QuestionType] = Query(None),
-    _user: dict = Depends(require_role("manager")),
+    current_user: dict = Depends(require_role("manager")),
 ):
     """Manager-only: list questions for a lesson INCLUDING correct_option_index."""
-    admin_db = Database.get_client()
+    admin_db = _get_admin_db()
+    _assert_lesson_in_user_hospital(admin_db, lesson_id, current_user["hospital_id"])
     query = (
         admin_db.table("questions")
         .select("id, lesson_id, type, question_text, options, correct_option_index, created_at")
@@ -117,10 +153,11 @@ async def get_lesson_questions_admin(
 @router.post("/lessons/questions", response_model=Question, status_code=status.HTTP_201_CREATED)
 async def create_question(
     payload: QuestionCreate,
-    _user: dict = Depends(require_role("manager")),
+    current_user: dict = Depends(require_role("manager")),
 ):
     """Manager-only: create a new question for a lesson."""
-    admin_db = Database.get_client()
+    admin_db = _get_admin_db()
+    _assert_lesson_in_user_hospital(admin_db, payload.lesson_id, current_user["hospital_id"])
     response = (
         admin_db.table("questions")
         .insert(
@@ -145,10 +182,11 @@ async def create_question(
 async def update_question(
     question_id: UUID,
     payload: QuestionUpdate,
-    _user: dict = Depends(require_role("manager")),
+    current_user: dict = Depends(require_role("manager")),
 ):
     """Manager-only: update fields of an existing question."""
-    admin_db = Database.get_client()
+    admin_db = _get_admin_db()
+    _assert_question_in_user_hospital(admin_db, question_id, current_user["hospital_id"])
     update: dict = {}
     if payload.type is not None:
         update["type"] = payload.type.value
@@ -163,9 +201,7 @@ async def update_question(
             status_code=status.HTTP_400_BAD_REQUEST, detail="No fields provided to update"
         )
 
-    response = (
-        admin_db.table("questions").update(update).eq("id", str(question_id)).execute()
-    )
+    response = admin_db.table("questions").update(update).eq("id", str(question_id)).execute()
     if not response.data:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Question not found")
     return Question(**response.data[0])
@@ -174,12 +210,13 @@ async def update_question(
 @router.delete("/lessons/questions/{question_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_question(
     question_id: UUID,
-    _user: dict = Depends(require_role("manager")),
+    current_user: dict = Depends(require_role("manager")),
 ):
     """Manager-only: soft-delete a question."""
     from datetime import datetime, timezone
 
-    admin_db = Database.get_client()
+    admin_db = _get_admin_db()
+    _assert_question_in_user_hospital(admin_db, question_id, current_user["hospital_id"])
     response = (
         admin_db.table("questions")
         .update({"deleted_at": datetime.now(timezone.utc).isoformat()})

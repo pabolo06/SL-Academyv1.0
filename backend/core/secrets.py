@@ -9,6 +9,11 @@ import os
 from functools import lru_cache
 from typing import Any, Dict, Optional
 
+from dotenv import load_dotenv
+
+# Load environment variables from .env file
+load_dotenv()
+
 logger = logging.getLogger(__name__)
 
 # Environment detection

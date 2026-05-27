@@ -4,19 +4,17 @@ Pre-populates Redis cache with frequently accessed data
 """
 
 import asyncio
-import os
+import logging
 import sys
 from pathlib import Path
+
+from supabase import Client
 
 # Add parent directory to path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-import logging
-
-from supabase import Client
-
-from core.cache import redis_client
-from core.database import get_admin_db
+from core.cache import redis_client  # noqa: E402
+from core.database import get_admin_db  # noqa: E402
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -49,7 +47,7 @@ async def warm_lessons_cache(db: Client, track_id: str):
             .select("*")
             .eq("track_id", track_id)
             .is_("deleted_at", "null")
-            .order("order", desc=False)
+            .order("position", desc=False)
             .execute()
         )
 
@@ -99,7 +97,7 @@ async def warm_cache():
                 lessons = await warm_lessons_cache(db, track["id"])
                 total_lessons += len(lessons)
 
-        logger.info(f"Cache warming completed!")
+        logger.info("Cache warming completed!")
         logger.info(
             f"Total: {len(hospitals)} hospitals, {total_tracks} tracks, {total_lessons} lessons"
         )

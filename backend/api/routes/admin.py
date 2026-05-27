@@ -202,7 +202,11 @@ async def invite_user(
                 if lookup.status_code == 200:
                     users = lookup.json().get("users", []) or []
                     matched = next(
-                        (u for u in users if (u.get("email") or "").lower() == request.email.lower()),
+                        (
+                            u
+                            for u in users
+                            if (u.get("email") or "").lower() == request.email.lower()
+                        ),
                         None,
                     )
                     if matched:
@@ -290,11 +294,11 @@ async def invite_user(
                             "email": request.email,
                             "invite_link": recovery_link,
                         }
-                raise HTTPException(
-                    status_code=400, detail="Já existe um usuário com este e-mail"
-                )
+                raise HTTPException(status_code=400, detail="Já existe um usuário com este e-mail")
 
-            raise HTTPException(status_code=400, detail=detail.get("msg", "Falha ao convidar usuário"))
+            raise HTTPException(
+                status_code=400, detail=detail.get("msg", "Falha ao convidar usuário")
+            )
 
         body = resp.json()
         action_link = body.get("action_link") or ""
@@ -302,9 +306,7 @@ async def invite_user(
         user_obj = body.get("user") or body
         user_id = user_obj.get("id")
         if not user_id:
-            raise HTTPException(
-                status_code=500, detail="Supabase não retornou ID do usuário"
-            )
+            raise HTTPException(status_code=500, detail="Supabase não retornou ID do usuário")
 
         # Create profile using service client (bypasses RLS — manager cannot
         # insert a profile row for another user's id via anon/user JWT)
@@ -398,7 +400,7 @@ async def update_user(
     if not updates:
         raise HTTPException(status_code=400, detail="No updates provided")
 
-    db.from_("profiles").update(updates).eq("id", user_id).execute()
+    get_admin_db().from_("profiles").update(updates).eq("id", user_id).execute()
 
     # Revoke existing sessions immediately when a role change is applied
     if "role" in updates:
@@ -489,12 +491,7 @@ async def delete_user(
 
     # Service-role client: tenancy enforced server-side via current_user
     svc = get_admin_db()
-    check = (
-        svc.from_("profiles")
-        .select("hospital_id, deleted_at")
-        .eq("id", user_id)
-        .execute()
-    )
+    check = svc.from_("profiles").select("hospital_id, deleted_at").eq("id", user_id).execute()
     if not check.data:
         raise HTTPException(status_code=404, detail="User not found")
     row = check.data[0]
@@ -503,8 +500,8 @@ async def delete_user(
     if row.get("deleted_at"):
         raise HTTPException(status_code=400, detail="User already deleted")
 
-    svc.from_("profiles").update(
-        {"deleted_at": datetime.now(timezone.utc).isoformat()}
-    ).eq("id", user_id).execute()
+    svc.from_("profiles").update({"deleted_at": datetime.now(timezone.utc).isoformat()}).eq(
+        "id", user_id
+    ).execute()
     logger.info(f"User {user_id} soft-deleted by {current_user['email']}")
     return {"status": "deleted", "user_id": user_id}

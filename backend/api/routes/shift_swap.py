@@ -128,6 +128,7 @@ async def create_swap_request(
             # ── H-03: Atomic Elite auto-approval via RPC (SELECT FOR UPDATE) ──
             # Prevents two Elite doctors from grabbing the same slot simultaneously.
             from core.database import Database
+
             auto_reason = {
                 "avg_score": avg_score,
                 "completion_pct": completion_pct,
@@ -239,10 +240,7 @@ async def get_my_requests(
             # Enrich with target doctor name
             target_ids = list({r["target_id"] for r in rows})
             profiles_resp = (
-                db.table("profiles")
-                .select("id, full_name")
-                .in_("id", target_ids)
-                .execute()
+                db.table("profiles").select("id, full_name").in_("id", target_ids).execute()
             )
             name_map = {p["id"]: p.get("full_name") for p in (profiles_resp.data or [])}
 
@@ -330,14 +328,9 @@ async def get_pending_requests(
 
         if rows:
             # Batch-fetch doctor names to avoid N+1 in the manager table UI
-            doctor_ids = list(
-                {r["requester_id"] for r in rows} | {r["target_id"] for r in rows}
-            )
+            doctor_ids = list({r["requester_id"] for r in rows} | {r["target_id"] for r in rows})
             profiles_resp = (
-                db.table("profiles")
-                .select("id, full_name")
-                .in_("id", doctor_ids)
-                .execute()
+                db.table("profiles").select("id, full_name").in_("id", doctor_ids).execute()
             )
             name_map = {p["id"]: p.get("full_name") for p in (profiles_resp.data or [])}
             for row in rows:
@@ -441,6 +434,7 @@ async def approve_swap_request(
         # ── S1.4: Hard Rules before approval ─────────────────────────────────
         # Use service client so RLS visibility gaps don't produce false positives.
         from core.database import Database
+
         svc = Database.get_client()
         logger.info(
             f"approve_swap_request: running Hard Rules for request={request_id}, "
@@ -471,7 +465,9 @@ async def approve_swap_request(
             # ROLE_MISMATCH is already handled in the service layer (only fires when
             # profiles are readable AND roles are wrong). So block only on business rules.
             blocking_codes = {"TARGET_CONFLICT", "REST_VIOLATION", "ROLE_MISMATCH"}
-            blocking = [w for w in validation.warnings if w.severity == "error" and w.code in blocking_codes]
+            blocking = [
+                w for w in validation.warnings if w.severity == "error" and w.code in blocking_codes
+            ]
             if blocking:
                 errors = [w.message for w in blocking]
                 logger.warning(
@@ -503,7 +499,9 @@ async def approve_swap_request(
         except Exception as rpc_err:
             err_str = str(rpc_err)
             if "swap_not_pending" in err_str:
-                raise HTTPException(status_code=409, detail="Swap already processed (concurrent approval)")
+                raise HTTPException(
+                    status_code=409, detail="Swap already processed (concurrent approval)"
+                )
             if "slot_already_reassigned" in err_str:
                 raise HTTPException(status_code=409, detail="Slot was already reassigned")
             logger.error(f"approve_shift_swap_atomic RPC error: {rpc_err}")
@@ -575,36 +573,39 @@ async def reject_swap_request(
     hospital_id = current_user["hospital_id"]
 
     def _do_reject() -> dict:
-        req_resp = (
-            db.table("shift_swap_requests")
-            .select("*")
-            .eq("id", str(request_id))
-            .eq("hospital_id", hospital_id)
-            .limit(1)
-            .execute()
-        )
-        rows = req_resp.data or []
+        from core.database import Database
+
+        svc = Database.get_client()
+        try:
+            reject_resp = svc.rpc(
+                "reject_shift_swap_atomic",
+                {
+                    "p_request_id": str(request_id),
+                    "p_manager_id": str(manager_id),
+                    "p_hospital_id": hospital_id,
+                    "p_reason": body.reason,
+                },
+            ).execute()
+        except Exception as rpc_err:
+            err_str = str(rpc_err)
+            if "swap_not_found" in err_str:
+                raise HTTPException(status_code=404, detail="Swap request not found")
+            if "swap_not_pending" in err_str:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Swap already processed; only PENDING_MANAGER swaps can be rejected.",
+                )
+            logger.error(f"reject_shift_swap_atomic RPC error: {rpc_err}")
+            raise HTTPException(status_code=500, detail="Failed to reject swap request")
+
+        rows = reject_resp.data or []
         if not rows:
-            raise HTTPException(status_code=404, detail="Swap request not found")
-
-        swap_req = rows[0]
-
-        if swap_req["status"] != ShiftSwapStatus.PENDING_MANAGER.value:
             raise HTTPException(
-                status_code=400,
-                detail=f"Swap request is '{swap_req['status']}' — only PENDING_MANAGER can be rejected",
+                status_code=409,
+                detail="Swap already processed; only PENDING_MANAGER swaps can be rejected.",
             )
 
-        reviewed_at = datetime.now(timezone.utc).isoformat()
-
-        db.table("shift_swap_requests").update(
-            {
-                "status": ShiftSwapStatus.REJECTED.value,
-                "reviewed_by": str(manager_id),
-                "reviewed_at": reviewed_at,
-                "reason": body.reason,
-            }
-        ).eq("id", str(request_id)).execute()
+        rejected_swap = rows[0]
 
         audit_logger.log(
             event_type="shift_swap.rejected",
@@ -619,10 +620,7 @@ async def reject_swap_request(
 
         logger.info(f"Swap {request_id} rejected by manager {manager_id}. Reason: {body.reason}")
 
-        final = (
-            db.table("shift_swap_requests").select("*").eq("id", str(request_id)).limit(1).execute()
-        )
-        return (final.data or [{}])[0]
+        return rejected_swap
 
     try:
         return idempotency_service.check_and_execute(
@@ -821,6 +819,7 @@ async def withdraw_swap_request(
     # ── H-04: Atomic cancel via RPC (SELECT FOR UPDATE NOWAIT) ───────────────
     # Prevents doctor cancel racing with manager approve on the same row.
     from core.database import Database
+
     svc = Database.get_client()
     try:
         svc.rpc(
@@ -837,7 +836,9 @@ async def withdraw_swap_request(
         if "swap_not_found_or_unauthorized" in err_str:
             raise HTTPException(status_code=404, detail="Swap request not found")
         if "swap_not_cancellable" in err_str:
-            raise HTTPException(status_code=409, detail="Swap status changed concurrently — already processed")
+            raise HTTPException(
+                status_code=409, detail="Swap status changed concurrently — already processed"
+            )
         logger.error(f"cancel_shift_swap_atomic RPC error: {rpc_err}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -862,6 +863,7 @@ async def delete_swap_history(
     hospital_id = current_user["hospital_id"]
 
     from core.database import Database
+
     svc = Database.get_client()
 
     req_resp = (

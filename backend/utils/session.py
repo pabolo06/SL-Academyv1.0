@@ -131,8 +131,11 @@ class SessionManager:
             "last_activity": now.isoformat(),
             "expires_at": (now + timedelta(seconds=self.SESSION_MAX_AGE)).isoformat(),
         }
+        token_stored = False
         if access_token:
-            store_session_access_token(user_id, access_token)
+            token_stored = store_session_access_token(user_id, access_token)
+            if not token_stored:
+                session_data["access_token"] = access_token
 
         # Encrypt session data
         json_data = json.dumps(session_data)
@@ -213,9 +216,7 @@ class SessionManager:
                     .execute()
                 )
                 if revoc.data:
-                    revoked_at = datetime.fromisoformat(
-                        revoc.data[0]["revoked_at"].rstrip("Z")
-                    )
+                    revoked_at = datetime.fromisoformat(revoc.data[0]["revoked_at"].rstrip("Z"))
                     if revoked_at > datetime.fromisoformat(created_at_str):
                         return None
         except Exception:
@@ -244,8 +245,7 @@ class SessionManager:
 
         # Slide the expiry window forward from now
         legacy_token = session.get("access_token", "")
-        if legacy_token:
-            store_session_access_token(session.get("user_id", ""), legacy_token)
+        if legacy_token and store_session_access_token(session.get("user_id", ""), legacy_token):
             session.pop("access_token", None)
         session["last_activity"] = datetime.utcnow().isoformat()
         session["expires_at"] = (

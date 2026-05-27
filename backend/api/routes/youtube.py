@@ -139,6 +139,7 @@ async def get_video_duration(
 
 @router.get("/info")
 async def get_video_info(
+    _: None = Depends(check_youtube_duration_rate_limit),
     videoId: str = Query(
         ...,
         pattern=YOUTUBE_VIDEO_ID_PATTERN,

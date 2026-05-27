@@ -3,20 +3,18 @@ SL Academy Platform - Authentication Routes
 Handles user login, logout, and session management
 """
 
-import json
 import logging
-import urllib.error
-import urllib.parse
-import urllib.request
 from datetime import datetime
 from typing import Optional
+from urllib.parse import quote
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel
 from supabase import Client
 
 from core.config import settings
-from core.database import get_anon_db, get_db
+from core.database import get_admin_db, get_anon_db, get_db
 from models.auth import LoginRequest, LoginResponse, LogoutResponse, UserDataExport
 from utils.audit_logger import AuditLogger, audit_logger
 from utils.rate_limiter import check_login_rate_limit
@@ -61,110 +59,138 @@ async def _domain_login(
     # Authenticate via Supabase Auth REST API directly (avoids supabase-py
     # key-format issues — works with both legacy JWT and sb_publishable_ keys).
     auth_url = f"{settings.supabase_url}/auth/v1/token?grant_type=password"
-    payload = json.dumps({"email": credentials.email, "password": credentials.password}).encode()
-    auth_req = urllib.request.Request(
-        auth_url,
-        data=payload,
-        headers={
-            "Content-Type": "application/json",
-            "apikey": settings.supabase_anon_key,
-        },
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(auth_req, timeout=10) as resp:
-            auth_data = json.loads(resp.read().decode())
-    except urllib.error.HTTPError as e:
-        body = e.read().decode()
-        logger.error(f"Supabase auth error {e.code}: {body}")
+    auth_headers = {
+        "Content-Type": "application/json",
+        "apikey": settings.supabase_anon_key,
+    }
+    async with httpx.AsyncClient(timeout=10.0) as http_client:
         try:
-            err = json.loads(body)
+            auth_response = await http_client.post(
+                auth_url,
+                headers=auth_headers,
+                json={"email": credentials.email, "password": credentials.password},
+            )
+            auth_response.raise_for_status()
+            auth_data = auth_response.json()
+        except httpx.HTTPStatusError as e:
+            logger.error(
+                "Supabase auth failed",
+                extra={
+                    "status_code": e.response.status_code,
+                    "error_type": type(e).__name__,
+                },
+            )
+            try:
+                err = e.response.json()
+            except Exception:
+                err = {}
             msg = err.get("error_description") or err.get("msg") or "Invalid email or password"
-        except Exception:
+            await logger_service.log_auth_failure(
+                db=db,
+                email=credentials.email,
+                reason=msg,
+                ip_address=request.client.host if request.client else "unknown",
+                user_agent=request.headers.get("user-agent", "unknown"),
+            )
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password"
+            )
+        except httpx.TimeoutException:
+            logger.error(
+                "Supabase auth timed out",
+                extra={"error_type": "TimeoutException"},
+            )
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Authentication service unavailable",
+            )
+        except httpx.HTTPError as e:
+            logger.error(
+                "Supabase auth transport error",
+                extra={"error_type": type(e).__name__},
+            )
             msg = "Invalid email or password"
-        await logger_service.log_auth_failure(
-            db=db,
-            email=credentials.email,
-            reason=msg,
-            ip_address=request.client.host if request.client else "unknown",
-            user_agent=request.headers.get("user-agent", "unknown"),
-        )
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password"
-        )
+            await logger_service.log_auth_failure(
+                db=db,
+                email=credentials.email,
+                reason=msg,
+                ip_address=request.client.host if request.client else "unknown",
+                user_agent=request.headers.get("user-agent", "unknown"),
+            )
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Authentication service unavailable",
+            )
 
-    user_id = auth_data.get("user", {}).get("id")
-    user_email = auth_data.get("user", {}).get("email") or credentials.email
-    access_token = auth_data.get("access_token", "")
-    if not user_id:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password"
-        )
-    if access_token:
-        db.postgrest.auth(access_token)
+        user_id = auth_data.get("user", {}).get("id")
+        user_email = auth_data.get("user", {}).get("email") or credentials.email
+        access_token = auth_data.get("access_token", "")
+        if not user_id:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password"
+            )
+        if access_token:
+            db.postgrest.auth(access_token)
 
-    # Fetch profile via Supabase REST API using the user's own access token.
-    # This avoids supabase-py passing the legacy anon key (now disabled).
-    profile_url = (
-        f"{settings.supabase_url}/rest/v1/profiles"
-        f"?select=id,hospital_id,role,full_name,is_focal_point,consent_timestamp,hospitals(name)"
-        f"&id=eq.{urllib.parse.quote(user_id)}"
-        f"&deleted_at=is.null"
-    )
-    profile_req = urllib.request.Request(
-        profile_url,
-        headers={
+        # Fetch profile via Supabase REST API using the user's own access token.
+        # This avoids supabase-py passing the legacy anon key (now disabled).
+        profile_url = (
+            f"{settings.supabase_url}/rest/v1/profiles"
+            f"?select=id,hospital_id,role,full_name,is_focal_point,consent_timestamp,hospitals(name)"
+            f"&id=eq.{quote(user_id)}"
+            f"&deleted_at=is.null"
+        )
+        profile_headers = {
             "apikey": settings.supabase_anon_key,
             "Authorization": f"Bearer {access_token}",
             "Accept": "application/json",
             "Prefer": "return=representation",
-        },
-    )
-    try:
-        with urllib.request.urlopen(profile_req, timeout=10) as resp:
-            profiles = json.loads(resp.read().decode())
-    except Exception as e:
-        logger.error(f"Profile fetch error: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Error fetching user profile"
-        )
-
-    if not profiles:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED, detail="User profile not found"
-        )
-
-    profile = profiles[0]
-
-    # Domain validation — reject if role does not match the expected domain role
-    if profile["role"] != expected_role:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="Access denied for this login domain"
-        )
-
-    # Update consent timestamp if not already set via REST PATCH
-    if not profile.get("consent_timestamp"):
-        patch_url = (
-            f"{settings.supabase_url}/rest/v1/profiles" f"?id=eq.{urllib.parse.quote(user_id)}"
-        )
-        patch_data = json.dumps({"consent_timestamp": datetime.utcnow().isoformat()}).encode()
-        patch_req = urllib.request.Request(
-            patch_url,
-            data=patch_data,
-            headers={
-                "apikey": settings.supabase_anon_key,
-                "Authorization": f"Bearer {access_token}",
-                "Content-Type": "application/json",
-                "Prefer": "return=minimal",
-            },
-            method="PATCH",
-        )
+        }
         try:
-            with urllib.request.urlopen(patch_req, timeout=10):
-                pass
-        except Exception:
-            pass  # Non-critical — consent timestamp update failure doesn't block login
-        logger.info(f"Consent recorded for user: {user_email}")
+            profile_response = await http_client.get(profile_url, headers=profile_headers)
+            profile_response.raise_for_status()
+            profiles = profile_response.json()
+        except Exception as e:
+            logger.error(
+                "Profile fetch error",
+                extra={"error_type": type(e).__name__},
+            )
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Error fetching user profile",
+            )
+
+        if not profiles:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED, detail="User profile not found"
+            )
+
+        profile = profiles[0]
+
+        # Domain validation — reject if role does not match the expected domain role
+        if profile["role"] != expected_role:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access denied for this login domain",
+            )
+
+        # Update consent timestamp if not already set via REST PATCH
+        if not profile.get("consent_timestamp"):
+            patch_url = f"{settings.supabase_url}/rest/v1/profiles?id=eq.{quote(user_id)}"
+            try:
+                await http_client.patch(
+                    patch_url,
+                    headers={
+                        "apikey": settings.supabase_anon_key,
+                        "Authorization": f"Bearer {access_token}",
+                        "Content-Type": "application/json",
+                        "Prefer": "return=minimal",
+                    },
+                    json={"consent_timestamp": datetime.utcnow().isoformat()},
+                )
+            except Exception:
+                pass  # Non-critical — consent timestamp update failure doesn't block login
+            logger.info(f"Consent recorded for user: {user_email}")
 
     # Create encrypted session cookie (all /me fields stored at login time)
     hospital_name = profile["hospitals"]["name"] if profile.get("hospitals") else None
@@ -432,7 +458,7 @@ async def update_profile(
 async def delete_user_account(
     response: Response,
     current_user: dict = Depends(get_current_user),
-    db: Client = Depends(get_db),
+    admin_db: Client = Depends(get_admin_db),
     logger_service: AuditLogger = Depends(get_audit_logger),
 ):
     """
@@ -460,7 +486,7 @@ async def delete_user_account(
         #    can retry. Reversing the order prevents the ghost-account state where
         #    data is gone but the user can still authenticate.
         try:
-            db.auth.admin.delete_user(user_id)
+            admin_db.auth.admin.delete_user(user_id)
             logger.info(f"Deleted auth user {user_id}")
         except Exception as auth_error:
             logger.error(f"Failed to delete auth user {user_id}: {str(auth_error)}")
@@ -471,19 +497,22 @@ async def delete_user_account(
 
         # 2. Delete all test attempts
         test_attempts_response = (
-            db.table("test_attempts").delete().eq("profile_id", user_id).execute()
+            admin_db.table("test_attempts").delete().eq("profile_id", user_id).execute()
         )
         test_attempts_count = len(test_attempts_response.data) if test_attempts_response.data else 0
         logger.info(f"Deleted {test_attempts_count} test attempts for user {user_id}")
 
         # 3. Delete all doubts submitted by the user (hard delete)
-        doubts_response = db.table("doubts").delete().eq("profile_id", user_id).execute()
+        doubts_response = admin_db.table("doubts").delete().eq("profile_id", user_id).execute()
         doubts_count = len(doubts_response.data) if doubts_response.data else 0
         logger.info(f"Deleted {doubts_count} doubts for user {user_id}")
 
         # 4. Anonymize doubts answered by the user (set answered_by to NULL)
         answered_doubts_response = (
-            db.table("doubts").update({"answered_by": None}).eq("answered_by", user_id).execute()
+            admin_db.table("doubts")
+            .update({"answered_by": None})
+            .eq("answered_by", user_id)
+            .execute()
         )
         answered_doubts_count = (
             len(answered_doubts_response.data) if answered_doubts_response.data else 0
@@ -491,7 +520,7 @@ async def delete_user_account(
         logger.info(f"Anonymized {answered_doubts_count} doubts answered by user {user_id}")
 
         # 5. Delete user profile (cascades FK children)
-        profile_response = db.table("profiles").delete().eq("id", user_id).execute()
+        profile_response = admin_db.table("profiles").delete().eq("id", user_id).execute()
         if not profile_response.data:
             logger.warning(f"Profile not found for user {user_id}, may have been already deleted")
 
@@ -500,8 +529,8 @@ async def delete_user_account(
 
         # 7. Log the deletion for audit purposes
         await logger_service.log_account_deletion(
-            db=db,
-            user_id=user_id,
+            db=admin_db,
+            user_id=None,
             email=email,
             hospital_id=current_user["hospital_id"],
             test_attempts_deleted=test_attempts_count,
@@ -605,7 +634,7 @@ async def export_user_data(
             db.table("doubts")
             .select(
                 """
-            id, lesson_id, text, image_url, status, answer, answered_by, 
+            id, lesson_id, text, image_url, status, answer, answered_by,
             ai_summary, created_at,
             lessons(id, title)
             """

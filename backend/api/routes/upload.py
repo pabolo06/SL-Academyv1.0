@@ -1,27 +1,23 @@
-"""
-SL Academy Platform - File Upload Routes
-Handles secure file uploads to Supabase Storage
-"""
+import logging
+import re
+from io import BytesIO
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
 from pydantic import BaseModel
+from supabase import Client
 
+from core.database import get_db
 from utils.file_validation import file_validator
 from utils.rate_limiter import _get_client_ip, rate_limiter
 from utils.session import get_current_user
 
-UPLOAD_MAX_PER_HOUR = 20
-UPLOAD_WINDOW_SECONDS = 60 * 60
-import logging
-from io import BytesIO
-
-from supabase import Client
-
-from core.database import get_db
-
 logger = logging.getLogger(__name__)
 
+UPLOAD_MAX_PER_HOUR = 20
+UPLOAD_WINDOW_SECONDS = 60 * 60
+
 router = APIRouter()
+STORAGE_PATH_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,255}$")
 
 
 class UploadResponse(BaseModel):
@@ -130,6 +126,22 @@ class VideoPathRequest(BaseModel):
     path: str
 
 
+def _hospital_scoped_video_path(path: str, hospital_id: str) -> str:
+    """Return a normalized video path scoped to the current hospital."""
+    normalized = (path or "").strip().lstrip("/")
+    if (
+        not normalized
+        or not STORAGE_PATH_PATTERN.fullmatch(normalized)
+        or any(part in {"", ".", ".."} for part in normalized.split("/"))
+    ):
+        raise HTTPException(status_code=400, detail="Invalid video path")
+
+    prefix = f"{hospital_id}/"
+    if normalized.startswith(prefix):
+        return normalized
+    return f"{prefix}{normalized}"
+
+
 @router.post("/video-presigned")
 async def create_video_presigned_upload(
     body: VideoPathRequest,
@@ -146,7 +158,8 @@ async def create_video_presigned_upload(
         from core.database import Database
 
         svc = Database.get_client()
-        result = svc.storage.from_("videos").create_signed_upload_url(body.path)
+        storage_path = _hospital_scoped_video_path(body.path, current_user["hospital_id"])
+        result = svc.storage.from_("videos").create_signed_upload_url(storage_path)
         # storage3 v0.9.0 returns TypedDict with snake_case keys: path, signed_url, token
         # Older versions may use camelCase signedURL — check both
         token = result.get("token")
@@ -160,7 +173,7 @@ async def create_video_presigned_upload(
             raise HTTPException(status_code=500, detail="Failed to generate presigned URL")
         # Return token + path so frontend can construct the URL itself
         # (avoids double-slash bug in storage3 httpx base_url construction)
-        return {"token": token, "path": body.path}
+        return {"token": token, "path": storage_path}
     except HTTPException:
         raise
     except Exception as e:
@@ -183,8 +196,9 @@ async def sign_video_url(
         from core.database import Database
 
         svc = Database.get_client()
+        storage_path = _hospital_scoped_video_path(body.path, current_user["hospital_id"])
         response = svc.storage.from_("videos").create_signed_url(
-            path=body.path,
+            path=storage_path,
             expires_in=31536000,
         )
         signed_url = response.get("signedURL") or response.get("signedUrl")

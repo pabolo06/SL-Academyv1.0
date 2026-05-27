@@ -194,9 +194,9 @@ async def answer_doubt(
         # Verify doubt exists and belongs to user's hospital
         doubt_response = (
             db.table("doubts")
-            .select("id, status")
+            .select("id, status, lessons!inner(track_id, tracks!inner(hospital_id))")
             .eq("id", str(doubt_id))
-            .eq("hospital_id", str(current_user["hospital_id"]))
+            .eq("lessons.tracks.hospital_id", str(current_user["hospital_id"]))
             .is_("deleted_at", "null")
             .limit(1)
             .execute()
@@ -232,7 +232,6 @@ async def answer_doubt(
                 }
             )
             .eq("id", str(doubt_id))
-            .eq("hospital_id", str(current_user["hospital_id"]))
             .is_("deleted_at", "null")
             .execute()
         )
@@ -264,6 +263,7 @@ async def delete_doubt(
     Uses service client to bypass RLS — hospital_id enforced manually.
     """
     from core.database import Database
+
     hospital_id = current_user["hospital_id"]
     svc = Database.get_client()
 
@@ -271,9 +271,9 @@ async def delete_doubt(
         # Verify the doubt belongs to this hospital before deleting
         check = (
             svc.table("doubts")
-            .select("id")
+            .select("id, lessons!inner(track_id, tracks!inner(hospital_id))")
             .eq("id", str(doubt_id))
-            .eq("hospital_id", str(hospital_id))
+            .eq("lessons.tracks.hospital_id", str(hospital_id))
             .is_("deleted_at", "null")
             .limit(1)
             .execute()
@@ -281,9 +281,9 @@ async def delete_doubt(
         if not check.data:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Doubt not found")
 
-        svc.table("doubts").update(
-            {"deleted_at": datetime.utcnow().isoformat()}
-        ).eq("id", str(doubt_id)).execute()
+        svc.table("doubts").update({"deleted_at": datetime.utcnow().isoformat()}).eq(
+            "id", str(doubt_id)
+        ).execute()
 
         logger.info(f"Doubt soft deleted: {doubt_id} by {current_user['email']}")
         return None

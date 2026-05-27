@@ -4,8 +4,10 @@ Loads and validates environment variables using Pydantic Settings
 """
 
 from typing import List
+from urllib.parse import quote
 
 from pydantic import AliasChoices, Field, field_validator
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -105,6 +107,10 @@ class Settings(BaseSettings):
 
     # Redis / Cache
     redis_url: str = Field(default="")
+    redis_host: str = Field(default="")
+    redis_port: int = Field(default=6379)
+    redis_db: int = Field(default=0)
+    redis_password: str = Field(default="")
 
     # Celery (Async Task Queue)
     celery_broker_url: str = Field(default="redis://localhost:6379/0")
@@ -123,6 +129,13 @@ class Settings(BaseSettings):
 
     # Monitoring — Sentry (opt-in: leave empty to disable)
     sentry_dsn: str = Field(default="", env="SENTRY_DSN")
+
+    @model_validator(mode="after")
+    def build_redis_url_from_host_fields(self):
+        if not self.redis_url and self.redis_host:
+            auth = f":{quote(self.redis_password)}@" if self.redis_password else ""
+            self.redis_url = f"redis://{auth}{self.redis_host}:{self.redis_port}/{self.redis_db}"
+        return self
 
 
 # Global settings instance

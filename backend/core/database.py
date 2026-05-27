@@ -48,24 +48,27 @@ def get_db(request: Request) -> Client:
     current user's JWT so RLS policies apply correctly.
 
     Checks, in priority order:
-    1. Authorization: Bearer header (direct API / mobile callers)
-    2. Server-side session token stored in Redis, with legacy cookie fallback.
+    1. Session already validated by SessionValidationMiddleware.
+    2. Authorization: Bearer header (direct API / mobile callers).
     Raises HTTP 401 when no authenticated JWT is available. Service-role
     access must be requested explicitly with get_admin_db().
     """
-    # 1. Authorization header
-    auth_header = request.headers.get("Authorization") or request.headers.get("authorization", "")
-    if auth_header.startswith("Bearer "):
-        token = auth_header[7:]
+    # 1. Session token (Redis for new sessions, cookie field only for legacy sessions).
+    # The middleware chooses the effective authenticated user before route
+    # execution. Reusing that session first prevents stale browser-side Supabase
+    # tokens from overriding the httpOnly backend session.
+    session = getattr(request.state, "session", None)
+    if session:
+        token = get_session_access_token(session)
         if token:
             client = Database.get_anon_client()
             client.postgrest.auth(token)
             return client
 
-    # 2. Session token (Redis for new sessions, cookie field only for legacy sessions)
-    session = getattr(request.state, "session", None)
-    if session:
-        token = get_session_access_token(session)
+    # 2. Authorization header
+    auth_header = request.headers.get("Authorization") or request.headers.get("authorization", "")
+    if auth_header.startswith("Bearer "):
+        token = auth_header[7:]
         if token:
             client = Database.get_anon_client()
             client.postgrest.auth(token)

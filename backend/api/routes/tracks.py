@@ -95,7 +95,7 @@ async def get_track(
         # Extract lessons and remove from track_data to avoid duplicate kwarg in Pydantic model
         raw_lessons = track_data.pop("lessons", [])
         lessons = [lesson for lesson in raw_lessons if lesson.get("deleted_at") is None]
-        lessons.sort(key=lambda x: x.get("order", 0))
+        lessons.sort(key=lambda x: x.get("position", x.get("order", 0)))
 
         return TrackWithLessons(**track_data, lessons=lessons)
 
@@ -139,7 +139,7 @@ async def create_track(
             )
 
         # Invalidate tracks cache for this hospital
-        await invalidate_cache(f"tracks:get_tracks:*")
+        await invalidate_cache("tracks:get_tracks:*")
 
         logger.info(f"Track created: {response.data[0]['id']} by {current_user['email']}")
 
@@ -192,7 +192,7 @@ async def update_track(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Track not found")
 
         # Invalidate tracks and lessons cache
-        await invalidate_cache(f"tracks:get_tracks:*")
+        await invalidate_cache("tracks:get_tracks:*")
         await invalidate_cache(f"lessons:get_track_lessons:*{track_id}*")
 
         logger.info(f"Track updated: {track_id} by {current_user['email']}")
@@ -240,7 +240,7 @@ async def delete_track(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Track not found")
 
         # Invalidate tracks and lessons cache
-        await invalidate_cache(f"tracks:get_tracks:*")
+        await invalidate_cache("tracks:get_tracks:*")
         await invalidate_cache(f"lessons:get_track_lessons:*{track_id}*")
 
         logger.info(f"Track soft deleted: {track_id} by {current_user['email']}")

@@ -23,8 +23,10 @@ from supabase import Client
 from core.config import settings
 from core.database import Database, get_db
 from middleware.auth import require_role
+from models.shift_swap import ShiftSwapStatus
 from services.idempotency_service import idempotency_service
 from utils.rate_limiter import (
+    check_chat_rate_limit,
     check_swap_approve_rate_limit,
     check_swap_request_rate_limit,
 )
@@ -78,7 +80,7 @@ def _compute_has_priority(user_id: str, hospital_id: str, db: Client) -> bool:
             .is_("deleted_at", "null")
             .execute()
         )
-        lesson_ids = {l["id"] for l in (lessons_resp.data or [])}
+        lesson_ids = {lesson["id"] for lesson in (lessons_resp.data or [])}
         if not lesson_ids:
             return False
 
@@ -171,6 +173,10 @@ async def create_swap_request(
     """
     Create a pending shift swap request. Requires manager approval to take effect.
     """
+    raise HTTPException(
+        status_code=status.HTTP_410_GONE,
+        detail="Legacy endpoint removed. Use POST /api/shift-swap/request.",
+    )
     from services.rostering_service import RosteringService
 
     service = RosteringService(hospital_id=current_user["hospital_id"])
@@ -247,6 +253,10 @@ async def approve_swap(
     Idempotency:
     - Supply an `Idempotency-Key` header to safely retry without double-applying the swap.
     """
+    raise HTTPException(
+        status_code=status.HTTP_410_GONE,
+        detail="Legacy endpoint removed. Use POST /api/shift-swap/approve/{request_id}.",
+    )
     swap_resp = (
         db.table("shift_swap_requests")
         .select("id, status, slot_id, target_id, requester_id, hospital_id")
@@ -342,6 +352,10 @@ async def reject_swap(
     """
     Reject a swap request (manager only). Slot remains unchanged.
     """
+    raise HTTPException(
+        status_code=status.HTTP_410_GONE,
+        detail="Legacy endpoint removed. Use POST /api/shift-swap/reject/{request_id}.",
+    )
     swap_resp = (
         db.table("shift_swap_requests")
         .select("id, status, hospital_id")
@@ -356,7 +370,7 @@ async def reject_swap(
     swap = swap_resp.data
     if swap["hospital_id"] != current_user["hospital_id"]:
         raise HTTPException(status_code=403, detail="Access denied")
-    if swap["status"] != "PENDING_MANAGER":
+    if swap["status"] != ShiftSwapStatus.PENDING_MANAGER.value:
         raise HTTPException(
             status_code=409,
             detail=f"Swap request is already '{swap['status']}'.",
@@ -364,7 +378,7 @@ async def reject_swap(
 
     Database.get_client().table("shift_swap_requests").update(
         {
-            "status": "REJECTED",
+            "status": ShiftSwapStatus.REJECTED.value,
             "reviewed_by": current_user["user_id"],
             "reviewed_at": datetime.now(timezone.utc).isoformat(),
         }
@@ -396,6 +410,7 @@ class RosteringChatResponse(BaseModel):
 async def rostering_chat(
     body: RosteringChatRequest,
     _current_user: dict = Depends(get_current_user),
+    _rl: None = Depends(check_chat_rate_limit),
 ) -> RosteringChatResponse:
     """
     AI assistant for shift-related questions. Uses Groq to answer queries about

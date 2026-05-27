@@ -272,7 +272,7 @@ async def test_request_shift_swap_valid():
         )
 
     assert result.get("swap_request_id") == "swap-req-1"
-    assert result.get("status") == "pending"
+    assert result.get("status") == "PENDING_MANAGER"
     assert "error" not in result
     mock_db.table.assert_any_call("schedule_slots")
 

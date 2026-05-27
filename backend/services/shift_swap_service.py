@@ -16,13 +16,13 @@ logger = logging.getLogger(__name__)
 # ── Shift time windows for 11h rest calculation ──────────────────────────────
 # Maps shift label → (start_hour, end_hour) in 24h format
 _SHIFT_HOURS: dict[str, Tuple[int, int]] = {
-    "morning":   (7, 13),
+    "morning": (7, 13),
     "afternoon": (13, 19),
-    "night":     (19, 7),   # crosses midnight — end_hour treated as next-day 07:00
-    "manhã":     (7, 13),
-    "tarde":     (13, 19),
-    "noite":     (19, 7),
-    "plantão":   (7, 19),   # 12h shift
+    "night": (19, 7),  # crosses midnight — end_hour treated as next-day 07:00
+    "manhã": (7, 13),
+    "tarde": (13, 19),
+    "noite": (19, 7),
+    "plantão": (7, 19),  # 12h shift
 }
 
 # Max shifts per week before workload warning (configurable here)
@@ -36,16 +36,11 @@ def _get_hospital_schedule_ids(db: Client, hospital_id: str) -> list[str]:
     across supabase-py versions.
     """
     try:
-        resp = (
-            db.table("schedules")
-            .select("id")
-            .eq("hospital_id", hospital_id)
-            .execute()
-        )
+        resp = db.table("schedules").select("id").eq("hospital_id", hospital_id).execute()
         return [row["id"] for row in (resp.data or [])]
     except Exception as e:
         logger.error(f"_get_hospital_schedule_ids error: {e}")
-        return []
+        raise
 
 
 def get_available_doctors(
@@ -92,6 +87,7 @@ def get_available_doctors(
 
 # ── Hard Rules Validation ─────────────────────────────────────────────────────
 
+
 def validate_swap_constraints(
     db: Client,
     requester_id: str,
@@ -123,7 +119,14 @@ def validate_swap_constraints(
         logger.info(f"validate_swap_constraints: schedule_ids count={len(schedule_ids)}")
     except Exception:
         logger.error("validate_swap_constraints: failed to fetch schedule_ids", exc_info=True)
-        schedule_ids = []
+        warnings.append(
+            SwapConstraintWarning(
+                code="VALIDATION_ERROR",
+                message="Não foi possível validar restrições de escala no momento.",
+                severity="error",
+            )
+        )
+        return SwapValidationResult(is_valid=False, warnings=warnings)
 
     # ── Fetch the slot being swapped ──────────────────────────────────────────
     slot = None
@@ -140,11 +143,13 @@ def validate_swap_constraints(
         logger.info(f"validate_swap_constraints: slot query rows={len(slot_resp.data or [])}")
         if not slot_resp.data:
             logger.warning(f"validate_swap_constraints: SLOT_NOT_FOUND slot={slot_id}")
-            warnings.append(SwapConstraintWarning(
-                code="SLOT_NOT_FOUND",
-                message="Slot de plantão não encontrado.",
-                severity="error",
-            ))
+            warnings.append(
+                SwapConstraintWarning(
+                    code="SLOT_NOT_FOUND",
+                    message="Slot de plantão não encontrado.",
+                    severity="error",
+                )
+            )
             return SwapValidationResult(is_valid=False, warnings=warnings)
         slot = slot_resp.data[0]
         # Accept both "YYYY-MM-DD" and "YYYY-MM-DDTHH:MM:SS..." formats
@@ -153,11 +158,13 @@ def validate_swap_constraints(
         slot_shift = (slot.get("shift") or "").lower()
     except Exception:
         logger.error("validate_swap_constraints: failed to fetch/parse slot", exc_info=True)
-        warnings.append(SwapConstraintWarning(
-            code="SLOT_NOT_FOUND",
-            message="Slot de plantão não encontrado.",
-            severity="error",
-        ))
+        warnings.append(
+            SwapConstraintWarning(
+                code="SLOT_NOT_FOUND",
+                message="Slot de plantão não encontrado.",
+                severity="error",
+            )
+        )
         return SwapValidationResult(is_valid=False, warnings=warnings)
 
     # ── Rule 1: Target conflict check ─────────────────────────────────────────
@@ -172,14 +179,24 @@ def validate_swap_constraints(
                 .execute()
             )
             if conflict_resp.data:
-                warnings.append(SwapConstraintWarning(
-                    code="TARGET_CONFLICT",
-                    message=f"Médico alvo já possui plantão em {slot_date.isoformat()}.",
-                    severity="error",
-                ))
+                warnings.append(
+                    SwapConstraintWarning(
+                        code="TARGET_CONFLICT",
+                        message=f"Médico alvo já possui plantão em {slot_date.isoformat()}.",
+                        severity="error",
+                    )
+                )
                 is_valid = False
     except Exception:
         logger.warning("validate_swap_constraints: Rule 1 (conflict) check failed", exc_info=True)
+        warnings.append(
+            SwapConstraintWarning(
+                code="VALIDATION_ERROR",
+                message="Não foi possível validar conflito de agenda.",
+                severity="error",
+            )
+        )
+        is_valid = False
 
     # ── Rule 2: 11h minimum rest ──────────────────────────────────────────────
     try:
@@ -196,6 +213,14 @@ def validate_swap_constraints(
                 is_valid = False
     except Exception:
         logger.warning("validate_swap_constraints: Rule 2 (rest) check failed", exc_info=True)
+        warnings.append(
+            SwapConstraintWarning(
+                code="VALIDATION_ERROR",
+                message="Não foi possível validar intervalo mínimo entre plantões.",
+                severity="error",
+            )
+        )
+        is_valid = False
 
     # ── Rule 3: Weekly workload ───────────────────────────────────────────────
     try:
@@ -214,22 +239,32 @@ def validate_swap_constraints(
                 )
                 count = len(week_resp.data or [])
                 if count >= _MAX_WEEKLY_SHIFTS:
-                    warnings.append(SwapConstraintWarning(
-                        code="WORKLOAD_EXCEEDED",
-                        message=(
-                            f"Médico {label} já possui {count} plantões na semana "
-                            f"({week_start} – {week_end}). Limite: {_MAX_WEEKLY_SHIFTS}."
-                        ),
-                        severity="warning",
-                    ))
+                    warnings.append(
+                        SwapConstraintWarning(
+                            code="WORKLOAD_EXCEEDED",
+                            message=(
+                                f"Médico {label} já possui {count} plantões na semana "
+                                f"({week_start} – {week_end}). Limite: {_MAX_WEEKLY_SHIFTS}."
+                            ),
+                            severity="warning",
+                        )
+                    )
     except Exception:
         logger.warning("validate_swap_constraints: Rule 3 (workload) check failed", exc_info=True)
+        warnings.append(
+            SwapConstraintWarning(
+                code="VALIDATION_ERROR",
+                message="Não foi possível validar carga semanal de plantões.",
+                severity="error",
+            )
+        )
+        is_valid = False
 
     # ── Rule 4: Role/specialty match ──────────────────────────────────────────
     try:
         profiles_resp = (
             db.table("profiles")
-            .select("id, role, specialty")
+            .select("id, role")
             .in_("id", [requester_id, target_id])
             .eq("hospital_id", hospital_id)
             .is_("deleted_at", "null")
@@ -239,35 +274,43 @@ def validate_swap_constraints(
         req_profile = profiles.get(requester_id)
         tgt_profile = profiles.get(target_id)
 
-        logger.info(
-            f"validate_swap_constraints: profiles found={list(profiles.keys())}"
-        )
+        logger.info(f"validate_swap_constraints: profiles found={list(profiles.keys())}")
 
         if req_profile is None or tgt_profile is None:
-            # Could be RLS visibility gap — roles were already verified at request creation.
-            missing = [uid for uid, p in [(requester_id, req_profile), (target_id, tgt_profile)] if p is None]
-            logger.warning(f"validate_swap_constraints: profiles not found for {missing}, skipping role check")
+            missing = [
+                uid
+                for uid, p in [(requester_id, req_profile), (target_id, tgt_profile)]
+                if p is None
+            ]
+            logger.warning(f"validate_swap_constraints: profiles not found for {missing}")
+            warnings.append(
+                SwapConstraintWarning(
+                    code="PROFILE_LOOKUP_FAILED",
+                    message="Não foi possível validar os perfis médicos envolvidos.",
+                    severity="error",
+                )
+            )
+            is_valid = False
         else:
             if req_profile.get("role") != "doctor" or tgt_profile.get("role") != "doctor":
-                warnings.append(SwapConstraintWarning(
-                    code="ROLE_MISMATCH",
-                    message="Ambos os profissionais devem ser médicos para realizar a troca.",
-                    severity="error",
-                ))
+                warnings.append(
+                    SwapConstraintWarning(
+                        code="ROLE_MISMATCH",
+                        message="Ambos os profissionais devem ser médicos para realizar a troca.",
+                        severity="error",
+                    )
+                )
                 is_valid = False
-            req_spec = req_profile.get("specialty")
-            tgt_spec = tgt_profile.get("specialty")
-            if req_spec and tgt_spec and req_spec != tgt_spec:
-                warnings.append(SwapConstraintWarning(
-                    code="SPECIALTY_MISMATCH",
-                    message=(
-                        f"Especialidades diferentes: {req_spec} (solicitante) vs "
-                        f"{tgt_spec} (alvo). A troca requer aprovação manual do gestor."
-                    ),
-                    severity="warning",
-                ))
     except Exception:
         logger.warning("validate_swap_constraints: Rule 4 (roles) check failed", exc_info=True)
+        warnings.append(
+            SwapConstraintWarning(
+                code="VALIDATION_ERROR",
+                message="Não foi possível validar perfis médicos.",
+                severity="error",
+            )
+        )
+        is_valid = False
 
     logger.info(
         f"validate_swap_constraints done: is_valid={is_valid}, "
@@ -290,14 +333,16 @@ def _check_11h_rest(
     Emits UNKNOWN_SHIFT warning and skips check if shift label is not recognised.
     """
     if swap_shift not in _SHIFT_HOURS:
-        warnings.append(SwapConstraintWarning(
-            code="UNKNOWN_SHIFT",
-            message=(
-                f"Turno '{swap_shift}' não reconhecido — verificação de descanso ignorada. "
-                f"Turnos válidos: {', '.join(_SHIFT_HOURS)}."
-            ),
-            severity="warning",
-        ))
+        warnings.append(
+            SwapConstraintWarning(
+                code="UNKNOWN_SHIFT",
+                message=(
+                    f"Turno '{swap_shift}' não reconhecido — verificação de descanso ignorada. "
+                    f"Turnos válidos: {', '.join(_SHIFT_HOURS)}."
+                ),
+                severity="warning",
+            )
+        )
         return
 
     swap_start, swap_end = _SHIFT_HOURS[swap_shift]
@@ -335,18 +380,21 @@ def _check_11h_rest(
             gap_hours = (adj_start + 24 - swap_end_abs) % 24
 
         if gap_hours < 11:
-            warnings.append(SwapConstraintWarning(
-                code="REST_VIOLATION",
-                message=(
-                    f"Intervalo de apenas {gap_hours}h entre plantões "
-                    f"(mínimo exigido: 11h). "
-                    f"Conflito com plantão em {adj_date.isoformat()} ({adj_shift})."
-                ),
-                severity="error",
-            ))
+            warnings.append(
+                SwapConstraintWarning(
+                    code="REST_VIOLATION",
+                    message=(
+                        f"Intervalo de apenas {gap_hours}h entre plantões "
+                        f"(mínimo exigido: 11h). "
+                        f"Conflito com plantão em {adj_date.isoformat()} ({adj_shift})."
+                    ),
+                    severity="error",
+                )
+            )
 
 
 # ── Elite Auto-Approval Scoring ───────────────────────────────────────────────
+
 
 def check_elite_status(
     db: Client,
@@ -376,9 +424,7 @@ def check_elite_status(
             .execute()
         )
         scores = [
-            row["score"]
-            for row in (attempts_resp.data or [])
-            if row.get("score") is not None
+            row["score"] for row in (attempts_resp.data or []) if row.get("score") is not None
         ]
         avg_score = sum(scores) / len(scores) if scores else 0.0
 

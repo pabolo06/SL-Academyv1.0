@@ -106,20 +106,26 @@ def _mock_db(overrides: dict | None = None) -> MagicMock:
 
 # ── _get_hospital_schedule_ids ────────────────────────────────────────────────
 
+
 class TestGetHospitalScheduleIds:
     def test_returns_ids(self):
         db = _mock_db()
         ids = _get_hospital_schedule_ids(db, HOSPITAL_ID)
         assert ids == [SCHEDULE_ID]
 
-    def test_returns_empty_on_error(self):
+    def test_raises_on_error(self):
         db = MagicMock()
         db.table.side_effect = Exception("DB down")
-        ids = _get_hospital_schedule_ids(db, HOSPITAL_ID)
-        assert ids == []
+        try:
+            _get_hospital_schedule_ids(db, HOSPITAL_ID)
+        except Exception as exc:
+            assert str(exc) == "DB down"
+        else:
+            raise AssertionError("Expected _get_hospital_schedule_ids to fail closed")
 
 
 # ── validate_swap_constraints — Happy Path ────────────────────────────────────
+
 
 class TestValidateSwapConstraintsHappyPath:
     def test_valid_swap_returns_no_warnings(self):
@@ -134,13 +140,15 @@ class TestValidateSwapConstraintsHappyPath:
         assert result.is_valid is True
         assert result.warnings == []
 
-    def test_specialty_warning_does_not_block(self):
-        db = _mock_db({
-            "profiles": [
-                {"id": REQUESTER_ID, "role": "doctor", "specialty": "cardiology"},
-                {"id": TARGET_ID, "role": "doctor", "specialty": "neurology"},
-            ]
-        })
+    def test_specialty_is_not_checked_without_schema_column(self):
+        db = _mock_db(
+            {
+                "profiles": [
+                    {"id": REQUESTER_ID, "role": "doctor", "specialty": "cardiology"},
+                    {"id": TARGET_ID, "role": "doctor", "specialty": "neurology"},
+                ]
+            }
+        )
         result = validate_swap_constraints(
             db=db,
             requester_id=REQUESTER_ID,
@@ -150,10 +158,11 @@ class TestValidateSwapConstraintsHappyPath:
         )
         assert result.is_valid is True
         codes = [w.code for w in result.warnings]
-        assert "SPECIALTY_MISMATCH" in codes
+        assert "SPECIALTY_MISMATCH" not in codes
 
 
 # ── validate_swap_constraints — Hard Blocks ───────────────────────────────────
+
 
 class TestValidateSwapConstraintsHardBlocks:
     def test_slot_not_found_blocks(self):
@@ -181,12 +190,14 @@ class TestValidateSwapConstraintsHardBlocks:
         assert any(w.code == "TARGET_CONFLICT" for w in result.warnings)
 
     def test_role_mismatch_blocks(self):
-        db = _mock_db({
-            "profiles": [
-                {"id": REQUESTER_ID, "role": "doctor", "specialty": None},
-                {"id": TARGET_ID, "role": "nurse", "specialty": None},
-            ]
-        })
+        db = _mock_db(
+            {
+                "profiles": [
+                    {"id": REQUESTER_ID, "role": "doctor", "specialty": None},
+                    {"id": TARGET_ID, "role": "nurse", "specialty": None},
+                ]
+            }
+        )
         result = validate_swap_constraints(
             db=db,
             requester_id=REQUESTER_ID,
@@ -199,11 +210,7 @@ class TestValidateSwapConstraintsHardBlocks:
 
     def test_rest_violation_blocks(self):
         prev_day = (date.fromisoformat(TOMORROW) - timedelta(days=1)).isoformat()
-        db = _mock_db({
-            "schedule_slots_adj": [
-                {"slot_date": prev_day, "shift": "noite"}
-            ]
-        })
+        db = _mock_db({"schedule_slots_adj": [{"slot_date": prev_day, "shift": "noite"}]})
         # "manhã" next day after "noite" = 07:00 - 07:00 (next day end) = 0h gap < 11h
         result = validate_swap_constraints(
             db=db,
@@ -217,9 +224,11 @@ class TestValidateSwapConstraintsHardBlocks:
 
     def test_workload_warning_does_not_block(self):
         # 5 slots in same week = warning only, not error
-        db = _mock_db({
-            "schedule_slots_week_req": [{"id": f"s{i}"} for i in range(5)],
-        })
+        db = _mock_db(
+            {
+                "schedule_slots_week_req": [{"id": f"s{i}"} for i in range(5)],
+            }
+        )
         result = validate_swap_constraints(
             db=db,
             requester_id=REQUESTER_ID,
@@ -235,13 +244,21 @@ class TestValidateSwapConstraintsHardBlocks:
 
 # ── validate_swap_constraints — Unknown Shift ─────────────────────────────────
 
+
 class TestValidateSwapConstraintsUnknownShift:
     def test_unknown_swap_shift_emits_warning(self):
-        db = _mock_db({
-            "schedule_slots_for_slot": [
-                {"id": SLOT_ID, "doctor_id": REQUESTER_ID, "slot_date": TOMORROW, "shift": "xyz_shift"}
-            ]
-        })
+        db = _mock_db(
+            {
+                "schedule_slots_for_slot": [
+                    {
+                        "id": SLOT_ID,
+                        "doctor_id": REQUESTER_ID,
+                        "slot_date": TOMORROW,
+                        "shift": "xyz_shift",
+                    }
+                ]
+            }
+        )
         result = validate_swap_constraints(
             db=db,
             requester_id=REQUESTER_ID,
@@ -255,9 +272,7 @@ class TestValidateSwapConstraintsUnknownShift:
 
     def test_unknown_adjacent_shift_skipped_silently(self):
         prev_day = (date.fromisoformat(TOMORROW) - timedelta(days=1)).isoformat()
-        db = _mock_db({
-            "schedule_slots_adj": [{"slot_date": prev_day, "shift": "unknown_shift"}]
-        })
+        db = _mock_db({"schedule_slots_adj": [{"slot_date": prev_day, "shift": "unknown_shift"}]})
         # No REST_VIOLATION should fire — unknown adjacent shift is skipped
         result = validate_swap_constraints(
             db=db,
@@ -270,6 +285,7 @@ class TestValidateSwapConstraintsUnknownShift:
 
 
 # ── check_elite_status ────────────────────────────────────────────────────────
+
 
 class TestCheckEliteStatus:
     def _make_db(self, scores, passed_ids, total_lessons):

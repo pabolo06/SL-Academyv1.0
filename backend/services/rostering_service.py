@@ -12,6 +12,7 @@ import logging
 from typing import Any, Dict, List, Optional
 
 from core.database import Database
+from models.shift_swap import ShiftSwapStatus
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +32,8 @@ class RosteringService:
         Validate that a doctor holds active certification for a track.
 
         Returns (passed: bool, reason: str).
-        Errors fail-open — transient DB errors do not block the operation.
+        Errors fail-closed so an unavailable validation path cannot allow an
+        uncertified doctor into a restricted shift.
         """
         try:
             track_resp = (
@@ -43,7 +45,7 @@ class RosteringService:
                 .execute()
             )
             if not track_resp.data:
-                return True, ""  # track not found — no requirement enforced
+                return False, "Track obrigatória não encontrada; não foi possível validar."
 
             required_score = track_resp.data.get("required_score")
             if required_score is None:
@@ -59,9 +61,9 @@ class RosteringService:
                 .execute()
             )
             if not lessons_resp.data:
-                return True, ""  # no lessons — cannot validate
+                return False, "Track obrigatória sem aulas; não foi possível validar certificação."
 
-            lesson_ids = [l["id"] for l in lessons_resp.data]
+            lesson_ids = [lesson["id"] for lesson in lessons_resp.data]
 
             attempts_resp = (
                 self.db.table("test_attempts")
@@ -95,7 +97,7 @@ class RosteringService:
 
         except Exception as exc:
             logger.warning(f"Credential check error: {exc}")
-            return True, ""  # fail-open: do not block on transient errors
+            return False, "Não foi possível validar credenciais no momento. Tente novamente."
 
     # ── Core service methods ──────────────────────────────────────────────────
 
@@ -140,7 +142,7 @@ class RosteringService:
         # All active doctors in hospital
         all_doctors_resp = (
             self.db.table("profiles")
-            .select("id, full_name, email")
+            .select("id, full_name")
             .eq("hospital_id", self.hospital_id)
             .eq("role", "doctor")
             .is_("deleted_at", "null")
@@ -163,7 +165,7 @@ class RosteringService:
         }
 
         available = [
-            {"doctor_id": d["id"], "full_name": d["full_name"], "email": d["email"]}
+            {"doctor_id": d["id"], "full_name": d["full_name"], "email": d.get("email", "")}
             for did, d in all_doctors.items()
             if did not in busy_ids
         ]
@@ -252,7 +254,7 @@ class RosteringService:
             self.db.table("shift_swap_requests")
             .select("id")
             .eq("slot_id", slot_id)
-            .eq("status", "pending")
+            .eq("status", ShiftSwapStatus.PENDING_MANAGER.value)
             .execute()
         )
         if existing_resp.data:
@@ -267,7 +269,7 @@ class RosteringService:
                     "target_id": target_doctor_id,
                     "slot_id": slot_id,
                     "reason": reason or None,
-                    "status": "pending",
+                    "status": ShiftSwapStatus.PENDING_MANAGER.value,
                 }
             )
             .execute()
@@ -277,7 +279,7 @@ class RosteringService:
             req = insert_resp.data[0]
             return {
                 "swap_request_id": req["id"],
-                "status": "pending",
+                "status": ShiftSwapStatus.PENDING_MANAGER.value,
                 "message": "Swap request created. Awaiting manager approval.",
             }
         return {"error": "Failed to create swap request."}

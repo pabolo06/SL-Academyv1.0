@@ -56,11 +56,11 @@ async def health_check():
 
     # Check database connection
     try:
-        supabase = Database.get_client()
+        supabase = Database.get_anon_client()
         # Simple query to test connection
         supabase.table("hospitals").select("id").limit(1).execute()
         checks["database"] = True
-    except Exception as e:
+    except Exception:
         checks["database"] = False
 
     # Check Sentry (if configured)
@@ -144,11 +144,11 @@ async def readiness_check():
     """
     try:
         # Check database connection
-        supabase = Database.get_client()
+        supabase = Database.get_anon_client()
         supabase.table("hospitals").select("id").limit(1).execute()
 
         return {"status": "ready"}
-    except Exception as e:
+    except Exception:
         raise HTTPException(status_code=503, detail="Service not ready")
 
 

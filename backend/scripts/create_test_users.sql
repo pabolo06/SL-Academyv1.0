@@ -1,78 +1,51 @@
 -- ============================================================================
--- Script para criar usuários de teste no Supabase
--- Execute este script no SQL Editor do Supabase Dashboard
+-- SL Academy - usuários de teste para ambiente local/dev
+--
+-- Execute com:
+--   psql "$DATABASE_URL" -f backend/scripts/create_test_users.sql
+--
+-- Credenciais criadas/atualizadas:
+--   gestor@teste.com / teste123  -> manager
+--   medico@teste.com / teste123  -> doctor
+--
+-- Observação: este script insere diretamente em auth.users para facilitar dev.
+-- Não use em produção.
 -- ============================================================================
 
--- IMPORTANTE: Este script deve ser executado no Supabase SQL Editor
--- Acesse: https://supabase.com/dashboard → Seu Projeto → SQL Editor
-
--- ============================================================================
--- 1. Criar Hospital de Teste
--- ============================================================================
-
--- Verificar se o hospital já existe
 DO $$
 DECLARE
     hospital_uuid UUID;
+    medico_uuid UUID;
+    gestor_uuid UUID;
 BEGIN
-    -- Tentar encontrar hospital existente
-    SELECT id INTO hospital_uuid FROM hospitals WHERE name = 'Hospital Teste' LIMIT 1;
-    
-    -- Se não existir, criar
+    -- O schema atual de hospitals possui apenas id, name, created_at e deleted_at.
+    SELECT id
+      INTO hospital_uuid
+      FROM public.hospitals
+     WHERE deleted_at IS NULL
+       AND name IN ('Hospital Teste', 'Hospital Santa Lucia')
+     ORDER BY CASE WHEN name = 'Hospital Teste' THEN 0 ELSE 1 END
+     LIMIT 1;
+
     IF hospital_uuid IS NULL THEN
-        INSERT INTO hospitals (
-            id,
-            name,
-            cnpj,
-            address,
-            city,
-            state,
-            phone,
-            email,
-            active,
-            created_at,
-            updated_at
-        ) VALUES (
-            gen_random_uuid(),
-            'Hospital Teste',
-            '12.345.678/0001-90',
-            'Rua Teste, 123',
-            'São Paulo',
-            'SP',
-            '(11) 1234-5678',
-            'contato@hospitalteste.com.br',
-            true,
-            now(),
-            now()
-        )
+        INSERT INTO public.hospitals (name)
+        VALUES ('Hospital Teste')
         RETURNING id INTO hospital_uuid;
-        
+
         RAISE NOTICE 'Hospital criado com ID: %', hospital_uuid;
     ELSE
-        RAISE NOTICE 'Hospital já existe com ID: %', hospital_uuid;
+        RAISE NOTICE 'Hospital reutilizado com ID: %', hospital_uuid;
     END IF;
-END $$;
 
--- ============================================================================
--- 2. Criar Usuário Médico de Teste
--- ============================================================================
+    -- ------------------------------------------------------------------------
+    -- Médico de teste
+    -- ------------------------------------------------------------------------
+    SELECT id INTO medico_uuid
+      FROM auth.users
+     WHERE email = 'medico@teste.com'
+     LIMIT 1;
 
-DO $$
-DECLARE
-    hospital_uuid UUID;
-    user_uuid UUID;
-    user_exists BOOLEAN;
-BEGIN
-    -- Pegar ID do hospital
-    SELECT id INTO hospital_uuid FROM hospitals WHERE name = 'Hospital Teste' LIMIT 1;
-    
-    -- Verificar se usuário já existe
-    SELECT EXISTS(
-        SELECT 1 FROM auth.users WHERE email = 'medico@teste.com'
-    ) INTO user_exists;
-    
-    IF NOT user_exists THEN
-        -- Criar usuário no auth.users
+    IF medico_uuid IS NULL THEN
         INSERT INTO auth.users (
             instance_id,
             id,
@@ -101,8 +74,13 @@ BEGIN
             now(),
             now(),
             now(),
-            '{"provider":"email","providers":["email"]}',
-            '{}',
+            '{"provider":"email","providers":["email"]}'::jsonb,
+            jsonb_build_object(
+                'full_name', 'Médico Teste',
+                'role', 'doctor',
+                'hospital_id', hospital_uuid::text,
+                'is_focal_point', false
+            ),
             now(),
             now(),
             '',
@@ -110,52 +88,88 @@ BEGIN
             '',
             ''
         )
-        RETURNING id INTO user_uuid;
-        
-        -- Criar perfil do médico
-        INSERT INTO profiles (
-            id,
-            full_name,
-            role,
-            hospital_id,
-            consent_timestamp,
-            created_at
-        ) VALUES (
-            user_uuid,
-            'Médico Teste',
-            'doctor',
-            hospital_uuid,
-            now(),
-            now()
-        );
-        
-        RAISE NOTICE 'Usuário médico criado: medico@teste.com (senha: teste123)';
-        RAISE NOTICE 'User ID: %', user_uuid;
+        RETURNING id INTO medico_uuid;
     ELSE
-        RAISE NOTICE 'Usuário médico já existe: medico@teste.com';
+        UPDATE auth.users
+           SET encrypted_password = crypt('teste123', gen_salt('bf')),
+               email_confirmed_at = COALESCE(email_confirmed_at, now()),
+               raw_app_meta_data = '{"provider":"email","providers":["email"]}'::jsonb,
+               raw_user_meta_data = jsonb_build_object(
+                   'full_name', 'Médico Teste',
+                   'role', 'doctor',
+                   'hospital_id', hospital_uuid::text,
+                   'is_focal_point', false
+               ),
+               updated_at = now(),
+               deleted_at = NULL
+         WHERE id = medico_uuid;
     END IF;
-END $$;
 
--- ============================================================================
--- 3. Criar Usuário Gestor de Teste
--- ============================================================================
+    INSERT INTO auth.identities (
+        provider_id,
+        user_id,
+        identity_data,
+        provider,
+        last_sign_in_at,
+        created_at,
+        updated_at
+    ) VALUES (
+        medico_uuid::text,
+        medico_uuid,
+        jsonb_build_object(
+            'sub', medico_uuid::text,
+            'email', 'medico@teste.com',
+            'email_verified', true,
+            'phone_verified', false
+        ),
+        'email',
+        now(),
+        now(),
+        now()
+    )
+    ON CONFLICT (provider_id, provider) DO UPDATE
+       SET user_id = EXCLUDED.user_id,
+           identity_data = EXCLUDED.identity_data,
+           updated_at = now();
 
-DO $$
-DECLARE
-    hospital_uuid UUID;
-    user_uuid UUID;
-    user_exists BOOLEAN;
-BEGIN
-    -- Pegar ID do hospital
-    SELECT id INTO hospital_uuid FROM hospitals WHERE name = 'Hospital Teste' LIMIT 1;
-    
-    -- Verificar se usuário já existe
-    SELECT EXISTS(
-        SELECT 1 FROM auth.users WHERE email = 'gestor@teste.com'
-    ) INTO user_exists;
-    
-    IF NOT user_exists THEN
-        -- Criar usuário no auth.users
+    INSERT INTO public.profiles (
+        id,
+        hospital_id,
+        full_name,
+        role,
+        is_focal_point,
+        consent_timestamp,
+        created_at,
+        deleted_at
+    ) VALUES (
+        medico_uuid,
+        hospital_uuid,
+        'Médico Teste',
+        'doctor',
+        false,
+        now(),
+        now(),
+        NULL
+    )
+    ON CONFLICT (id) DO UPDATE
+       SET hospital_id = EXCLUDED.hospital_id,
+           full_name = EXCLUDED.full_name,
+           role = EXCLUDED.role,
+           is_focal_point = EXCLUDED.is_focal_point,
+           consent_timestamp = COALESCE(public.profiles.consent_timestamp, EXCLUDED.consent_timestamp),
+           deleted_at = NULL;
+
+    RAISE NOTICE 'Usuário médico pronto: medico@teste.com (senha: teste123), ID: %', medico_uuid;
+
+    -- ------------------------------------------------------------------------
+    -- Gestor de teste
+    -- ------------------------------------------------------------------------
+    SELECT id INTO gestor_uuid
+      FROM auth.users
+     WHERE email = 'gestor@teste.com'
+     LIMIT 1;
+
+    IF gestor_uuid IS NULL THEN
         INSERT INTO auth.users (
             instance_id,
             id,
@@ -184,8 +198,13 @@ BEGIN
             now(),
             now(),
             now(),
-            '{"provider":"email","providers":["email"]}',
-            '{}',
+            '{"provider":"email","providers":["email"]}'::jsonb,
+            jsonb_build_object(
+                'full_name', 'Gestor Teste',
+                'role', 'manager',
+                'hospital_id', hospital_uuid::text,
+                'is_focal_point', false
+            ),
             now(),
             now(),
             '',
@@ -193,66 +212,90 @@ BEGIN
             '',
             ''
         )
-        RETURNING id INTO user_uuid;
-        
-        -- Criar perfil do gestor
-        INSERT INTO profiles (
-            id,
-            full_name,
-            role,
-            hospital_id,
-            consent_timestamp,
-            created_at
-        ) VALUES (
-            user_uuid,
-            'Gestor Teste',
-            'manager',
-            hospital_uuid,
-            now(),
-            now()
-        );
-        
-        RAISE NOTICE 'Usuário gestor criado: gestor@teste.com (senha: teste123)';
-        RAISE NOTICE 'User ID: %', user_uuid;
+        RETURNING id INTO gestor_uuid;
     ELSE
-        RAISE NOTICE 'Usuário gestor já existe: gestor@teste.com';
+        UPDATE auth.users
+           SET encrypted_password = crypt('teste123', gen_salt('bf')),
+               email_confirmed_at = COALESCE(email_confirmed_at, now()),
+               raw_app_meta_data = '{"provider":"email","providers":["email"]}'::jsonb,
+               raw_user_meta_data = jsonb_build_object(
+                   'full_name', 'Gestor Teste',
+                   'role', 'manager',
+                   'hospital_id', hospital_uuid::text,
+                   'is_focal_point', false
+               ),
+               updated_at = now(),
+               deleted_at = NULL
+         WHERE id = gestor_uuid;
     END IF;
+
+    INSERT INTO auth.identities (
+        provider_id,
+        user_id,
+        identity_data,
+        provider,
+        last_sign_in_at,
+        created_at,
+        updated_at
+    ) VALUES (
+        gestor_uuid::text,
+        gestor_uuid,
+        jsonb_build_object(
+            'sub', gestor_uuid::text,
+            'email', 'gestor@teste.com',
+            'email_verified', true,
+            'phone_verified', false
+        ),
+        'email',
+        now(),
+        now(),
+        now()
+    )
+    ON CONFLICT (provider_id, provider) DO UPDATE
+       SET user_id = EXCLUDED.user_id,
+           identity_data = EXCLUDED.identity_data,
+           updated_at = now();
+
+    INSERT INTO public.profiles (
+        id,
+        hospital_id,
+        full_name,
+        role,
+        is_focal_point,
+        consent_timestamp,
+        created_at,
+        deleted_at
+    ) VALUES (
+        gestor_uuid,
+        hospital_uuid,
+        'Gestor Teste',
+        'manager',
+        false,
+        now(),
+        now(),
+        NULL
+    )
+    ON CONFLICT (id) DO UPDATE
+       SET hospital_id = EXCLUDED.hospital_id,
+           full_name = EXCLUDED.full_name,
+           role = EXCLUDED.role,
+           is_focal_point = EXCLUDED.is_focal_point,
+           consent_timestamp = COALESCE(public.profiles.consent_timestamp, EXCLUDED.consent_timestamp),
+           deleted_at = NULL;
+
+    RAISE NOTICE 'Usuário gestor pronto: gestor@teste.com (senha: teste123), ID: %', gestor_uuid;
 END $$;
 
--- ============================================================================
--- 4. Verificar Usuários Criados
--- ============================================================================
-
-SELECT 
+SELECT
     u.id,
     u.email,
     p.role,
-    h.name as hospital_name,
+    h.name AS hospital_name,
     u.email_confirmed_at,
     p.consent_timestamp,
     u.created_at
 FROM auth.users u
-LEFT JOIN profiles p ON u.id = p.id
-LEFT JOIN hospitals h ON p.hospital_id = h.id
+LEFT JOIN public.profiles p ON u.id = p.id
+LEFT JOIN public.hospitals h ON p.hospital_id = h.id
 WHERE u.email IN ('medico@teste.com', 'gestor@teste.com')
 ORDER BY u.email;
-
--- ============================================================================
--- CREDENCIAIS DE TESTE
--- ============================================================================
-
-/*
-MÉDICO:
-  Email: medico@teste.com
-  Senha: teste123
-  Role: medico
-  
-GESTOR:
-  Email: gestor@teste.com
-  Senha: teste123
-  Role: gestor
-  
-HOSPITAL:
-  Nome: Hospital Teste
-  CNPJ: 12.345.678/0001-90
-*/
