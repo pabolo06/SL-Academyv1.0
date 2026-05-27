@@ -13,7 +13,7 @@ RETURNS TABLE (
     hospital_id UUID,
     created_at TIMESTAMP WITH TIME ZONE,
     deleted_at TIMESTAMP WITH TIME ZONE
-) AS $
+) AS $$
 BEGIN
     RETURN QUERY
     SELECT 
@@ -27,7 +27,7 @@ BEGIN
     WHERE t.hospital_id = p_hospital_id
     AND t.deleted_at IS NULL;
 END;
-$ LANGUAGE plpgsql SECURITY DEFINER;
+$$ LANGUAGE plpgsql SECURITY DEFINER;
 
 -- ============================================================================
 -- HELPER FUNCTION: Get indicators for a specific hospital
@@ -43,7 +43,7 @@ RETURNS TABLE (
     reference_date DATE,
     created_at TIMESTAMP WITH TIME ZONE,
     deleted_at TIMESTAMP WITH TIME ZONE
-) AS $
+) AS $$
 BEGIN
     RETURN QUERY
     SELECT 
@@ -59,7 +59,7 @@ BEGIN
     WHERE i.hospital_id = p_hospital_id
     AND i.deleted_at IS NULL;
 END;
-$ LANGUAGE plpgsql SECURITY DEFINER;
+$$ LANGUAGE plpgsql SECURITY DEFINER;
 
 -- ============================================================================
 -- COMMENTS

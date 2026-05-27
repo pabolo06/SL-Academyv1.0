@@ -31,6 +31,8 @@ END;
 
 -- ── 4. Remover coluna antiga e renomear nova ──────────────────────────────────
 
+DROP POLICY IF EXISTS "Requester can withdraw pending requests" ON shift_swap_requests;
+
 ALTER TABLE shift_swap_requests DROP COLUMN status;
 ALTER TABLE shift_swap_requests RENAME COLUMN status_new TO status;
 ALTER TABLE shift_swap_requests ALTER COLUMN status SET NOT NULL;

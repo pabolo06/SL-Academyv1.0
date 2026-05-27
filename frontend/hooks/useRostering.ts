@@ -38,14 +38,19 @@ export function useRostering() {
   const createSwapRequest = async (slotId: string, targetDoctorId: string, reason?: string) => {
     setLoading(true); setError(null);
     try {
-      const res = await fetch(`${API_URL}/api/rostering/swaps`, {
+      const res = await fetch(`${API_URL}/api/shift-swap/request`, {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ slot_id: slotId, target_doctor_id: targetDoctorId, reason }),
+        body: JSON.stringify({ slot_id: slotId, target_id: targetDoctorId, reason }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return await res.json() as {swap_request_id: string, status: string, message: string};
+      const data = await res.json() as { id: string; status: string };
+      return {
+        swap_request_id: data.id,
+        status: data.status,
+        message: 'Swap request created. Awaiting manager approval.',
+      };
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : 'Erro');
       return null;
@@ -55,7 +60,13 @@ export function useRostering() {
   const getSwapRequests = async (status?: string) => {
     setLoading(true); setError(null);
     try {
-      const url = `${API_URL}/api/rostering/swaps${status && status !== 'all' ? `?status=${status}` : ''}`;
+      const statusMap: Record<string, string> = {
+        pending: 'PENDING_MANAGER',
+        approved: 'APPROVED_MANUAL',
+        rejected: 'REJECTED',
+      };
+      const apiStatus = status ? statusMap[status] ?? status : undefined;
+      const url = `${API_URL}/api/rostering/swaps${apiStatus && apiStatus !== 'all' ? `?status=${apiStatus}` : ''}`;
       const res = await fetch(url, { credentials: 'include' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return await res.json() as Array<{id: string, status: string, reason?: string, created_at: string, target_id: string, slot_id: string}>;

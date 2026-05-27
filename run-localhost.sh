@@ -27,10 +27,20 @@ echo -e "${YELLOW}[1/4] Configurando Backend (FastAPI)...${NC}"
 
 cd "$BACKEND_DIR"
 
+# Detectar executável do Python
+if command -v python3 &> /dev/null; then
+    PYTHON_CMD="python3"
+elif command -v python &> /dev/null; then
+    PYTHON_CMD="python"
+else
+    echo -e "${RED}   ✗ Python não encontrado. Por favor, instale Python 3.9+${NC}"
+    exit 1
+fi
+
 # Ativar virtual environment
 if [ ! -d ".venv" ]; then
     echo -e "${YELLOW}   Criando virtual environment...${NC}"
-    python -m venv .venv
+    $PYTHON_CMD -m venv .venv
 fi
 
 # Detectar SO para ativar venv corretamente
@@ -45,6 +55,7 @@ echo -e "${GREEN}   ✓ Virtual environment ativado${NC}"
 # Instalar dependências
 if [ ! -f ".dependencies-installed" ]; then
     echo -e "${YELLOW}   Instalando dependências Python...${NC}"
+    export PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1
     pip install -r requirements.txt --quiet
     touch .dependencies-installed
     echo -e "${GREEN}   ✓ Dependências instaladas${NC}"

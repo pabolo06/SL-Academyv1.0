@@ -2,22 +2,28 @@ import { Indicator, OccupationalAlert, MicroLearningTask, WatcherAlert } from '@
 import { fetchApi } from './client';
 
 export const indicatorApi = {
-  getAll: (category?: string, startDate?: string, endDate?: string) => {
+  getAll: (
+    category?: string,
+    startDate?: string,
+    endDate?: string,
+    options: RequestInit = {}
+  ) => {
     const params = new URLSearchParams();
     if (category) params.append('category', category);
     if (startDate) params.append('startDate', startDate);
     if (endDate) params.append('endDate', endDate);
     const queryStr = params.toString() ? `?${params.toString()}` : '';
-    return fetchApi<Indicator[]>(`/api/indicators${queryStr}`);
+    return fetchApi<Indicator[]>(`/api/indicators${queryStr}`, options);
   },
   import: (data: any) =>
     fetchApi<any>('/api/indicators/import', { method: 'POST', body: JSON.stringify(data) }),
 };
 
 export const occupationalApi = {
-  getAlerts: (acknowledged = false) =>
+  getAlerts: (acknowledged = false, options: RequestInit = {}) =>
     fetchApi<{ alerts: OccupationalAlert[]; count: number }>(
-      `/api/occupational/alerts?acknowledged=${acknowledged}`
+      `/api/occupational/alerts?acknowledged=${acknowledged}`,
+      options
     ),
   acknowledgeAlert: (alertId: string) =>
     fetchApi<{ status: string; alert_id: string }>(

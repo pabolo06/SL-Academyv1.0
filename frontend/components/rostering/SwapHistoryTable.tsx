@@ -7,16 +7,20 @@ interface SwapRequest { id: string; status: string; reason?: string; created_at:
 
 const STATUS_LABELS: Record<string, { label: string; className: string }> = {
   pending: { label: 'Pendente', className: 'bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-400' },
+  PENDING_MANAGER: { label: 'Pendente', className: 'bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-400' },
+  PENDING_PEER: { label: 'Pendente', className: 'bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-400' },
   approved: { label: 'Aprovado', className: 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400' },
+  APPROVED_MANUAL: { label: 'Aprovado', className: 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400' },
+  APPROVED_AUTO: { label: 'Aprovado', className: 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400' },
   rejected: { label: 'Rejeitado', className: 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400' },
+  REJECTED: { label: 'Rejeitado', className: 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400' },
+  CANCELLED: { label: 'Cancelado', className: 'bg-gray-100 text-gray-600 dark:bg-white/10 dark:text-gray-300' },
 };
 
 const FILTERS = ['all', 'pending', 'approved', 'rejected'] as const;
 type Filter = typeof FILTERS[number];
 
-interface SwapHistoryTableProps { doctorId?: string; }
-
-export function SwapHistoryTable({ doctorId: _doctorId }: SwapHistoryTableProps) {
+export function SwapHistoryTable() {
   const { getSwapRequests, loading, error } = useRostering();
   const [requests, setRequests] = useState<SwapRequest[]>([]);
   const [filter, setFilter] = useState<Filter>('all');

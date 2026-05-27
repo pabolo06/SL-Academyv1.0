@@ -13,6 +13,7 @@ export function Sidebar() {
   const pathname = usePathname();
   const { user } = useAuth();
   const isManager = user?.role === 'manager';
+  const homeHref = user ? (isManager ? '/manager/dashboard' : '/dashboard') : '/';
 
   const doctorNav = [
     { name: 'Área Clínica', href: '/dashboard', icon: LayoutDashboard },
@@ -42,7 +43,7 @@ export function Sidebar() {
 
       {/* Brand */}
       <div className="px-10 mb-8">
-        <Link href="/" className="flex items-center gap-3 group">
+        <Link href={homeHref} className="flex items-center gap-3 group">
           <div className="w-12 h-12 bg-[#041329] dark:bg-white rounded-2xl flex items-center justify-center shadow-[0_10px_20px_-5px_rgba(4,19,41,0.2)] dark:shadow-[0_0_20px_rgba(255,255,255,0.1)] group-hover:scale-105 transition-transform">
             <Stethoscope className="text-[#00dce5] dark:text-[#041329]" size={24} />
           </div>

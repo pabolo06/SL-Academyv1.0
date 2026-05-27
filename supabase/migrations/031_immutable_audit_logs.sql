@@ -32,6 +32,9 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
+ALTER FUNCTION public.prevent_audit_delete()
+  SET search_path = public, pg_catalog;
+
 CREATE TRIGGER audit_immutable_trigger
   BEFORE DELETE ON audit_logs_immutable
   FOR EACH ROW EXECUTE FUNCTION prevent_audit_delete();

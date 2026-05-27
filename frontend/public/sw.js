@@ -65,28 +65,11 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // API requests - network first, cache fallback
+  // API requests are authenticated and tenant-scoped. Do not store them in the
+  // generic Cache Storage; feature-specific offline data belongs in IndexedDB
+  // where the app can clear it on logout/user switch.
   if (url.pathname.startsWith('/api/')) {
-    // Only cache GET requests
-    if (request.method === 'GET') {
-      event.respondWith(
-        fetch(request)
-          .then((response) => {
-            // Clone response before caching
-            const responseClone = response.clone();
-
-            caches.open(DYNAMIC_CACHE).then((cache) => {
-              cache.put(request, responseClone);
-            });
-
-            return response;
-          })
-          .catch(() => {
-            // Return cached version if available
-            return caches.match(request);
-          })
-      );
-    }
+    event.respondWith(fetch(request));
     // Non-GET API requests are handled by the app layer (outbox)
     return;
   }

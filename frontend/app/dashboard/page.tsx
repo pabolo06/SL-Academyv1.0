@@ -163,25 +163,57 @@ export default function DashboardPage() {
 
   // Fetch plantões
   useEffect(() => {
-    if (user?.role === 'doctor') {
-      setShiftsLoading(true);
-      scheduleApi
-        .getMyShifts()
-        .then(setShifts)
-        .catch((err) => console.error('Erro ao carregar plantões:', err))
-        .finally(() => setShiftsLoading(false));
+    if (user?.role !== 'doctor') {
+      setShifts([]);
+      setShiftsLoading(false);
+      return;
     }
-  }, [user?.role]);
+
+    const controller = new AbortController();
+    let isActive = true;
+
+    setShiftsLoading(true);
+    scheduleApi
+      .getMyShifts({ signal: controller.signal })
+      .then((data) => {
+        if (isActive) setShifts(data);
+      })
+      .catch((err) => {
+        if ((err as { name?: string })?.name !== 'AbortError') {
+          console.error('Erro ao carregar plantões:', err);
+        }
+      })
+      .finally(() => {
+        if (isActive) setShiftsLoading(false);
+      });
+
+    return () => {
+      isActive = false;
+      controller.abort();
+    };
+  }, [user?.id, user?.role]);
 
   // Fetch stats for Dossiê
   useEffect(() => {
-    if (!user) return;
+    if (!user) {
+      setStats(null);
+      return;
+    }
+
+    const controller = new AbortController();
+    let isActive = true;
+
     const fetchStats = async () => {
       try {
-        const lessons = await lessonApi.getAll();
+        const lessons = await lessonApi.getAll({ signal: controller.signal });
+        if (!isActive || controller.signal.aborted) return;
+
         const attemptResults = await Promise.all(
-          lessons.map((l) => testAttemptApi.getByLesson(l.id).catch(() => [] as TestAttempt[]))
+          lessons.map((l) =>
+            testAttemptApi.getByLesson(l.id, { signal: controller.signal }).catch(() => [] as TestAttempt[])
+          )
         );
+        if (!isActive || controller.signal.aborted) return;
 
         const allAttempts = attemptResults.flat();
         const postTests = allAttempts.filter((a) => a.type === 'post');
@@ -198,11 +230,17 @@ export default function DashboardPage() {
         const hasPriority = pct === 100 || avgScore >= PRIORITY_THRESHOLD;
 
         setStats({ completed, total: lessons.length, pct, avgScore, hasPriority });
-      } catch {
+      } catch (err) {
+        if ((err as { name?: string })?.name === 'AbortError') return;
         // silently fail — dashboard degrades gracefully
       }
     };
     fetchStats();
+
+    return () => {
+      isActive = false;
+      controller.abort();
+    };
   }, [user]);
 
   const earnedBadges = useMemo(

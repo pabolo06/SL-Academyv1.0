@@ -155,13 +155,14 @@ const EMPTY_KPI: KpiData = {
 
 export default function ManagerDashboardPage() {
   const { user } = useAuthContext();
+  const userId = user?.id;
   const [kpi, setKpi] = useState<KpiData>(EMPTY_KPI);
   const [economyData, setEconomyData] = useState<EconomyPoint[]>([]);
   const [scatterData, setScatterData] = useState<ScatterPoint[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async (forceRefresh = false) => {
+  const load = useCallback(async (forceRefresh = false, signal?: AbortSignal) => {
     try {
       if (!forceRefresh) {
         const cachedKpi = cacheGet<KpiData>('mgr_kpi', TTL.INDICATORS);
@@ -178,11 +179,12 @@ export default function ManagerDashboardPage() {
 
       const [indicatorsResult, alertsUnackedResult, alertsAckedResult, tracksResult] =
         await Promise.allSettled([
-          indicatorApi.getAll(),
-          occupationalApi.getAlerts(false),
-          occupationalApi.getAlerts(true),
-          trackApi.getAll(),
+          indicatorApi.getAll(undefined, undefined, undefined, signal ? { signal } : {}),
+          occupationalApi.getAlerts(false, signal ? { signal } : {}),
+          occupationalApi.getAlerts(true, signal ? { signal } : {}),
+          trackApi.getAll(signal ? { signal } : {}),
         ]);
+      if (signal?.aborted) return;
 
       const indicators: Indicator[] = indicatorsResult.status === 'fulfilled' ? indicatorsResult.value : [];
       const unackedAlerts = alertsUnackedResult.status === 'fulfilled' ? alertsUnackedResult.value.alerts : [];
@@ -193,8 +195,24 @@ export default function ManagerDashboardPage() {
       let avgScore = 0;
       let attemptCount = 0;
       if (tracks.length > 0) {
-        const lessons = (await Promise.all(tracks.slice(0, 5).map((t) => lessonApi.getByTrack(t.id).catch(() => [])))).flat();
-        const attempts = (await Promise.all(lessons.slice(0, 20).map((l) => testAttemptApi.getByLesson(l.id).catch(() => [])))).flat();
+        const lessons = (
+          await Promise.all(
+            tracks
+              .slice(0, 5)
+              .map((t) => lessonApi.getByTrack(t.id, signal ? { signal } : {}).catch(() => []))
+          )
+        ).flat();
+        if (signal?.aborted) return;
+
+        const attempts = (
+          await Promise.all(
+            lessons
+              .slice(0, 20)
+              .map((l) => testAttemptApi.getByLesson(l.id, signal ? { signal } : {}).catch(() => []))
+          )
+        ).flat();
+        if (signal?.aborted) return;
+
         attemptCount = attempts.length;
         avgScore = attempts.length > 0 ? attempts.reduce((s, a) => s + a.score, 0) / attempts.length : 0;
       }
@@ -227,16 +245,23 @@ export default function ManagerDashboardPage() {
       cacheSet('mgr_kpi', newKpi);
       cacheSet('mgr_economy', newEcon);
       cacheSet('mgr_scatter', newScatter);
-    } catch (err: any) {
-      setError(err.message || 'Erro ao carregar dados');
+    } catch (err) {
+      if ((err as { name?: string })?.name === 'AbortError' || signal?.aborted) return;
+      const message = err instanceof Error ? err.message : 'Erro ao carregar dados';
+      setError(message);
     } finally {
-      setIsLoading(false);
+      if (!signal?.aborted) setIsLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    if (user) load();
-  }, [user?.id, load]);
+    if (!userId) return;
+
+    const controller = new AbortController();
+    load(false, controller.signal);
+
+    return () => controller.abort();
+  }, [userId, load]);
 
   // Realtime: re-fetch dashboard quando indicators/burnout_alerts/test_attempts mudarem
   useDashboardRealtime({

@@ -80,7 +80,7 @@ export default function RosteringPage() {
             )
           )}
           {activeTab === 'history' && (
-            <SwapHistoryTable doctorId={user.id} />
+            <SwapHistoryTable />
           )}
         </div>
       </div>

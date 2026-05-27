@@ -1,7 +1,7 @@
 'use client';
 
 import { createContext, useContext, useState, useEffect, useCallback, useRef, ReactNode } from 'react';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { UserProfile } from '@/types';
 import { logout as logoutUser } from '@/lib/auth';
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
@@ -24,6 +24,27 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 /** Retry delays: 500 ms, 1 s, 2 s */
 const RETRY_DELAYS = [500, 1000, 2000];
+const SESSION_PRESENCE_COOKIE = 'sl_session_presence';
+const AUTH_OPTIONAL_ROUTES = [
+  '/',
+  '/login',
+  '/login-gestor',
+  '/privacy',
+  '/terms',
+  '/auth/accept-invite',
+];
+
+function isAuthOptionalRoute(pathname: string | null): boolean {
+  if (!pathname) return false;
+  return AUTH_OPTIONAL_ROUTES.some((route) => pathname === route || (route !== '/' && pathname.startsWith(`${route}/`)));
+}
+
+function hasSessionPresenceCookie(): boolean {
+  if (typeof document === 'undefined') return false;
+  return document.cookie
+    .split(';')
+    .some((cookie) => cookie.trim().startsWith(`${SESSION_PRESENCE_COOKIE}=`));
+}
 
 /**
  * Fetch user profile from the backend /api/me endpoint.
@@ -62,18 +83,19 @@ async function fetchMeFromBackend(retries = 3): Promise<UserProfile | null> {
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const router = useRouter();
+  const pathname = usePathname();
   const [user, setUser] = useState<UserProfile | null>(null);
   const [initializing, setInitializing] = useState(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const initializedRef = useRef(false);
 
-  const markInitialized = () => {
+  const markInitialized = useCallback(() => {
     if (!initializedRef.current) {
       initializedRef.current = true;
       setInitializing(false);
     }
-  };
+  }, []);
 
   /** Re-fetch user from backend and sync state. */
   const refresh = useCallback(async () => {
@@ -91,6 +113,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!isSupabaseConfigured()) {
       setInitializing(false);
+      return;
+    }
+
+    // Public pages should not emit a normal 401 just to discover that no one
+    // is logged in. If the lightweight presence cookie exists, still hydrate
+    // the session so logged-in users can navigate from public pages smoothly.
+    if (isAuthOptionalRoute(pathname) && !hasSessionPresenceCookie()) {
+      setUser(null);
+      markInitialized();
       return;
     }
 
@@ -125,16 +156,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     });
 
     return () => subscription.unsubscribe();
-  }, []);
+  }, [markInitialized, pathname]);
 
   const logout = async () => {
+    const wasManager = user?.role === 'manager';
+    const secure = window.location.protocol === 'https:' ? '; secure' : '';
+    setUser(null);
+    setLoading(true);
+    document.cookie = `sl_session_presence=; path=/; max-age=0; samesite=lax${secure}`;
+
     try {
-      const wasManager = user?.role === 'manager';
       await logoutUser();
       setUser(null);
       router.push(wasManager ? '/login-gestor' : '/login');
     } catch {
       setError('Failed to logout');
+    } finally {
+      setLoading(false);
     }
   };
 

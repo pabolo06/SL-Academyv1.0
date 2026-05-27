@@ -100,7 +100,7 @@ export default function ShiftSwapPage() {
     setSlotsError(null);
     try {
       const data = await scheduleApi.getMyShifts();
-      const future = data.filter((s) => s.slot_date >= today);
+      const future = data.filter((s) => s.slot_date > today);
       setSlots(future);
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : 'Erro ao carregar plantões';

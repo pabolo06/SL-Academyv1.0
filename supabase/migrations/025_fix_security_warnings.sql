@@ -19,9 +19,6 @@ ALTER FUNCTION public.user_role()
 ALTER FUNCTION public.is_manager()
   SET search_path = public, pg_catalog;
 
-ALTER FUNCTION public.prevent_audit_delete()
-  SET search_path = public, pg_catalog;
-
 ALTER FUNCTION public.approve_shift_swap_atomic(uuid, uuid, uuid)
   SET search_path = public, pg_catalog;
 

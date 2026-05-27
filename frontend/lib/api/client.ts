@@ -98,6 +98,7 @@ export async function fetchApi<T>(
     }
     return response.json();
   } catch (error: any) {
+    if (error?.name === 'AbortError') throw error;
     if (error instanceof ApiError) throw error;
     const message = error.message || 'Request failed';
     if (process.env.NODE_ENV !== 'production') {

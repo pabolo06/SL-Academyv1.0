@@ -14,5 +14,6 @@ export const scheduleApi = {
     fetchApi<void>(`/api/schedule/slots/${slotId}`, { method: 'DELETE' }),
   publishSchedule: (scheduleId: string) =>
     fetchApi<Schedule>(`/api/schedule/${scheduleId}/publish`, { method: 'PATCH' }),
-  getMyShifts: () => fetchApi<ScheduleSlot[]>('/api/schedule/my-shifts'),
+  getMyShifts: (options: RequestInit = {}) =>
+    fetchApi<ScheduleSlot[]>('/api/schedule/my-shifts', options),
 };
