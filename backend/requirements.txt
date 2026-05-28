@@ -38,7 +38,7 @@ scrapling==0.2.9
 
 # Monitoring & Alerting
 sentry-sdk[fastapi]==2.19.2
-aiohttp==3.11.11
+aiohttp==3.13.5
 psutil==6.1.1
 
 # Testing
