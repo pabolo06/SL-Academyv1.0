@@ -21,21 +21,55 @@ export default function AcceptInvitePage() {
             return;
         }
 
-        // Supabase puts auth tokens in the URL hash after invite verification
+        const pathname = window.location.pathname;
+
+        // RF-03: Prioriza query params (formato novo gerado pelo backend — Sprint 2)
+        // URL esperada: /auth/accept-invite?token=TOKEN&type=invite|recovery
+        const searchParams = new URLSearchParams(window.location.search);
+        const qToken = searchParams.get('token');
+        const qType = searchParams.get('type');
+
+        if (qToken && (qType === 'invite' || qType === 'recovery')) {
+            supabase.auth.verifyOtp({ token_hash: qToken, type: qType })
+                .then(async ({ data, error }) => {
+                    if (error || !data.session) {
+                        setErrorMsg('Link inválido ou expirado. Solicite um novo convite ao gestor.');
+                        setStage('error');
+                        return;
+                    }
+                    await supabase.auth.setSession(data.session);
+                    setEmail(data.session.user?.email ?? '');
+                    // Remove token e type da URL sem recarregar a página
+                    window.history.replaceState(null, '', pathname);
+                    setStage('form');
+                })
+                .catch(() => {
+                    setErrorMsg('Link inválido ou expirado. Solicite um novo convite ao gestor.');
+                    setStage('error');
+                });
+            return;
+        }
+
+        // RF-04: Fallback retrocompatível — links antigos com tokens no hash fragment
+        // URL esperada: /auth/accept-invite#access_token=AT&refresh_token=RT&type=signup|invite|recovery
         const hash = window.location.hash.startsWith('#') ? window.location.hash.slice(1) : '';
-        const params = new URLSearchParams(hash);
-        const access_token = params.get('access_token');
-        const refresh_token = params.get('refresh_token');
-        const type = params.get('type');
-        const hashError = params.get('error_description') || params.get('error');
+        const hashParams = new URLSearchParams(hash);
+        const access_token = hashParams.get('access_token');
+        const refresh_token = hashParams.get('refresh_token');
+        const hashType = hashParams.get('type');
+        const hashError = hashParams.get('error_description') || hashParams.get('error');
 
         if (hashError) {
-            setErrorMsg(decodeURIComponent(hashError.replace(/\+/g, ' ')));
+            setErrorMsg('Link inválido ou expirado. Solicite um novo convite ao gestor.');
             setStage('error');
             return;
         }
 
-        if (!access_token || !refresh_token || (type !== 'invite' && type !== 'recovery' && type !== 'signup')) {
+        if (
+            !access_token ||
+            !refresh_token ||
+            (hashType !== 'invite' && hashType !== 'recovery' && hashType !== 'signup')
+        ) {
             setErrorMsg('Link inválido ou expirado. Solicite um novo convite ao gestor.');
             setStage('error');
             return;
@@ -44,17 +78,17 @@ export default function AcceptInvitePage() {
         supabase.auth.setSession({ access_token, refresh_token })
             .then(({ data, error }) => {
                 if (error || !data.user) {
-                    setErrorMsg(error?.message || 'Não foi possível validar o convite');
+                    setErrorMsg('Link inválido ou expirado. Solicite um novo convite ao gestor.');
                     setStage('error');
                     return;
                 }
-                setEmail(data.user.email || '');
+                setEmail(data.user.email ?? '');
+                // Remove hash da URL sem recarregar a página
+                window.history.replaceState(null, '', pathname);
                 setStage('form');
-                // Clean hash from URL
-                window.history.replaceState(null, '', window.location.pathname);
             })
-            .catch((err) => {
-                setErrorMsg(err?.message || 'Erro ao processar o convite');
+            .catch(() => {
+                setErrorMsg('Link inválido ou expirado. Solicite um novo convite ao gestor.');
                 setStage('error');
             });
     }, []);

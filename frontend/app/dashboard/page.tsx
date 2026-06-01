@@ -16,7 +16,8 @@ import { DossieCard } from '@/components/DossieCard';
 
 // ── Constants ──────────────────────────────────────────────────────────────────
 
-const PRIORITY_THRESHOLD = 70; // mirrors settings.scoring_pass_threshold
+const PRIORITY_THRESHOLD = 70;    // mirrors settings.scoring_pass_threshold
+const COMPLETION_THRESHOLD = 100; // mirrors backend check_elite_status limiar
 
 // ── Badge definitions (milestone-based, no dependency on track names) ─────────
 
@@ -140,7 +141,7 @@ function PriorityBanner({ hasPriority }: { hasPriority: boolean }) {
         <p className="text-xs font-semibold text-[#b9c7e4] leading-relaxed">
           {hasPriority
             ? 'Você possui prioridade de escolha de plantões. Suas trocas de turno são auto-aprovadas.'
-            : `Complete ${PRIORITY_THRESHOLD}%+ dos treinamentos ou supere nota ${PRIORITY_THRESHOLD} para ativar a prioridade de escala.`
+            : `Complete ${COMPLETION_THRESHOLD}% dos treinamentos E supere nota ${PRIORITY_THRESHOLD} para ativar a prioridade de escala.`
           }
         </p>
       </div>
@@ -227,7 +228,7 @@ export default function DashboardPage() {
             : 0;
 
         const pct = lessons.length > 0 ? Math.round((completed / lessons.length) * 100) : 0;
-        const hasPriority = pct === 100 || avgScore >= PRIORITY_THRESHOLD;
+        const hasPriority = pct >= COMPLETION_THRESHOLD && avgScore >= PRIORITY_THRESHOLD;
 
         setStats({ completed, total: lessons.length, pct, avgScore, hasPriority });
       } catch (err) {
@@ -253,6 +254,17 @@ export default function DashboardPage() {
       <div className="max-w-7xl mx-auto space-y-10 pb-24">
         {/* S5.4 — Elite Performance Dossier */}
         <DossieCard />
+
+        {/* RF-05 — CTA Continuar Trilha */}
+        <div className="flex">
+          <Link
+            href="/tracks"
+            className="bg-[#00dce5] text-[#041329] font-black text-sm uppercase tracking-widest rounded-xl px-8 py-3 hover:bg-[#0cc2c9] transition inline-flex items-center gap-2 w-full justify-center md:w-auto"
+          >
+            CONTINUAR TRILHA
+            <ChevronRight size={16} />
+          </Link>
+        </div>
 
         {/* Welcome Panel */}
         <motion.div

@@ -466,7 +466,7 @@ def check_elite_status(
         else:
             completion_pct = 0.0
 
-        is_elite = avg_score >= 70.0 and completion_pct >= 80.0
+        is_elite = avg_score >= 70.0 and completion_pct >= 100.0
 
         logger.info(
             f"Elite check doctor={doctor_id}: avg_score={avg_score:.1f}, "
