@@ -14,9 +14,9 @@ import MobileDrawer from './MobileDrawer';
 import { SystemHealthBanner } from './SystemHealthBanner';
 import { useAuth } from '@/lib/hooks/useAuth';
 import {
-  LayoutDashboard, BookOpen, Calendar, HelpCircle, Stethoscope,
-  Settings, MessageSquare, ArrowLeftRight, Activity,
-  Rss, Users, LogOut,
+  LayoutDashboard, BookOpen, Calendar, HelpCircle,
+  Settings, MessageSquare, ArrowLeftRight,
+  Users, LogOut,
 } from 'lucide-react';
 
 interface DashboardLayoutProps {
@@ -34,7 +34,6 @@ export function DashboardLayout({ children, requiredRole }: DashboardLayoutProps
     { icon: <Calendar size={18} />, label: 'Meus Plantões', href: '/shifts' },
     { icon: <ArrowLeftRight size={18} />, label: 'Troca de Plantão', href: '/shifts/swap' },
     { icon: <HelpCircle size={18} />, label: 'Minhas Dúvidas', href: '/doubts' },
-    { icon: <Stethoscope size={18} />, label: 'Suporte Clínico', href: '/cdss' },
     { divider: true },
     { icon: <LogOut size={18} />, label: 'Sair', onClick: logout },
   ];
@@ -46,8 +45,6 @@ export function DashboardLayout({ children, requiredRole }: DashboardLayoutProps
     { icon: <Calendar size={18} />, label: 'Escala de Plantões', href: '/manager/schedule' },
     { icon: <ArrowLeftRight size={18} />, label: 'Trocas de Plantão', href: '/manager/shift-swaps' },
     { icon: <ArrowLeftRight size={18} />, label: 'Rostering IA', href: '/manager/rostering' },
-    { icon: <Activity size={18} />, label: 'Saúde Ocupacional', href: '/manager/occupational' },
-    { icon: <Rss size={18} />, label: 'Monitor de Diretrizes', href: '/manager/watcher' },
     { icon: <Users size={18} />, label: 'Utilizadores', href: '/manager/users' },
     { divider: true },
     { icon: <LogOut size={18} />, label: 'Sair', onClick: logout },
@@ -74,8 +71,7 @@ export function DashboardLayout({ children, requiredRole }: DashboardLayoutProps
         </div>
       </div>
 
-      {/* AI Assistant Button */}
-      <AIAssistantButton />
+      {user?.role === 'manager' && <AIAssistantButton />}
 
       {/* Mobile Navigation Drawer */}
       <MobileDrawer

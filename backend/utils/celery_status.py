@@ -10,8 +10,66 @@ from fastapi import HTTPException, status
 
 logger = logging.getLogger(__name__)
 
+_TASK_REGISTRY_PREFIX = "celery_task_owner:"
+_LOCAL_TASK_OWNERS: Dict[str, str] = {}
 
-def poll_task(task_id: str, owner_user_id: str) -> Dict[str, Any]:
+
+def register_task(task_id: str, owner_user_id: str, ttl_seconds: int = 3600) -> None:
+    """Register a queued task owner for status polling and unknown-task detection.
+
+    Redis is used when available so API processes share the same registry. The
+    in-memory fallback keeps local tests and development functional when Redis
+    is not configured.
+
+    Args:
+        task_id: Celery task identifier returned by ``delay``/``apply_async``.
+        owner_user_id: Authenticated user that queued the task.
+        ttl_seconds: Registry lifetime, aligned with Celery ``result_expires``.
+    """
+    _LOCAL_TASK_OWNERS[task_id] = owner_user_id
+
+    try:
+        from core.cache import get_sync_redis_client
+
+        redis_client = get_sync_redis_client()
+        if redis_client is not None:
+            redis_client.setex(
+                f"{_TASK_REGISTRY_PREFIX}{task_id}",
+                ttl_seconds,
+                owner_user_id,
+            )
+    except Exception as exc:
+        logger.debug(
+            "task registry write skipped",
+            extra={"task_id": task_id, "error_type": type(exc).__name__},
+        )
+
+
+def _get_registered_owner(task_id: str) -> Optional[str]:
+    """Return the registered owner for a queued task, if known."""
+    try:
+        from core.cache import get_sync_redis_client
+
+        redis_client = get_sync_redis_client()
+        if redis_client is not None:
+            owner = redis_client.get(f"{_TASK_REGISTRY_PREFIX}{task_id}")
+            if owner:
+                return str(owner)
+    except Exception as exc:
+        logger.debug(
+            "task registry read skipped",
+            extra={"task_id": task_id, "error_type": type(exc).__name__},
+        )
+
+    return _LOCAL_TASK_OWNERS.get(task_id)
+
+
+def poll_task(
+    task_id: str,
+    owner_user_id: str,
+    *,
+    require_registered: bool = False,
+) -> Dict[str, Any]:
     """
     Poll the status of a Celery background task and return a consistent shape.
 
@@ -36,7 +94,24 @@ def poll_task(task_id: str, owner_user_id: str) -> Dict[str, Any]:
     from core.celery_app import celery_app
 
     try:
+        registered_owner = _get_registered_owner(task_id)
+        if registered_owner and registered_owner != owner_user_id:
+            logger.warning(
+                f"Ownership mismatch for task {task_id}: "
+                f"owner={owner_user_id}, registered_owner={registered_owner}"
+            )
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access denied: task belongs to another user.",
+            )
+
         result = AsyncResult(task_id, app=celery_app)
+
+        if require_registered and not registered_owner and result.status == "PENDING":
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Task not found",
+            )
 
         response: Dict[str, Any] = {
             "task_id": task_id,

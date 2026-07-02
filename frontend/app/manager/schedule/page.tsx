@@ -112,8 +112,8 @@ export default function SchedulePage() {
       setIsDirty(false);
       setSuccessMsg('Escala publicada. Médicos já podem visualizar os plantões.');
       setTimeout(() => setSuccessMsg(null), 6000);
-    } catch (err: any) {
-      setError(err.message || 'Erro ao publicar escala');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Erro ao publicar escala');
     } finally {
       setIsPublishing(false);
     }

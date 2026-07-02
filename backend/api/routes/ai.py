@@ -7,15 +7,15 @@ import logging
 from typing import Any, List, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from supabase import Client
 
 from core.database import get_db
-from models.ai import AssistantRequest, AssistantResponse, ChatMessage
-from services.ai_service import ai_service
+from middleware.auth import require_role
+from models.ai import AssistantRequest
+from utils.celery_status import register_task
 from utils.rate_limiter import check_ai_request_rate_limit
-from utils.session import get_current_user
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +57,7 @@ class TaskStatusResponse(BaseModel):
 async def generate_recommendations(
     request_data: RecommendationRequest,
     _rate_limit: None = Depends(check_ai_request_rate_limit),
-    current_user: dict = Depends(get_current_user),
+    current_user: dict = Depends(require_role("manager")),
     db: Client = Depends(get_db),
 ):
     """
@@ -130,6 +130,7 @@ async def generate_recommendations(
             lesson["title"],
             available_lessons,
         )
+        register_task(task.id, current_user["user_id"])
 
         logger.info(
             f"Queued recommendation task {task.id} for lesson {request_data.lesson_id} "
@@ -154,7 +155,7 @@ async def generate_recommendations(
 
 @router.post("/assistant", status_code=status.HTTP_202_ACCEPTED)
 async def chat_with_assistant(
-    request_data: AssistantRequest, current_user: dict = Depends(get_current_user)
+    request_data: AssistantRequest, current_user: dict = Depends(require_role("manager"))
 ):
     """
     Queue AI assistant chat for background processing (async, 202 Accepted).
@@ -162,22 +163,14 @@ async def chat_with_assistant(
     - **messages**: Chat history with user messages
     - **context**: Optional hospital/domain context
 
-    Available for: doctor and manager roles
+    Available for: manager role.
 
-    Doctor assistant: Medical education, lessons, clinical concepts
-    Manager assistant: Team organization, performance analysis, training management
+    Manager assistant: team organization, performance analysis, training management
 
     Returns task_id for polling via GET /api/ai/task/{task_id}.
     """
     try:
-        # Get user role from session
         user_role = current_user.get("role")
-
-        if user_role not in ["doctor", "manager"]:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Only doctors and managers can use the assistant",
-            )
 
         # Validate at least one message
         if not request_data.messages:
@@ -198,6 +191,7 @@ async def chat_with_assistant(
             user_role,
             request_data.context,
         )
+        register_task(task.id, current_user["user_id"])
 
         logger.info(
             f"Queued assistant chat task {task.id} for {user_role} ({current_user['email']})"
@@ -222,7 +216,7 @@ async def chat_with_assistant(
 @router.get("/task/{task_id}", response_model=TaskStatusResponse)
 async def get_task_status(
     task_id: str,
-    current_user: dict = Depends(get_current_user),
+    current_user: dict = Depends(require_role("manager")),
 ):
     """
     Poll the status of a background AI task (recommendations, assistant, etc).

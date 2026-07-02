@@ -4,7 +4,7 @@ Endpoints for triggering guideline checks and managing clinical alerts.
 
 Endpoints:
   POST /api/watcher/check               — trigger a check for a track (manager only)
-  GET  /api/watcher/alerts              — list clinical alerts (manager: all; doctor: read-only)
+  GET  /api/watcher/alerts              — list clinical alerts (manager only)
   PATCH /api/watcher/alerts/{id}/read   — mark alert as read (manager only)
   DELETE /api/watcher/alerts/{id}       — dismiss/delete alert (manager only)
 """
@@ -21,7 +21,6 @@ from supabase import Client
 from core.database import get_db
 from middleware.auth import require_role
 from services.scrapling_watcher import scrapling_watcher
-from utils.session import get_current_user
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/watcher", tags=["watcher"])
@@ -95,12 +94,12 @@ async def list_alerts(
     source: Optional[str] = Query(None),
     severity: Optional[str] = Query(None),
     unread_only: bool = Query(False),
-    current_user: dict = Depends(get_current_user),
+    current_user: dict = Depends(require_role("manager")),
     db: Client = Depends(get_db),
 ):
     """
     List clinical alerts for the current hospital.
-    Both doctors and managers can read alerts.
+    Manager-only.
     Optional filters: track_id, source, severity, unread_only.
     """
     query = db.table("clinical_alerts").select("*").eq("hospital_id", current_user["hospital_id"])

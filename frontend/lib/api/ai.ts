@@ -1,24 +1,38 @@
-import { RecommendationRequest, RecommendationResponse, AssistantRequest, AssistantResponse, RosteringChatMessage, RosteringChatResponse, CdssResponse } from '@/types';
+import {
+  RecommendationRequest,
+  RecommendationResponse,
+  AssistantRequest,
+  AiTaskAccepted,
+  AiTaskStatus,
+  RosteringChatMessage,
+  RosteringChatResponse,
+  CdssTaskAccepted,
+  CdssTaskStatus,
+} from '@/types';
 import { fetchApi } from './client';
 
 export const aiApi = {
   getRecommendations: (data: RecommendationRequest) =>
-    fetchApi<RecommendationResponse>('/api/generate-recommendations', {
+    fetchApi<RecommendationResponse>('/api/ai/generate-recommendations', {
       method: 'POST',
       body: JSON.stringify(data),
     }),
   sendMessage: (data: AssistantRequest) =>
-    fetchApi<AssistantResponse>('/api/ai/assistant', { method: 'POST', body: JSON.stringify(data) }),
+    fetchApi<AiTaskAccepted>('/api/ai/assistant', { method: 'POST', body: JSON.stringify(data) }),
+  getTask: (taskId: string) =>
+    fetchApi<AiTaskStatus>(`/api/ai/task/${taskId}`),
 };
 
 export const cdssApi = {
   ask: (question: string, chatHistory: RosteringChatMessage[] = []) =>
-    fetchApi<CdssResponse>('/api/cdss/ask', {
+    fetchApi<CdssTaskAccepted>('/api/cdss/ask', {
       method: 'POST',
       body: JSON.stringify({ question, top_k: 5, chat_history: chatHistory }),
     }),
+  getTask: (taskId: string) =>
+    fetchApi<CdssTaskStatus>(`/api/cdss/tasks/${taskId}`),
   embedAll: () =>
-    fetchApi<{ embedded: number; errors: number }>('/api/cdss/embed-all', { method: 'POST' }),
+    fetchApi<CdssTaskAccepted>('/api/cdss/embed-all', { method: 'POST' }),
 };
 
 export const rosteringApi = {

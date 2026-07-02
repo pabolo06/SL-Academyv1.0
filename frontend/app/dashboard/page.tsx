@@ -4,11 +4,11 @@ import { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
 import { DashboardLayout } from '@/components/DashboardLayout';
 import { useAuth } from '@/lib/hooks/useAuth';
-import { scheduleApi, lessonApi, testAttemptApi, trackApi } from '@/lib/api';
+import { scheduleApi, lessonApi, testAttemptApi } from '@/lib/api';
 import { ScheduleSlot, TestAttempt } from '@/types';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-  User, Activity, Star, BookOpen, MessageSquare, Calendar,
+  User, Star, BookOpen, MessageSquare, Calendar,
   ChevronRight, Clock, MapPin, Award, Zap, Lock, Shield,
   CheckCircle, TrendingUp,
 } from 'lucide-react';

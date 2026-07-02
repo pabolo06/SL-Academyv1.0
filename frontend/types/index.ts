@@ -197,7 +197,7 @@ export interface IndicatorImportRow {
 export interface IndicatorImportError {
   row: number;
   error: string;
-  data?: Record<string, any>;
+  data?: Record<string, unknown>;
 }
 
 export interface IndicatorImportResult {
@@ -223,6 +223,21 @@ export interface AssistantResponse {
   timestamp: string;
 }
 
+export type AsyncTaskStatus = 'PENDING' | 'PROCESSING' | 'SUCCESS' | 'FAILURE' | 'RETRY';
+
+export interface AiTaskAccepted {
+  task_id: string;
+  status: 'PENDING';
+  message?: string;
+}
+
+export interface AiTaskStatus {
+  task_id: string;
+  status: AsyncTaskStatus;
+  result?: AssistantResponse | null;
+  error?: string | null;
+}
+
 // AI Recommendation Types
 export interface RecommendationRequest {
   lesson_id: string;
@@ -244,7 +259,7 @@ export interface RecommendationResponse {
 export interface ApiError {
   message: string;
   status_code: number;
-  details?: any;
+  details?: unknown;
 }
 
 export interface ApiResponse<T> {
@@ -293,7 +308,7 @@ export interface MicroLearningTask {
 }
 
 // Watcher / Clinical Alert Types
-export type AlertSeverity = 'high' | 'medium' | 'low' | 'info';
+export type AlertSeverity = 'info' | 'warning' | 'critical';
 
 export interface WatcherAlert {
   id: string;
@@ -367,6 +382,19 @@ export interface CdssResponse {
   citations: CdssCitation[];
   confidence: CdssConfidence;
   sources_found: number;
+}
+
+export interface CdssTaskAccepted {
+  task_id: string;
+  status: 'PENDING';
+  message: string;
+}
+
+export interface CdssTaskStatus {
+  task_id: string;
+  status: AsyncTaskStatus;
+  result: CdssResponse | null;
+  error?: string | null;
 }
 
 // User Management Types

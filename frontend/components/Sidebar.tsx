@@ -5,7 +5,7 @@ import { usePathname } from 'next/navigation';
 import {
   LayoutDashboard, BookOpen, Calendar, HelpCircle,
   Settings, MessageSquare, ArrowLeftRight,
-  Activity, Rss, Users, Stethoscope
+  Users, Stethoscope
 } from 'lucide-react';
 import { useAuth } from '@/lib/hooks/useAuth';
 
@@ -21,7 +21,6 @@ export function Sidebar() {
     { name: 'Escala Cirúrgica', href: '/shifts', icon: Calendar },
     { name: 'Troca de Plantão', href: '/shifts/swap', icon: ArrowLeftRight },
     { name: 'Minhas Dúvidas', href: '/doubts', icon: HelpCircle },
-    { name: 'Decisão CDSS', href: '/cdss', icon: Stethoscope },
   ];
 
   const managerNav = [
@@ -31,8 +30,6 @@ export function Sidebar() {
     { name: 'Escala Operacional', href: '/manager/schedule', icon: Calendar },
     { name: 'Trocas de Plantão', href: '/manager/shift-swaps', icon: ArrowLeftRight },
     { name: 'Rostering IA', href: '/manager/rostering', icon: ArrowLeftRight },
-    { name: 'Saúde Ocupacional', href: '/manager/occupational', icon: Activity },
-    { name: 'Monitor Clínico', href: '/manager/watcher', icon: Rss },
     { name: 'Usuários', href: '/manager/users', icon: Users },
   ];
 

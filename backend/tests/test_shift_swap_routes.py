@@ -1420,7 +1420,7 @@ class TestMyEliteStatus:
         assert data["auto_approval_active"] is True
 
     def test_ouro_rank(self):
-        """avg_score >= 70 AND completion >= 80 (but below Platina) → rank Ouro."""
+        """avg_score >= 70 AND completion >= 100 (but below Platina) → rank Ouro."""
         _override_user(MOCK_DOCTOR)
         _override_db()
 
@@ -1428,7 +1428,7 @@ class TestMyEliteStatus:
         with patches[0], patches[1]:
             with patch(
                 "api.routes.shift_swap.check_elite_status",
-                return_value=(True, 75.0, 85.0),
+                return_value=(True, 75.0, 100.0),
             ):
                 resp = client.get("/api/shift-swap/my-elite-status")
 
@@ -1436,6 +1436,7 @@ class TestMyEliteStatus:
         data = resp.json()
         assert data["rank"] == "Ouro"
         assert data["is_elite"] is True
+        assert data["auto_approval_active"] is True
 
     def test_prata_rank(self):
         """avg_score >= 50 AND completion >= 50 (below Elite threshold) → rank Prata."""

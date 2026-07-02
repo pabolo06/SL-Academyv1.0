@@ -3,7 +3,7 @@ SL Academy Platform - CDSS Routes (Clinical Decision Support System)
 Phase 2: RAG-based clinical Q&A over hospital protocols (POPs).
 
 Endpoints:
-  POST /api/cdss/ask              — doctor asks a clinical question (sync)
+  POST /api/cdss/ask              — manager queues protocol RAG support
   POST /api/cdss/embed/{lesson_id} — manager queues embedding for a lesson (async, 202)
   POST /api/cdss/embed-all        — manager queues bulk embedding (async, 202)
   GET  /api/cdss/tasks/{task_id}  — poll task status
@@ -14,15 +14,14 @@ from typing import Any, Dict, List, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from supabase import Client
 
 from core.database import get_db
 from middleware.auth import require_role
 from services.cdss_service import cdss_service
+from utils.celery_status import register_task
 from utils.rate_limiter import rate_limiter
-from utils.session import get_current_user
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/cdss", tags=["cdss"])
@@ -90,10 +89,10 @@ class TaskStatusResponse(BaseModel):
 )
 async def ask_clinical_question(
     body: ClinicalQuestion,
-    current_user: dict = Depends(get_current_user),
+    current_user: dict = Depends(require_role("manager")),
 ):
     """
-    Queue a clinical question for background RAG processing (async, 202 Accepted).
+    Queue a manager-only protocol RAG request for background processing (async, 202 Accepted).
 
     The CDSS worker will:
     1. Embed the question using text-embedding-3-small
@@ -126,6 +125,7 @@ async def ask_clinical_question(
         body.top_k,
         body.chat_history or None,
     )
+    register_task(task.id, current_user["user_id"])
     logger.info(
         f"Queued CDSS ask task {task.id} for hospital {current_user['hospital_id']} "
         f"(user: {current_user['user_id']})"
@@ -167,6 +167,7 @@ async def embed_lesson(
     from tasks.ai_tasks import embed_single_lesson_task
 
     task = embed_single_lesson_task.delay(str(lesson_id))
+    register_task(task.id, current_user["user_id"])
     logger.info(
         f"Queued embed task {task.id} for lesson {lesson_id} "
         f"(manager: {current_user['user_id']})"
@@ -198,6 +199,7 @@ async def embed_all_lessons(
     from tasks.ai_tasks import embed_all_lessons_task
 
     task = embed_all_lessons_task.delay(current_user["hospital_id"])
+    register_task(task.id, current_user["user_id"])
     logger.info(
         f"Queued bulk embed task {task.id} for hospital {current_user['hospital_id']} "
         f"(manager: {current_user['user_id']})"
@@ -208,7 +210,7 @@ async def embed_all_lessons(
 @router.get("/tasks/{task_id}", response_model=TaskStatusResponse)
 async def get_task_status(
     task_id: str,
-    current_user: dict = Depends(get_current_user),
+    current_user: dict = Depends(require_role("manager")),
 ):
     """
     Poll the status of a background Celery task.
@@ -222,5 +224,9 @@ async def get_task_status(
     """
     from utils.celery_status import poll_task
 
-    data = poll_task(task_id, owner_user_id=current_user["user_id"])
+    data = poll_task(
+        task_id,
+        owner_user_id=current_user["user_id"],
+        require_registered=True,
+    )
     return TaskStatusResponse(**data)
