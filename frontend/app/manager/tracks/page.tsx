@@ -6,7 +6,11 @@ import { DashboardLayout } from '@/components/DashboardLayout';
 import { trackApi } from '@/lib/api';
 import { Track } from '@/types';
 
-import { Plus, Edit3, Trash2, BookOpen, ChevronRight, CheckCircle2, AlertCircle, Info, Settings, Play, RefreshCw } from 'lucide-react';
+import { Plus, Edit3, Trash2, BookOpen, ChevronRight, CheckCircle2, AlertCircle, Settings, Play, RefreshCw } from 'lucide-react';
+
+function getErrorMessage(error: unknown, fallback: string): string {
+  return error instanceof Error ? error.message : fallback;
+}
 
 function SkeletonTrack() {
   return (
@@ -44,8 +48,8 @@ export default function TrackManagementPage() {
       setError(null);
       const data = await trackApi.getAll();
       setTracks(data.filter((t) => !t.deleted_at));
-    } catch (err: any) {
-      setError(err.message || 'Erro ao carregar registros');
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, 'Erro ao carregar trilhas'));
     } finally {
       setIsLoading(false);
     }
@@ -73,18 +77,18 @@ export default function TrackManagementPage() {
     try {
       if (editingTrack) {
         await trackApi.update(editingTrack.id, formData);
-        setSuccessMsg('PROTOCOLO ATUALIZADO NO CORE');
+        setSuccessMsg('TRILHA ATUALIZADA');
       } else {
         await trackApi.create(formData);
-        setSuccessMsg('NOVO PROTOCOLO REGISTRADO');
+        setSuccessMsg('NOVA TRILHA REGISTRADA');
       }
       setShowForm(false);
       setFormData({ title: '', description: '' });
       setEditingTrack(null);
       fetchTracks();
       setTimeout(() => setSuccessMsg(''), 3000);
-    } catch (err: any) {
-      setError(err.message || 'Falha na gravação dos dados');
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, 'Falha na gravação dos dados'));
     } finally {
       setIsSubmitting(false);
     }
@@ -98,8 +102,8 @@ export default function TrackManagementPage() {
       setSuccessMsg('REGISTRO REMOVIDO');
       fetchTracks();
       setTimeout(() => setSuccessMsg(''), 3000);
-    } catch (err: any) {
-      setError(err.message || 'Erro na exclusão do registro');
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, 'Erro na exclusão do registro'));
     }
   };
 
@@ -121,7 +125,7 @@ export default function TrackManagementPage() {
               <div className="w-1.5 h-6 bg-[#E9C349]" />
               <span className="text-[10px] font-black text-white uppercase tracking-[0.4em]">Administrative Portal : Track Logistics</span>
             </div>
-            <h1 className="text-4xl sm:text-5xl font-black text-white tracking-tighter uppercase mb-2">Gerenciar <span className="text-[#E9C349]">Aulas</span></h1>
+            <h1 className="text-4xl sm:text-5xl font-black text-white tracking-tighter uppercase mb-2">Trilhas de <span className="text-[#E9C349]">Treinamento</span></h1>
             <p className="text-[#D6E3FF]/40 text-sm font-bold uppercase tracking-widest leading-relaxed max-w-2xl">
               Configuração e manutenção de trilhas clínicas. Defina os parâmetros de treinamento e organize a hierarquia de conhecimento Oslo.
             </p>
@@ -132,7 +136,7 @@ export default function TrackManagementPage() {
             className="flex items-center justify-center gap-3 px-8 py-4 bg-[#E9C349] text-[#041329] text-[10px] font-black uppercase tracking-widest hover:bg-[#F0D47A] transition-all transform hover:-translate-y-0.5 active:translate-y-0"
           >
             <Plus size={14} strokeWidth={3} />
-            Registrar Aula
+            Criar trilha
           </button>
         </div>
 
@@ -146,9 +150,19 @@ export default function TrackManagementPage() {
               </div>
             )}
             {error && (
-              <div className="bg-[#C41E3A]/10 border-l-2 border-[#C41E3A] p-6 flex items-center gap-4">
-                <AlertCircle size={18} className="text-[#C41E3A]" />
-                <span className="text-[10px] font-black text-white uppercase tracking-widest">{error}</span>
+              <div className="bg-[#C41E3A]/10 border-l-2 border-[#C41E3A] p-6 flex flex-col sm:flex-row sm:items-center gap-4">
+                <div className="flex items-center gap-4 flex-1">
+                  <AlertCircle size={18} className="text-[#C41E3A]" />
+                  <span className="text-[10px] font-black text-white uppercase tracking-widest">{error}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={fetchTracks}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-[#041329] text-[9px] font-black text-white uppercase tracking-widest border border-white/10 hover:border-[#C41E3A]/40 transition-all"
+                >
+                  <RefreshCw size={12} className={isLoading ? 'animate-spin' : ''} />
+                  Tentar novamente
+                </button>
               </div>
             )}
           </div>
@@ -165,7 +179,7 @@ export default function TrackManagementPage() {
                   <Settings size={18} />
                 </div>
                 <h2 className="text-sm font-black text-white uppercase tracking-widest">
-                  {editingTrack ? 'Configuração de Registro' : 'Inicialização de Protocolo'}
+                  {editingTrack ? 'Editar trilha' : 'Nova trilha'}
                 </h2>
               </div>
               <button onClick={handleCancel} className="text-[#D6E3FF]/20 hover:text-white transition-colors">
@@ -176,13 +190,13 @@ export default function TrackManagementPage() {
             <form onSubmit={handleSubmit} className="grid grid-cols-1 md:grid-cols-2 gap-8">
               <div className="space-y-6">
                 <div className="space-y-4">
-                  <label className="text-[9px] font-black text-[#D6E3FF]/30 uppercase tracking-[0.2em] block">Nomenclatura Técnica</label>
+                  <label className="text-[9px] font-black text-[#D6E3FF]/30 uppercase tracking-[0.2em] block">Nome da trilha</label>
                   <input
                     type="text"
                     value={formData.title}
                     onChange={(e) => setFormData({ ...formData, title: e.target.value })}
                     className="w-full bg-[#041329] border border-white/5 py-4 px-6 text-[10px] font-black text-white uppercase tracking-widest focus:ring-1 focus:ring-[#E9C349]/30 transition-all"
-                    placeholder="EX: PROTOCOLO DE URGÊNCIA NÍVEL 1"
+                    placeholder="EX: URGÊNCIA NÍVEL 1"
                     disabled={isSubmitting}
                   />
                 </div>
@@ -190,13 +204,13 @@ export default function TrackManagementPage() {
 
               <div className="space-y-6 text-right flex flex-col justify-between">
                 <div className="space-y-4 text-left">
-                  <label className="text-[9px] font-black text-[#D6E3FF]/30 uppercase tracking-[0.2em] block">Especificação Funcional</label>
+                  <label className="text-[9px] font-black text-[#D6E3FF]/30 uppercase tracking-[0.2em] block">Descrição</label>
                   <textarea
                     value={formData.description}
                     onChange={(e) => setFormData({ ...formData, description: e.target.value })}
                     rows={3}
                     className="w-full bg-[#041329] border border-white/5 py-4 px-6 text-[10px] font-black text-white uppercase tracking-widest focus:ring-1 focus:ring-[#E9C349]/30 transition-all resize-none"
-                    placeholder="DETALHAMENTO TÉCNICO DOS OBJETIVOS..."
+                    placeholder="OBJETIVOS E ESCOPO DA TRILHA..."
                     disabled={isSubmitting}
                   />
                 </div>
@@ -215,7 +229,7 @@ export default function TrackManagementPage() {
                     className="px-10 py-3 bg-[#E9C349] text-[#041329] text-[9px] font-black uppercase tracking-widest hover:bg-[#F0D47A] transition-all flex items-center gap-3 disabled:opacity-50"
                   >
                     {isSubmitting && <RefreshCw size={12} className="animate-spin" />}
-                    {editingTrack ? 'Confirmar Updates' : 'Efetivar Registro'}
+                    {editingTrack ? 'Salvar alterações' : 'Criar trilha'}
                   </button>
                 </div>
               </div>
@@ -233,10 +247,10 @@ export default function TrackManagementPage() {
             <div className="w-16 h-16 bg-[#041329] border border-white/10 flex items-center justify-center mx-auto mb-6">
               <BookOpen size={30} className="text-[#E9C349]/20" />
             </div>
-            <h3 className="text-xs font-black text-white uppercase tracking-[0.4em] mb-4">Core Registry Empty</h3>
-            <p className="text-[10px] font-bold text-[#D6E3FF]/20 uppercase tracking-widest mb-10">Nenhum protocolo clínico registrado para gestão.</p>
+            <h3 className="text-xs font-black text-white uppercase tracking-[0.4em] mb-4">Nenhuma trilha cadastrada</h3>
+            <p className="text-[10px] font-bold text-[#D6E3FF]/20 uppercase tracking-widest mb-10">Crie a primeira trilha de treinamento para organizar os conteúdos da equipe.</p>
             <button onClick={handleCreate} className="px-10 py-3 bg-[#E9C349] text-[#041329] text-[9px] font-black uppercase tracking-widest hover:bg-[#F0D47A] transition-all">
-              Iniciar Registro Pioneiro
+              Criar trilha
             </button>
           </div>
         ) : (

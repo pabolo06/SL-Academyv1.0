@@ -1,11 +1,16 @@
 'use client';
 
 import { useState } from 'react';
+import Image from 'next/image';
 import { Doubt } from '@/types';
 import { doubtApi } from '@/lib/api';
 import { useAuth } from '@/lib/hooks/useAuth';
 import { CheckCircle2, Clock, Bot, PenTool, CornerDownRight } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
+
+function getErrorMessage(error: unknown, fallback: string): string {
+  return error instanceof Error ? error.message : fallback;
+}
 
 interface DoubtCardProps {
   doubt: Doubt;
@@ -40,8 +45,8 @@ export function DoubtCard({ doubt, onUpdate }: DoubtCardProps) {
       if (onUpdate) {
         onUpdate();
       }
-    } catch (err: any) {
-      setError(err.message || 'Erro ao enviar resposta');
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, 'Erro ao enviar resposta'));
     } finally {
       setIsSubmitting(false);
     }
@@ -90,11 +95,13 @@ export function DoubtCard({ doubt, onUpdate }: DoubtCardProps) {
 
       {/* Doubt Image */}
       {doubt.image_url && (
-        <div className="overflow-hidden rounded-2xl border border-[#e2e8f0] dark:border-white/5">
-          <img
+        <div className="relative overflow-hidden rounded-2xl border border-[#e2e8f0] dark:border-white/5 aspect-video">
+          <Image
             src={doubt.image_url}
             alt="Evidência Visual"
-            className="w-full max-h-80 object-cover hover:scale-105 transition-transform duration-700"
+            fill
+            sizes="(max-width: 768px) 100vw, 50vw"
+            className="object-cover hover:scale-105 transition-transform duration-700"
           />
         </div>
       )}

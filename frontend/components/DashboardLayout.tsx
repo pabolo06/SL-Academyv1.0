@@ -40,12 +40,12 @@ export function DashboardLayout({ children, requiredRole }: DashboardLayoutProps
 
   const managerItems = [
     { icon: <LayoutDashboard size={18} />, label: 'Dashboard', href: '/manager/dashboard' },
-    { icon: <Settings size={18} />, label: 'Gerenciar Trilhas', href: '/manager/tracks' },
-    { icon: <MessageSquare size={18} />, label: 'Gerenciar Dúvidas', href: '/manager/doubts' },
-    { icon: <Calendar size={18} />, label: 'Escala de Plantões', href: '/manager/schedule' },
+    { icon: <ArrowLeftRight size={18} />, label: 'Painel de Escala IA', href: '/manager/rostering' },
+    { icon: <Calendar size={18} />, label: 'Escala Operacional', href: '/manager/schedule' },
     { icon: <ArrowLeftRight size={18} />, label: 'Trocas de Plantão', href: '/manager/shift-swaps' },
-    { icon: <ArrowLeftRight size={18} />, label: 'Rostering IA', href: '/manager/rostering' },
-    { icon: <Users size={18} />, label: 'Utilizadores', href: '/manager/users' },
+    { icon: <Settings size={18} />, label: 'Trilhas', href: '/manager/tracks' },
+    { icon: <Users size={18} />, label: 'Equipe Hospitalar', href: '/manager/users' },
+    { icon: <MessageSquare size={18} />, label: 'Central de Dúvidas', href: '/manager/doubts' },
     { divider: true },
     { icon: <LogOut size={18} />, label: 'Sair', onClick: logout },
   ];

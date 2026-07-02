@@ -2,8 +2,9 @@
 import { useEffect, useState } from 'react';
 import { useRostering } from '@/hooks/useRostering';
 import { Calendar, Clock, ArrowLeftRight } from 'lucide-react';
+import { ShiftType } from '@/types';
 
-interface Slot { slot_id: string; slot_date: string; shift: string; notes?: string; }
+interface Slot { slot_id: string; slot_date: string; shift: ShiftType; notes?: string; }
 
 interface MyScheduleTableProps {
   doctorId: string;

@@ -22,11 +22,11 @@ export default function UserManagementPage() {
           <div className="flex items-center gap-3 mb-4">
             <div className="w-1.5 h-6 bg-[#00dce5] rounded-full shadow-[0_0_10px_rgba(0,220,229,0.5)]" />
             <span className="text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-widest">
-              Gestão de Recursos Humanos
+              Gestão da Equipe
             </span>
           </div>
           <h1 className="text-3xl md:text-5xl font-black text-[#041329] dark:text-white tracking-tighter">
-            Gerenciar <span className="text-[#00dce5]">Utilizadores.</span>
+            Equipe <span className="text-[#00dce5]">Hospitalar.</span>
           </h1>
           <p className="text-base font-semibold text-[#76849f] dark:text-[#b9c7e4] mt-2">
             Gerencie médicos e gestores do hospital de forma centralizada

@@ -289,12 +289,15 @@ export function Header({ onMenuOpen }: HeaderProps) {
   const getPageTitle = () => {
     if (pathname === '/dashboard') return 'Área Clínica';
     if (pathname === '/manager/dashboard') return 'Centro de Controle';
+    if (pathname.includes('/manager/rostering')) return 'Painel de Escala IA';
+    if (pathname.includes('/manager/schedule')) return 'Escala Operacional';
+    if (pathname.includes('/manager/shift-swaps')) return 'Trocas de Plantão';
+    if (pathname.includes('/manager/tracks')) return 'Trilhas de Treinamento';
+    if (pathname.includes('/manager/users')) return 'Equipe Hospitalar';
+    if (pathname.includes('/manager/doubts')) return 'Central de Dúvidas';
     if (pathname.includes('/tracks')) return 'Aprimoramento Cognitivo';
     if (pathname.includes('/doubts')) return 'Resolução de Casos';
     if (pathname.includes('/shifts')) return 'Escala';
-    if (pathname.includes('/rostering')) return 'Rostering Inteligente';
-    if (pathname.includes('/users')) return 'Gestão de Utilizadores';
-    if (pathname.includes('/schedule')) return 'Escala Operacional';
     return 'Visão Geral';
   };
 

@@ -1,13 +1,12 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import { DashboardLayout } from '@/components/DashboardLayout';
 import { DoubtCard } from '@/components/DoubtCard';
 import { doubtApi, trackApi } from '@/lib/api';
 import { Doubt, Track } from '@/types';
 import {
   DndContext,
-  DragEndEvent,
   DragOverlay,
   DragStartEvent,
   PointerSensor,
@@ -17,6 +16,10 @@ import {
 import { motion, AnimatePresence } from 'framer-motion';
 
 import { RefreshCw, Layout, Clock, CheckCircle2, Filter, AlertCircle, Search, MessageSquare, Trash2 } from 'lucide-react';
+
+function getErrorMessage(error: unknown, fallback: string): string {
+  return error instanceof Error ? error.message : fallback;
+}
 
 function SkeletonDoubt() {
   return (
@@ -35,41 +38,53 @@ export default function ManagerDoubtsPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [lessonFilter, setLessonFilter] = useState<string>('');
+  const [searchQuery, setSearchQuery] = useState('');
   const [isClearing, setIsClearing] = useState(false);
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 8 } })
   );
 
-  const fetchInitialData = async () => {
+  const fetchInitialData = useCallback(async () => {
     try {
       setIsLoading(true);
+      setError(null);
       const [doubtsData, tracksData] = await Promise.all([
         doubtApi.getAll(undefined, lessonFilter || undefined),
         trackApi.getAll()
       ]);
       setDoubts(doubtsData);
       setTracks(tracksData);
-    } catch (err: any) {
-      setError(err.message || 'Erro ao carregar dados táticos');
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, 'Erro ao carregar dúvidas'));
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [lessonFilter]);
 
-  useEffect(() => { fetchInitialData(); }, [lessonFilter]);
+  useEffect(() => { fetchInitialData(); }, [fetchInitialData]);
 
   const handleDragStart = (event: DragStartEvent) => {
     const doubt = doubts.find((d) => d.id === event.active.id);
     if (doubt) setActiveDoubt(doubt);
   };
 
-  const handleDragEnd = (_event: DragEndEvent) => {
+  const handleDragEnd = () => {
     setActiveDoubt(null);
   };
 
-  const pendingDoubts = doubts.filter((d) => d.status === 'pending');
-  const answeredDoubts = doubts.filter((d) => d.status === 'answered');
+  const filteredDoubts = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    if (!query) return doubts;
+    return doubts.filter((doubt) =>
+      [doubt.text, doubt.answer, doubt.ai_summary]
+        .filter(Boolean)
+        .some((value) => value?.toLowerCase().includes(query))
+    );
+  }, [doubts, searchQuery]);
+
+  const pendingDoubts = filteredDoubts.filter((d) => d.status === 'pending');
+  const answeredDoubts = filteredDoubts.filter((d) => d.status === 'answered');
 
   const handleClearResolved = async () => {
     if (!answeredDoubts.length) return;
@@ -99,7 +114,7 @@ export default function ManagerDoubtsPage() {
           <div className="relative z-10">
             <div className="flex items-center gap-3 mb-4">
               <div className="w-1.5 h-6 bg-[#00dce5] rounded-full shadow-[0_0_10px_rgba(0,220,229,0.5)]" />
-              <span className="text-[10px] font-black text-[#76849f] dark:text-slate-400 uppercase tracking-[0.3em]">Oversight Portal : Medical Communication</span>
+              <span className="text-[10px] font-black text-[#76849f] dark:text-slate-400 uppercase tracking-[0.3em]">Central gerencial : dúvidas clínicas</span>
             </div>
             <h1 className="text-4xl sm:text-5xl font-black text-[#041329] dark:text-white tracking-tighter uppercase mb-4 leading-none">
               Central de <span className="text-[#E9C349]">Dúvidas</span>
@@ -115,7 +130,7 @@ export default function ManagerDoubtsPage() {
               className="flex items-center justify-center gap-3 px-8 py-4 bg-white dark:bg-[#041329] shadow-sm border border-[#e2e8f0] dark:border-white/10 rounded-2xl text-[10px] font-black text-[#041329] dark:text-white uppercase tracking-widest hover:bg-[#f7f9fb] dark:hover:bg-white/5 hover:border-[#00dce5]/50 transition-all w-full md:w-auto"
             >
               <RefreshCw size={16} className={isLoading ? "animate-spin text-[#00dce5]" : "text-[#00dce5]"} />
-              Sincronizar Dúvidas
+              Sincronizar dúvidas
             </button>
           </div>
         </motion.div>
@@ -128,9 +143,9 @@ export default function ManagerDoubtsPage() {
           className="grid grid-cols-1 md:grid-cols-3 gap-4"
         >
           {[
-            { label: 'Total Registros', value: doubts.length, icon: MessageSquare, accent: 'bg-[#f7f9fb] dark:bg-[#041329]', borderTheme: 'border-[#44474d] dark:border-white/20', text: 'text-[#041329] dark:text-white' },
-            { label: 'Awaiting Response', value: pendingDoubts.length, icon: Clock, accent: 'bg-[#E9C349]/10', borderTheme: 'border-[#E9C349]/30', text: 'text-[#E9C349]' },
-            { label: 'Operation Clear', value: answeredDoubts.length, icon: CheckCircle2, accent: 'bg-[#00dce5]/10', borderTheme: 'border-[#00dce5]/30', text: 'text-[#00dce5]' },
+            { label: 'Total de dúvidas', value: filteredDoubts.length, icon: MessageSquare, accent: 'bg-[#f7f9fb] dark:bg-[#041329]', borderTheme: 'border-[#44474d] dark:border-white/20', text: 'text-[#041329] dark:text-white' },
+            { label: 'Dúvidas pendentes', value: pendingDoubts.length, icon: Clock, accent: 'bg-[#E9C349]/10', borderTheme: 'border-[#E9C349]/30', text: 'text-[#E9C349]' },
+            { label: 'Dúvidas resolvidas', value: answeredDoubts.length, icon: CheckCircle2, accent: 'bg-[#00dce5]/10', borderTheme: 'border-[#00dce5]/30', text: 'text-[#00dce5]' },
           ].map(({ label, value, icon: Icon, accent, borderTheme, text }, idx) => (
             <motion.div
               initial={{ opacity: 0, scale: 0.95 }}
@@ -165,7 +180,7 @@ export default function ManagerDoubtsPage() {
               <div className="w-12 h-12 bg-[#f7f9fb] dark:bg-[#041329] rounded-xl flex items-center justify-center text-[#E9C349] shadow-inner">
                 <Filter size={18} strokeWidth={2.5} />
               </div>
-              <span className="text-sm font-black text-[#041329] dark:text-white uppercase tracking-widest">Filtros Táticos</span>
+              <span className="text-sm font-black text-[#041329] dark:text-white uppercase tracking-widest">Filtros</span>
             </div>
 
             <div className="flex-1 grid grid-cols-1 md:grid-cols-2 gap-4 w-full">
@@ -193,6 +208,8 @@ export default function ManagerDoubtsPage() {
                 <Search className="absolute left-5 top-1/2 -translate-y-1/2 text-[#76849f] dark:text-slate-500 group-focus-within:text-[#00dce5] transition-colors" size={18} />
                 <input
                   type="text"
+                  value={searchQuery}
+                  onChange={(event) => setSearchQuery(event.target.value)}
                   placeholder="PESQUISAR POR CONTEÚDO..."
                   className="w-full bg-[#f7f9fb] dark:bg-[#041329] border border-[#e2e8f0] dark:border-white/5 rounded-2xl py-4 pl-14 pr-6 text-[10px] font-black text-[#041329] dark:text-white placeholder:text-[#76849f] dark:placeholder:text-slate-500 uppercase tracking-widest focus:outline-none focus:ring-2 focus:ring-[#00dce5]/50 transition-all shadow-sm"
                 />
@@ -215,9 +232,9 @@ export default function ManagerDoubtsPage() {
                   <AlertCircle size={20} className="text-[#ba1a1a]" />
                 </div>
                 <div>
-                  <h3 className="text-xs font-black text-[#041329] dark:text-white uppercase tracking-widest mb-1">Link de Dados Interrompido</h3>
+                  <h3 className="text-xs font-black text-[#041329] dark:text-white uppercase tracking-widest mb-1">Falha ao carregar dúvidas</h3>
                   <p className="text-[11px] font-bold text-[#76849f] dark:text-slate-400 uppercase tracking-tight mb-3 leading-relaxed">{error}</p>
-                  <button onClick={fetchInitialData} className="text-[10px] font-black text-[#ba1a1a] uppercase hover:text-[#041329] dark:hover:text-white tracking-widest underline transition-colors">Tentar Reconexão</button>
+                  <button onClick={fetchInitialData} className="text-[10px] font-black text-[#ba1a1a] uppercase hover:text-[#041329] dark:hover:text-white tracking-widest underline transition-colors">Tentar novamente</button>
                 </div>
               </div>
             </motion.div>
@@ -246,7 +263,7 @@ export default function ManagerDoubtsPage() {
               <div className="space-y-6">
                 <div className="flex items-center gap-4 py-4 border-b border-[#e2e8f0] dark:border-white/5">
                   <div className="w-2 h-2 rounded-full bg-[#E9C349] animate-pulse shadow-[0_0_8px_#E9C349]" />
-                  <span className="text-[11px] font-black text-[#041329] dark:text-white uppercase tracking-[0.2em]">PENDING ANALYSIS</span>
+                  <span className="text-[11px] font-black text-[#041329] dark:text-white uppercase tracking-[0.2em]">Dúvidas pendentes</span>
                   <div className="ml-auto px-4 py-1.5 bg-white dark:bg-[#0d1c32] rounded-lg border border-[#e2e8f0] dark:border-white/10 text-[10px] font-black text-[#E9C349] shadow-sm">
                     {pendingDoubts.length.toString().padStart(2, '0')}
                   </div>
@@ -255,7 +272,7 @@ export default function ManagerDoubtsPage() {
                 <div className="space-y-4">
                   {pendingDoubts.length === 0 ? (
                     <div className="bg-white dark:bg-[#0d1c32] rounded-3xl border border-transparent dark:border-white/5 p-16 text-center shadow-sm">
-                      <p className="text-[11px] font-bold text-[#76849f] dark:text-slate-500 uppercase tracking-widest">Nenhum registro pendente</p>
+                      <p className="text-[11px] font-bold text-[#76849f] dark:text-slate-500 uppercase tracking-widest">Não há dúvidas pendentes</p>
                     </div>
                   ) : (
                     pendingDoubts.map((doubt) => (
@@ -269,7 +286,7 @@ export default function ManagerDoubtsPage() {
               <div className="space-y-6">
                 <div className="flex items-center gap-4 py-4 border-b border-[#e2e8f0] dark:border-white/5">
                   <div className="w-2 h-2 rounded-full bg-[#00dce5] shadow-[0_0_8px_#00dce5]" />
-                  <span className="text-[11px] font-black text-[#041329] dark:text-white uppercase tracking-[0.2em]">RESOLVED LOGS</span>
+                  <span className="text-[11px] font-black text-[#041329] dark:text-white uppercase tracking-[0.2em]">Dúvidas resolvidas</span>
                   <div className="ml-auto flex items-center gap-3">
                     {answeredDoubts.length > 0 && (
                       <button
@@ -290,7 +307,7 @@ export default function ManagerDoubtsPage() {
                 <div className="space-y-4">
                   {answeredDoubts.length === 0 ? (
                     <div className="bg-white dark:bg-[#0d1c32] rounded-3xl border border-transparent dark:border-white/5 p-16 text-center shadow-sm">
-                      <p className="text-[11px] font-bold text-[#76849f] dark:text-slate-500 uppercase tracking-widest">Nenhum registro resolvido</p>
+                      <p className="text-[11px] font-bold text-[#76849f] dark:text-slate-500 uppercase tracking-widest">Não há dúvidas resolvidas</p>
                     </div>
                   ) : (
                     answeredDoubts.map((doubt) => (

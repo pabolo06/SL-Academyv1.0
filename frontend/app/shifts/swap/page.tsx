@@ -11,7 +11,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { DashboardLayout } from '@/components/DashboardLayout';
 import { useAuth } from '@/lib/hooks/useAuth';
 import { scheduleApi, shiftSwapApi } from '@/lib/api';
-import { ScheduleSlot, ShiftSwapRequest, SwapStatus } from '@/types';
+import { Doctor, ScheduleSlot, ShiftSwapRequest, SwapStatus } from '@/types';
 import { useToast } from '@/components/Toast';
 
 const SHIFT_LABELS: Record<string, string> = {
@@ -62,11 +62,6 @@ function formatSlotDate(dateStr: string) {
   });
 }
 
-interface DoctorInfo {
-  id: string;
-  full_name: string;
-}
-
 export default function ShiftSwapPage() {
   const { user } = useAuth();
   const { showToast } = useToast();
@@ -74,8 +69,8 @@ export default function ShiftSwapPage() {
   // Form state
   const [slots, setSlots] = useState<ScheduleSlot[]>([]);
   const [selectedSlot, setSelectedSlot] = useState<ScheduleSlot | null>(null);
-  const [availableDoctors, setAvailableDoctors] = useState<DoctorInfo[]>([]);
-  const [selectedTarget, setSelectedTarget] = useState<DoctorInfo | null>(null);
+  const [availableDoctors, setAvailableDoctors] = useState<Doctor[]>([]);
+  const [selectedTarget, setSelectedTarget] = useState<Doctor | null>(null);
   const [reason, setReason] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -100,7 +95,7 @@ export default function ShiftSwapPage() {
     setSlotsError(null);
     try {
       const data = await scheduleApi.getMyShifts();
-      const future = data.filter((s) => s.slot_date > today);
+      const future = data.filter((s) => s.slotDate > today);
       setSlots(future);
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : 'Erro ao carregar plantões';
@@ -152,7 +147,7 @@ export default function ShiftSwapPage() {
 
     // Duplicate request guard
     const hasPending = requests.some(
-      (r) => r.slot_id === selectedSlot.id && PENDING_STATUSES.includes(r.status)
+      (r) => r.slotId === selectedSlot.id && PENDING_STATUSES.includes(r.status)
     );
     if (hasPending) {
       showToast('error', 'Solicitação duplicada', 'Já existe uma solicitação pendente para este plantão');
@@ -320,7 +315,7 @@ export default function ShiftSwapPage() {
                         </div>
                         <div className="flex-1 min-w-0">
                           <p className="text-sm font-black text-[#041329] dark:text-white truncate capitalize">
-                            {formatSlotDate(slot.slot_date)}
+                            {formatSlotDate(slot.slotDate)}
                           </p>
                           <p className="text-xs font-bold uppercase tracking-widest" style={{ color }}>
                             {label}
@@ -393,7 +388,7 @@ export default function ShiftSwapPage() {
                               <User size={18} className="text-[#041329] dark:text-white" />
                             </div>
                             <span className="flex-1 text-sm font-black text-[#041329] dark:text-white truncate">
-                              {doc.full_name}
+                              {doc.fullName}
                             </span>
                             {isSelected && (
                               <CheckCircle size={18} className="text-[#00dce5] flex-shrink-0" />
@@ -432,13 +427,13 @@ export default function ShiftSwapPage() {
                     <div className="flex items-center gap-3">
                       <Calendar size={16} className="text-[#E9C349]" />
                       <span className="text-xs font-black text-[#041329] dark:text-white uppercase tracking-wider">
-                        {formatSlotDate(selectedSlot.slot_date)} — {SHIFT_LABELS[selectedSlot.shift] ?? selectedSlot.shift}
+                        {formatSlotDate(selectedSlot.slotDate)} — {SHIFT_LABELS[selectedSlot.shift] ?? selectedSlot.shift}
                       </span>
                     </div>
                     <div className="flex items-center gap-3">
                       <User size={16} className="text-[#00dce5]" />
                       <span className="text-xs font-black text-[#041329] dark:text-white uppercase tracking-wider">
-                        {selectedTarget.full_name}
+                        {selectedTarget.fullName}
                       </span>
                     </div>
                   </div>
@@ -554,7 +549,7 @@ export default function ShiftSwapPage() {
                         {STATUS_LABELS[req.status]}
                       </span>
                       <span className="text-[11px] font-bold text-[#76849f] dark:text-slate-400">
-                        {new Date(req.created_at).toLocaleDateString('pt-BR')}
+                        {new Date(req.createdAt).toLocaleDateString('pt-BR')}
                       </span>
                     </div>
 
@@ -562,15 +557,15 @@ export default function ShiftSwapPage() {
                       <div className="flex items-center gap-2">
                         <Calendar size={12} className="text-[#E9C349] flex-shrink-0" />
                         <span>Plantão: <span className="font-black text-[#041329] dark:text-white">
-                          {req.slot_date
-                            ? `${new Date(req.slot_date + 'T12:00:00').toLocaleDateString('pt-BR')} · ${SHIFT_LABELS[req.slot_shift ?? ''] ?? req.slot_shift ?? '—'}`
-                            : `...${req.slot_id.slice(-8)}`}
+                          {req.slotDate
+                            ? `${new Date(req.slotDate + 'T12:00:00').toLocaleDateString('pt-BR')} · ${SHIFT_LABELS[req.slotShift ?? ''] ?? req.slotShift ?? '—'}`
+                            : `...${req.slotId.slice(-8)}`}
                         </span></span>
                       </div>
                       <div className="flex items-center gap-2">
                         <User size={12} className="text-[#00dce5] flex-shrink-0" />
                         <span>Médico alvo: <span className="font-black text-[#041329] dark:text-white">
-                          {req.target_name ?? `...${req.target_id.slice(-6)}`}
+                          {req.targetName ?? `...${req.targetId.slice(-6)}`}
                         </span></span>
                       </div>
                       {req.reason && (

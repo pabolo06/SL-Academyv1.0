@@ -522,7 +522,7 @@ export default function DashboardPage() {
                             </div>
                             <div>
                               <p className="text-sm font-black text-[#041329] dark:text-white capitalize">
-                                {new Date(shift.slot_date).toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: 'short' })}
+                                {new Date(shift.slotDate).toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: 'short' })}
                               </p>
                               <p className="text-[10px] font-bold text-[#E9C349] uppercase tracking-wider">{shift.shift}</p>
                             </div>

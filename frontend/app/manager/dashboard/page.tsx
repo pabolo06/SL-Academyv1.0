@@ -17,6 +17,7 @@ import { motion } from 'framer-motion';
 import {
   TrendingUp, DollarSign, AlertTriangle,
   BookOpen, MessageSquare, ChevronRight, BarChart3,
+  Calendar, ArrowLeftRight, Users, ClipboardList,
 } from 'lucide-react';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
@@ -269,7 +270,7 @@ export default function ManagerDashboardPage() {
         </div>
 
         {/* KPI Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
           {kpiCards.map(({ label, value, desc, icon, color }, i) => (
             <motion.div
               key={label}
@@ -393,8 +394,12 @@ export default function ManagerDashboardPage() {
         {/* Quick actions row */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           {[
-            { href: '/manager/doubts', label: 'Dúvidas Médicas', desc: 'Responder casos abertos', icon: <MessageSquare size={20} /> },
-            { href: '/manager/tracks', label: 'Laboratório de Trilhas', desc: 'Criar novos protocolos', icon: <BookOpen size={20} /> },
+            { href: '/manager/rostering', label: 'Painel de Escala IA', desc: 'Monitorar cobertura e orientação consultiva', icon: <ClipboardList size={20} /> },
+            { href: '/manager/schedule', label: 'Escala Operacional', desc: 'Montar e publicar plantões', icon: <Calendar size={20} /> },
+            { href: '/manager/shift-swaps', label: 'Trocas de Plantão', desc: 'Aprovar solicitações pendentes', icon: <ArrowLeftRight size={20} /> },
+            { href: '/manager/tracks', label: 'Trilhas', desc: 'Criar e organizar treinamentos', icon: <BookOpen size={20} /> },
+            { href: '/manager/users', label: 'Equipe Hospitalar', desc: 'Convidar e administrar equipe', icon: <Users size={20} /> },
+            { href: '/manager/doubts', label: 'Central de Dúvidas', desc: 'Responder casos abertos', icon: <MessageSquare size={20} /> },
           ].map((action, i) => (
             <motion.div
               key={action.href}

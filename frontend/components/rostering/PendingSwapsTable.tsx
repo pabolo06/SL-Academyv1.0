@@ -77,15 +77,6 @@ function shortId(id: string) {
   return `...${id.slice(-6)}`;
 }
 
-const STATUS_LABELS: Record<string, string> = {
-  PENDING_MANAGER: 'Aguardando gestor',
-  PENDING_PEER: 'Aguardando médico alvo',
-  APPROVED_MANUAL: 'Aprovada',
-  APPROVED_AUTO: 'Autoaprovada',
-  REJECTED: 'Rejeitada',
-  CANCELLED: 'Cancelada',
-};
-
 export function PendingSwapsTable({
   requests,
   approvingId,
@@ -108,7 +99,7 @@ export function PendingSwapsTable({
         if (cancelled) return;
         const map: Record<string, ConstraintBadge[]> = {};
         for (const [id, result] of Object.entries(results)) {
-          map[id] = warningsToBadges((result as { warnings: SwapConstraintWarning[] }).warnings);
+          map[id] = warningsToBadges(result.warnings);
         }
         setConstraintsMap(map);
       })
@@ -162,7 +153,7 @@ export function PendingSwapsTable({
                   <div className="flex items-center gap-2">
                     <User size={14} className="text-gray-400 shrink-0" />
                     <span className="text-gray-700 dark:text-gray-300">
-                      {req.requester_name ?? shortId(req.requester_id)}
+                      {req.requesterName ?? shortId(req.requesterId)}
                     </span>
                   </div>
                 </td>
@@ -170,7 +161,7 @@ export function PendingSwapsTable({
                   <div className="flex items-center gap-2">
                     <User size={14} className="text-gray-400 shrink-0" />
                     <span className="text-gray-700 dark:text-gray-300">
-                      {req.target_name ?? shortId(req.target_id)}
+                      {req.targetName ?? shortId(req.targetId)}
                     </span>
                   </div>
                 </td>
@@ -178,7 +169,7 @@ export function PendingSwapsTable({
                   <div className="flex items-center gap-2">
                     <Calendar size={14} className="text-gray-400" />
                     <span className="text-gray-700 dark:text-gray-300">
-                      {new Date(req.created_at).toLocaleDateString('pt-BR')}
+                      {new Date(req.createdAt).toLocaleDateString('pt-BR')}
                     </span>
                   </div>
                 </td>

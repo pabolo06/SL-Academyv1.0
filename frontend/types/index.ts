@@ -4,7 +4,7 @@
  */
 
 // User and Authentication Types
-export type UserRole = 'manager' | 'doctor';
+export type UserRole = 'manager' | 'doctor' | 'admin';
 
 export interface UserProfile {
   id: string;
@@ -36,6 +36,7 @@ export interface Track {
   title: string;
   description?: string;
   lesson_count?: number;
+  is_active: boolean;
   created_at: string;
   updated_at: string;
   deleted_at?: string;
@@ -61,42 +62,83 @@ export interface LessonDetail extends Lesson {
 }
 
 // Schedule and Shift Types
-export type ShiftType = 'morning' | 'afternoon' | 'night' | string;
+export type ShiftType = 'morning' | 'afternoon' | 'night';
 export type ScheduleStatus = 'draft' | 'published';
 
 export interface CustomShift {
-  id: string;
+  id: ShiftType;
   label: string;
   startTime: string;
   endTime: string;
   color: 'amber' | 'blue' | 'violet' | 'emerald' | 'rose' | 'cyan';
 }
 
+export interface Doctor {
+  id: string;
+  fullName: string;
+  email?: string;
+}
+
 export interface ScheduleSlot {
   id: string;
-  schedule_id: string;
-  doctor_id: string;
-  doctor_email: string;
-  slot_date: string; // YYYY-MM-DD
+  scheduleId: string;
+  doctorId: string;
+  doctorEmail: string;
+  slotDate: string; // YYYY-MM-DD
   shift: ShiftType;
   notes?: string;
-  created_at: string;
+  createdAt: string;
 }
 
 export interface Schedule {
   id: string;
-  hospital_id: string;
-  week_start: string; // YYYY-MM-DD (Monday)
+  hospitalId: string;
+  weekStart: string; // YYYY-MM-DD (Monday)
   status: ScheduleStatus;
-  created_by?: string;
-  created_at: string;
-  updated_at: string;
-  schedule_slots?: ScheduleSlot[];
+  createdBy?: string;
+  createdAt: string;
+  updatedAt: string;
+  slots: ScheduleSlot[];
 }
 
 export interface ScheduleSlotCreate {
+  doctorId: string;
+  slotDate: string; // YYYY-MM-DD
+  shift: ShiftType;
+  notes?: string;
+}
+
+export interface DoctorApi {
+  id: string;
+  full_name: string;
+  email?: string;
+}
+
+export interface ScheduleSlotApi {
+  id: string;
+  schedule_id: string;
   doctor_id: string;
-  slot_date: string; // YYYY-MM-DD
+  doctor_email?: string | null;
+  slot_date: string;
+  shift: ShiftType;
+  notes?: string | null;
+  created_at: string;
+}
+
+export interface ScheduleApi {
+  id: string;
+  hospital_id: string;
+  week_start: string;
+  status: ScheduleStatus;
+  created_by?: string | null;
+  created_at: string;
+  updated_at: string;
+  schedule_slots?: ScheduleSlotApi[] | null;
+}
+
+export interface ScheduleSlotCreateApi {
+  doctor_id: string;
+  slot_date: string;
   shift: ShiftType;
   notes?: string;
 }
@@ -338,22 +380,54 @@ export interface SwapConstraintWarning {
   severity: 'error' | 'warning';
 }
 
+export interface SwapConstraintsResult {
+  isValid: boolean;
+  warnings: SwapConstraintWarning[];
+}
+
+export type BatchSwapConstraintsResult = Record<string, SwapConstraintsResult>;
+
+export interface SwapConstraintsResultApi {
+  is_valid: boolean;
+  warnings: SwapConstraintWarning[];
+}
+
+export type BatchSwapConstraintsResultApi = Record<string, SwapConstraintsResultApi>;
+
 export interface ShiftSwapRequest {
+  id: string;
+  hospitalId: string;
+  requesterId: string;
+  targetId: string;
+  slotId: string;
+  reason?: string;
+  status: SwapStatus;
+  reviewedBy?: string;
+  reviewedAt?: string;
+  autoApprovedReason?: Record<string, unknown> | null;
+  createdAt: string;
+  requesterName?: string | null;
+  targetName?: string | null;
+  slotDate?: string | null;
+  slotShift?: ShiftType | null;
+}
+
+export interface ShiftSwapRequestApi {
   id: string;
   hospital_id: string;
   requester_id: string;
   target_id: string;
   slot_id: string;
-  reason?: string;
+  reason?: string | null;
   status: SwapStatus;
-  reviewed_by?: string;
-  reviewed_at?: string;
+  reviewed_by?: string | null;
+  reviewed_at?: string | null;
   auto_approved_reason?: Record<string, unknown> | null;
   created_at: string;
   requester_name?: string | null;
   target_name?: string | null;
   slot_date?: string | null;
-  slot_shift?: string | null;
+  slot_shift?: ShiftType | null;
 }
 
 export interface RosteringChatMessage {
@@ -400,9 +474,9 @@ export interface CdssTaskStatus {
 // User Management Types
 export interface User {
   id: string;
-  email: string;
+  email?: string;
   full_name: string;
-  role: 'manager' | 'doctor';
+  role: 'doctor' | 'manager' | 'admin';
   is_focal_point: boolean;
   hospital_id?: string;
   created_at: string;

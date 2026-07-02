@@ -15,9 +15,7 @@ import {
 } from '@dnd-kit/core';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-  Plus,
   X,
-  Clock,
   UserPlus,
   GripVertical,
   CheckCircle2,
@@ -27,8 +25,9 @@ import {
   ChevronLeft,
   ChevronRight,
 } from 'lucide-react';
-import { Schedule, ScheduleSlot, ScheduleSlotCreate, CustomShift } from '@/types';
+import { CustomShift, Doctor, Schedule, ScheduleSlot } from '@/types';
 import { scheduleApi } from '@/lib/api';
+import { isShiftType } from '@/lib/schedule-utils';
 
 // ── Default shifts ─────────────────────────────────────────────────────────────
 const DEFAULT_SHIFTS: CustomShift[] = [
@@ -46,13 +45,24 @@ const SHIFT_COLORS: Record<string, { bg: string; border: string; badge: string; 
   cyan:    { bg: 'bg-cyan-500/10', border: 'border-cyan-500/30', badge: 'bg-cyan-500/20 text-cyan-400',       dot: 'bg-cyan-400'    },
 };
 
+interface DragPayload {
+  type?: 'sidebar' | 'slot';
+  doctorId?: string;
+  doctorName?: string;
+  slotId?: string;
+}
+
+function getErrorMessage(error: unknown, fallback: string) {
+  return error instanceof Error ? error.message : fallback;
+}
+
 // ── Doctor pill (draggable from sidebar) ───────────────────────────────────────
-const DoctorPill = memo(({ doctor }: { doctor: { id: string; full_name: string } }) => {
+const DoctorPill = memo(({ doctor }: { doctor: Doctor }) => {
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
     id: `sidebar::${doctor.id}`,
-    data: { type: 'sidebar', doctorId: doctor.id, doctorName: doctor.full_name },
+    data: { type: 'sidebar', doctorId: doctor.id, doctorName: doctor.fullName },
   });
-  const initials = doctor.full_name.split(' ').slice(0, 2).map((n: string) => n[0]).join('').toUpperCase();
+  const initials = doctor.fullName.split(' ').slice(0, 2).map((n: string) => n[0]).join('').toUpperCase();
   return (
     <div
       ref={setNodeRef}
@@ -63,7 +73,7 @@ const DoctorPill = memo(({ doctor }: { doctor: { id: string; full_name: string }
       <div className="w-7 h-7 rounded-full bg-[#E9C349]/20 border border-[#E9C349]/30 flex items-center justify-center text-[9px] font-black text-[#E9C349] flex-shrink-0">
         {initials}
       </div>
-      <span className="text-[11px] font-bold text-white truncate flex-1">{doctor.full_name}</span>
+      <span className="text-[11px] font-bold text-white truncate flex-1">{doctor.fullName}</span>
       <GripVertical size={12} className="text-white/20 flex-shrink-0" />
     </div>
   );
@@ -82,7 +92,7 @@ const SlotCard = memo(({
 }) => {
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
     id: `slot::${slot.id}`,
-    data: { type: 'slot', slotId: slot.id, doctorId: slot.doctor_id, doctorName },
+    data: { type: 'slot', slotId: slot.id, doctorId: slot.doctorId, doctorName },
   });
   const initials = doctorName.split(' ').slice(0, 2).map((n: string) => n[0]).join('').toUpperCase();
   return (
@@ -121,7 +131,7 @@ const DropCell = memo(({
 }: {
   cellId: string;
   slots: ScheduleSlot[];
-  doctors: { id: string; full_name: string }[];
+  doctors: Doctor[];
   shift: CustomShift;
   onRemove: (id: string) => void;
   isOver: boolean;
@@ -144,12 +154,12 @@ const DropCell = memo(({
     >
       <AnimatePresence>
         {slots.map((slot) => {
-          const doctor = doctors.find((d) => d.id === slot.doctor_id);
+          const doctor = doctors.find((d) => d.id === slot.doctorId);
           return (
             <SlotCard
               key={slot.id}
               slot={slot}
-              doctorName={doctor?.full_name || slot.doctor_email || 'Dr.'}
+              doctorName={doctor?.fullName || slot.doctorEmail || 'Dr.'}
               shiftColor={color}
               onRemove={onRemove}
               isPublished={isPublished}
@@ -270,8 +280,9 @@ function ShiftModal({
           <button
             onClick={() => {
               if (!label.trim()) return;
+              if (!shift) return;
               onSave({
-                id: shift?.id ?? `custom-${Date.now()}`,
+                id: shift.id,
                 label: label.trim(),
                 startTime,
                 endTime,
@@ -299,7 +310,7 @@ interface KanbanBoardProps {
   onNextWeek: () => void;
   isLoading?: boolean;
   /** Pass doctors from the parent to avoid a waterfall fetch on mount */
-  initialDoctors?: { id: string; full_name: string }[];
+  initialDoctors?: Doctor[];
 }
 
 export default function KanbanBoard({
@@ -314,7 +325,7 @@ export default function KanbanBoard({
   initialDoctors,
 }: KanbanBoardProps) {
   const [shifts, setShifts] = useState<CustomShift[]>(DEFAULT_SHIFTS);
-  const [doctors, setDoctors] = useState<{ id: string; full_name: string }[]>(initialDoctors ?? []);
+  const [doctors, setDoctors] = useState<Doctor[]>(initialDoctors ?? []);
   const [doctorSearch, setDoctorSearch] = useState('');
   const [activeId, setActiveId] = useState<string | null>(null);
   const [overId, setOverId] = useState<string | null>(null);
@@ -323,7 +334,7 @@ export default function KanbanBoard({
   const busyRef = useRef(false); // ref-based lock to block concurrent drags
   // Authoritative slots mirror — updated synchronously so duplicate checks
   // never read a stale prop between busyRef release and React re-render
-  const slotsRef = useRef<ScheduleSlot[]>(schedule.schedule_slots || []);
+  const slotsRef = useRef<ScheduleSlot[]>(schedule.slots);
   const [shiftModal, setShiftModal] = useState<{ open: boolean; editing?: CustomShift }>({ open: false });
   const slotSnapshot = useRef<ScheduleSlot[] | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -338,8 +349,8 @@ export default function KanbanBoard({
 
   // Keep slotsRef in sync with incoming schedule prop
   useEffect(() => {
-    slotsRef.current = schedule.schedule_slots || [];
-  }, [schedule.schedule_slots]);
+    slotsRef.current = schedule.slots;
+  }, [schedule.slots]);
 
   // Fetch doctors only if parent didn't supply them
   useEffect(() => {
@@ -382,9 +393,9 @@ export default function KanbanBoard({
   };
 
   const getSlotsFor = useCallback((dateStr: string, shiftId: string) =>
-    (schedule.schedule_slots || []).filter(
-      (s) => s.slot_date === dateStr && s.shift === shiftId
-    ), [schedule.schedule_slots]);
+    schedule.slots.filter(
+      (s) => s.slotDate === dateStr && s.shift === shiftId
+    ), [schedule.slots]);
 
   const rollback = useCallback(() => {
     if (slotSnapshot.current) {
@@ -399,8 +410,8 @@ export default function KanbanBoard({
       setError(null);
       await scheduleApi.removeSlot(slotId);
       onSlotRemoved(slotId);
-    } catch (err: any) {
-      setError(err.message || 'Erro ao remover médico');
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, 'Erro ao remover médico'));
     }
   };
 
@@ -408,10 +419,11 @@ export default function KanbanBoard({
   const handleTapAssign = async (doctorId: string, doctorName: string, cellId: string) => {
     const [dateStr, shiftId] = cellId.split('::');
     if (!dateStr || !shiftId) return;
+    if (!isShiftType(shiftId)) return;
     if (busyRef.current) return;
 
     const alreadyScheduled = slotsRef.current.some(
-      (s) => s.doctor_id === doctorId && s.slot_date === dateStr && s.shift === shiftId
+      (s) => s.doctorId === doctorId && s.slotDate === dateStr && s.shift === shiftId
     );
     if (alreadyScheduled) return;
 
@@ -424,12 +436,12 @@ export default function KanbanBoard({
 
     const tempSlot: ScheduleSlot = {
       id: `temp-${Date.now()}`,
-      schedule_id: schedule.id,
-      doctor_id: doctorId,
-      doctor_email: doctorName,
-      slot_date: dateStr,
+      scheduleId: schedule.id,
+      doctorId,
+      doctorEmail: doctorName,
+      slotDate: dateStr,
       shift: shiftId,
-      created_at: new Date().toISOString(),
+      createdAt: new Date().toISOString(),
     };
     const optimistic = [...currentSlots, tempSlot];
     slotsRef.current = optimistic;
@@ -441,18 +453,18 @@ export default function KanbanBoard({
 
     try {
       const newSlot = await scheduleApi.addSlot(schedule.id, {
-        doctor_id: doctorId,
-        slot_date: dateStr,
+        doctorId,
+        slotDate: dateStr,
         shift: shiftId,
         notes: '',
-      } as ScheduleSlotCreate);
+      });
       onSlotAdded(newSlot);
       const final = optimistic.filter((s) => s.id !== tempSlot.id).concat(newSlot);
       slotsRef.current = final;
       if (onSlotsChanged) onSlotsChanged(final);
       slotSnapshot.current = null;
-    } catch (err: any) {
-      setError(err.message || 'Erro ao atribuir médico');
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, 'Erro ao atribuir médico'));
       rollback();
     } finally {
       busyRef.current = false;
@@ -481,10 +493,11 @@ export default function KanbanBoard({
     const cellId = String(e.over.id); // "dateStr::shiftId"
     const [dateStr, shiftId] = cellId.split('::');
     if (!dateStr || !shiftId) return;
+    if (!isShiftType(shiftId)) return;
 
-    const activeData = e.active.data.current as any;
-    const doctorId: string = activeData?.doctorId;
-    const doctorName: string = activeData?.doctorName || '';
+    const activeData = e.active.data.current as DragPayload | undefined;
+    const doctorId = activeData?.doctorId;
+    const doctorName = activeData?.doctorName || '';
     const isSidebar = activeData?.type === 'sidebar';
     const existingSlotId: string | undefined = activeData?.slotId;
 
@@ -492,7 +505,7 @@ export default function KanbanBoard({
 
     // Use slotsRef (not the prop) — always reflects current state synchronously
     const alreadyScheduled = slotsRef.current.some(
-      (s) => s.doctor_id === doctorId && s.slot_date === dateStr && s.shift === shiftId
+      (s) => s.doctorId === doctorId && s.slotDate === dateStr && s.shift === shiftId
         && s.id !== existingSlotId
     );
     if (alreadyScheduled) return;
@@ -511,12 +524,12 @@ export default function KanbanBoard({
     }
     const tempSlot: ScheduleSlot = {
       id: `temp-${Date.now()}`,
-      schedule_id: schedule.id,
-      doctor_id: doctorId,
-      doctor_email: doctorName,
-      slot_date: dateStr,
+      scheduleId: schedule.id,
+      doctorId,
+      doctorEmail: doctorName,
+      slotDate: dateStr,
       shift: shiftId,
-      created_at: new Date().toISOString(),
+      createdAt: new Date().toISOString(),
     };
     optimistic.push(tempSlot);
     slotsRef.current = optimistic; // sync ref before any await
@@ -528,18 +541,18 @@ export default function KanbanBoard({
         onSlotRemoved(existingSlotId);
       }
       const newSlot = await scheduleApi.addSlot(schedule.id, {
-        doctor_id: doctorId,
-        slot_date: dateStr,
+        doctorId,
+        slotDate: dateStr,
         shift: shiftId,
         notes: '',
-      } as ScheduleSlotCreate);
+      });
       onSlotAdded(newSlot);
       const final = optimistic.filter((s) => s.id !== tempSlot.id).concat(newSlot);
       slotsRef.current = final; // replace temp with real slot
       if (onSlotsChanged) onSlotsChanged(final);
       slotSnapshot.current = null;
-    } catch (err: any) {
-      setError(err.message || 'Erro ao mover médico');
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, 'Erro ao mover médico'));
       rollback();
     } finally {
       busyRef.current = false;
@@ -553,17 +566,17 @@ export default function KanbanBoard({
         if (activeId.startsWith('sidebar::')) {
           const doctorId = activeId.replace('sidebar::', '');
           const doctor = doctors.find((d) => d.id === doctorId);
-          return { name: doctor?.full_name || 'Dr.', shiftId: null };
+          return { name: doctor?.fullName || 'Dr.', shiftId: null };
         }
         const slotId = activeId.replace('slot::', '');
-        const slot = (schedule.schedule_slots || []).find((s) => s.id === slotId);
-        const doctor = slot ? doctors.find((d) => d.id === slot.doctor_id) : null;
-        return { name: doctor?.full_name || slot?.doctor_email || 'Dr.', shiftId: slot?.shift };
+        const slot = schedule.slots.find((s) => s.id === slotId);
+        const doctor = slot ? doctors.find((d) => d.id === slot.doctorId) : null;
+        return { name: doctor?.fullName || slot?.doctorEmail || 'Dr.', shiftId: slot?.shift };
       })()
     : null;
 
   const filteredDoctors = doctors.filter((d) =>
-    d.full_name.toLowerCase().includes(doctorSearch.toLowerCase())
+    d.fullName.toLowerCase().includes(doctorSearch.toLowerCase())
   );
 
   const weekEnd = new Date(weekStart);
@@ -689,13 +702,6 @@ export default function KanbanBoard({
                 </div>
               );
             })}
-            <button
-              onClick={() => setShiftModal({ open: true })}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-dashed border-white/10 text-[10px] font-black text-white/30 hover:border-[#E9C349]/30 hover:text-[#E9C349] transition-all"
-            >
-              <Plus size={11} />
-              Turno
-            </button>
           </div>
 
           {/* ── Mobile Day Tabs ──────────────────────────────────────────── */}
@@ -970,7 +976,7 @@ export default function KanbanBoard({
                 {(() => {
                   const [dateStr, shiftId] = activeSlotForAssignment.split('::');
                   const filtered = doctors.filter((d) =>
-                    d.full_name.toLowerCase().includes(drawerDoctorSearch.toLowerCase())
+                    d.fullName.toLowerCase().includes(drawerDoctorSearch.toLowerCase())
                   );
                   if (filtered.length === 0) {
                     return (
@@ -978,16 +984,16 @@ export default function KanbanBoard({
                     );
                   }
                   return filtered.map((doctor) => {
-                    const initials = doctor.full_name
+                    const initials = doctor.fullName
                       .split(' ').slice(0, 2).map((n: string) => n[0]).join('').toUpperCase();
                     const alreadyIn = slotsRef.current.some(
-                      (s) => s.doctor_id === doctor.id && s.slot_date === dateStr && s.shift === shiftId
+                      (s) => s.doctorId === doctor.id && s.slotDate === dateStr && s.shift === shiftId
                     );
                     return (
                       <button
                         key={doctor.id}
                         disabled={alreadyIn || busy}
-                        onClick={() => handleTapAssign(doctor.id, doctor.full_name, activeSlotForAssignment)}
+                        onClick={() => handleTapAssign(doctor.id, doctor.fullName, activeSlotForAssignment)}
                         className={`w-full flex items-center gap-4 px-4 py-3.5 rounded-xl border transition-all text-left ${
                           alreadyIn
                             ? 'border-white/5 bg-white/[0.02] opacity-40 cursor-not-allowed'
@@ -998,7 +1004,7 @@ export default function KanbanBoard({
                           {initials}
                         </div>
                         <span className="text-sm font-bold text-white flex-1 truncate">
-                          {doctor.full_name}
+                          {doctor.fullName}
                         </span>
                         {alreadyIn && (
                           <span className="text-[9px] font-black text-[#00dce5] uppercase tracking-widest flex-shrink-0">

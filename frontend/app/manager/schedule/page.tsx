@@ -5,7 +5,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { CheckCircle2, AlertCircle, Send, RefreshCw } from 'lucide-react';
 import { DashboardLayout } from '@/components/DashboardLayout';
 import KanbanBoard from '@/components/KanbanBoard';
-import { Schedule, ScheduleSlot } from '@/types';
+import { Doctor, Schedule, ScheduleSlot } from '@/types';
 import { scheduleApi } from '@/lib/api';
 import { cacheGet, cacheSet, TTL } from '@/lib/cache';
 
@@ -34,7 +34,7 @@ function toWeekStr(d: Date): string {
 
 export default function SchedulePage() {
   const [schedule, setSchedule] = useState<Schedule | null>(null);
-  const [doctors, setDoctors] = useState<{ id: string; full_name: string }[]>([]);
+  const [doctors, setDoctors] = useState<Doctor[]>([]);
   const [weekStart, setWeekStart] = useState<Date>(() => getMonday(new Date()));
   const [isLoading, setIsLoading] = useState(false);
   const [isPublishing, setIsPublishing] = useState(false);
@@ -49,7 +49,7 @@ export default function SchedulePage() {
 
     // Show stale data instantly while fresh data loads (SWR pattern)
     const cachedSchedule = cacheGet<Schedule>(weekKey, SCHEDULE_TTL);
-    const cachedDoctors = cacheGet<{ id: string; full_name: string }[]>(doctorsKey, DOCTORS_TTL);
+    const cachedDoctors = cacheGet<Doctor[]>(doctorsKey, DOCTORS_TTL);
 
     if (!forceRefresh && cachedSchedule) setSchedule(cachedSchedule);
     if (!forceRefresh && cachedDoctors) setDoctors(cachedDoctors);
@@ -93,7 +93,7 @@ export default function SchedulePage() {
 
   // Pre-warm doctors cache on mount so it's ready before any week is loaded
   useEffect(() => {
-    const cached = cacheGet<{ id: string; full_name: string }[]>('doctors', DOCTORS_TTL);
+    const cached = cacheGet<Doctor[]>('doctors', DOCTORS_TTL);
     if (!cached) {
       scheduleApi.getDoctors().then((d) => { cacheSet('doctors', d); setDoctors(d); }).catch(() => {});
     }
@@ -121,7 +121,7 @@ export default function SchedulePage() {
 
   const handleSlotAdded = (slot: ScheduleSlot) => {
     setSchedule((prev) =>
-      prev ? { ...prev, schedule_slots: [...(prev.schedule_slots || []), slot] } : prev
+      prev ? { ...prev, slots: [...prev.slots, slot] } : prev
     );
     setIsDirty(true);
   };
@@ -129,14 +129,14 @@ export default function SchedulePage() {
   const handleSlotRemoved = (slotId: string) => {
     setSchedule((prev) =>
       prev
-        ? { ...prev, schedule_slots: (prev.schedule_slots || []).filter((s) => s.id !== slotId) }
+        ? { ...prev, slots: prev.slots.filter((s) => s.id !== slotId) }
         : prev
     );
     setIsDirty(true);
   };
 
   const handleSlotsChanged = (slots: ScheduleSlot[]) => {
-    setSchedule((prev) => (prev ? { ...prev, schedule_slots: slots } : prev));
+    setSchedule((prev) => (prev ? { ...prev, slots } : prev));
   };
 
   const handlePreviousWeek = () =>
@@ -226,17 +226,33 @@ export default function SchedulePage() {
 
         {/* Kanban Board */}
         {schedule ? (
-          <KanbanBoard
-            schedule={schedule}
-            initialDoctors={doctors}
-            onSlotAdded={handleSlotAdded}
-            onSlotRemoved={handleSlotRemoved}
-            onSlotsChanged={handleSlotsChanged}
-            weekStart={weekStart}
-            onPreviousWeek={handlePreviousWeek}
-            onNextWeek={handleNextWeek}
-            isLoading={isLoading}
-          />
+          <div className="space-y-5">
+            {schedule.slots.length === 0 && !isLoading && (
+              <div className="flex items-start gap-3 px-6 py-5 bg-[#E9C349]/10 border border-[#E9C349]/20 rounded-2xl">
+                <AlertCircle size={16} className="text-[#E9C349] flex-shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <p className="text-[10px] font-black text-[#E9C349] uppercase tracking-widest">
+                    Escala operacional sem plantões
+                  </p>
+                  <p className="text-sm font-semibold text-[#D6E3FF]/55">
+                    Arraste médicos para os dias e turnos abaixo para montar a escala desta semana.
+                    Depois de revisar a cobertura, publique a escala operacional.
+                  </p>
+                </div>
+              </div>
+            )}
+            <KanbanBoard
+              schedule={schedule}
+              initialDoctors={doctors}
+              onSlotAdded={handleSlotAdded}
+              onSlotRemoved={handleSlotRemoved}
+              onSlotsChanged={handleSlotsChanged}
+              weekStart={weekStart}
+              onPreviousWeek={handlePreviousWeek}
+              onNextWeek={handleNextWeek}
+              isLoading={isLoading}
+            />
+          </div>
         ) : isLoading ? (
           <>
             {/* Mobile skeleton */}

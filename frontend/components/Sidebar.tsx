@@ -25,12 +25,12 @@ export function Sidebar() {
 
   const managerNav = [
     { name: 'Centro de Controle', href: '/manager/dashboard', icon: LayoutDashboard },
-    { name: 'Gestão de Trilhas', href: '/manager/tracks', icon: Settings },
-    { name: 'Painel de Dúvidas', href: '/manager/doubts', icon: MessageSquare },
+    { name: 'Painel de Escala IA', href: '/manager/rostering', icon: ArrowLeftRight },
     { name: 'Escala Operacional', href: '/manager/schedule', icon: Calendar },
     { name: 'Trocas de Plantão', href: '/manager/shift-swaps', icon: ArrowLeftRight },
-    { name: 'Rostering IA', href: '/manager/rostering', icon: ArrowLeftRight },
-    { name: 'Usuários', href: '/manager/users', icon: Users },
+    { name: 'Trilhas', href: '/manager/tracks', icon: Settings },
+    { name: 'Equipe Hospitalar', href: '/manager/users', icon: Users },
+    { name: 'Central de Dúvidas', href: '/manager/doubts', icon: MessageSquare },
   ];
 
   const navItems = isManager ? managerNav : doctorNav;

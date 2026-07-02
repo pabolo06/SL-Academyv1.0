@@ -31,8 +31,8 @@ function formatDate(dateStr: string) {
 function groupByDate(slots: ScheduleSlot[]) {
   const map: Record<string, ScheduleSlot[]> = {};
   for (const slot of slots) {
-    if (!map[slot.slot_date]) map[slot.slot_date] = [];
-    map[slot.slot_date].push(slot);
+    if (!map[slot.slotDate]) map[slot.slotDate] = [];
+    map[slot.slotDate].push(slot);
   }
   return Object.entries(map).sort(([a], [b]) => a.localeCompare(b));
 }
