@@ -92,6 +92,12 @@ def test_cors_error_omits_headers_without_origin(monkeypatch):
     assert "access-control-allow-credentials" not in response.headers
 
 
+def test_worker_health_route_is_public():
+    middleware = SessionValidationMiddleware(app=lambda scope, receive, send: None)
+
+    assert middleware._is_public_route("/api/healthz/worker") is True
+
+
 def test_get_client_ip_uses_last_x_forwarded_for_hop():
     request = _make_request(
         {"X-Forwarded-For": "203.0.113.10, 198.51.100.20, 192.0.2.30"},
@@ -217,6 +223,7 @@ async def test_invalidate_cache_uses_scan_batches(monkeypatch):
             "tracks:c",
         ]
     )
+
     async def get_fake_redis():
         return fake_redis
 

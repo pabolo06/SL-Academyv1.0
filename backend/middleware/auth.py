@@ -56,9 +56,7 @@ def _decode_jwt_local(token: str, secret: str) -> Optional[dict]:
 
     for attempt_opts in attempts:
         try:
-            payload = jose_jwt.decode(
-                token, secret, algorithms=["HS256"], **attempt_opts
-            )
+            payload = jose_jwt.decode(token, secret, algorithms=["HS256"], **attempt_opts)
             logger.debug("jwt_local decode success", extra={"phase": "jwt_local"})
             return payload
         except Exception as e:  # noqa: BLE001 — contract: never propagates
@@ -293,6 +291,7 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
         "/ping",
         "/docs",
         "/openapi.json",
+        "/api/healthz/worker",
         "/api/auth/login",
         "/api/auth/login/medico",
         "/api/auth/login/gestor",
@@ -342,9 +341,7 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
             # off the event loop while preserving the existing sync API of
             # SessionManager (used by other sync callers such as require_role).
             loop = asyncio.get_running_loop()
-            session = await loop.run_in_executor(
-                None, session_manager.get_session, request
-            )
+            session = await loop.run_in_executor(None, session_manager.get_session, request)
 
             # 2. Fallback: validate Supabase JWT from Authorization header
             if not session:
@@ -403,7 +400,9 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
         def _validate_sync() -> Optional[dict]:
             _anon_key = settings.supabase_anon_key
             if not _anon_key or _anon_key == "placeholder":
-                _anon_key = os.environ.get("SUPABASE_KEY") or os.environ.get("SUPABASE_ANON_KEY", "")
+                _anon_key = os.environ.get("SUPABASE_KEY") or os.environ.get(
+                    "SUPABASE_ANON_KEY", ""
+                )
 
             jwt_alg = "HS256"
             try:
@@ -417,7 +416,9 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
             if JWT_SECRET_RESOLVED and jwt_alg == "HS256":
                 payload = _decode_jwt_local(token, JWT_SECRET_RESOLVED)
                 if payload is None:
-                    logger.warning("Local JWT decode TOTAL FAIL — falling back to remote validation")
+                    logger.warning(
+                        "Local JWT decode TOTAL FAIL — falling back to remote validation"
+                    )
                 else:
                     user_id = payload.get("sub")
                     user_email = payload.get("email", "")
@@ -425,12 +426,16 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
                         return None
 
             if not user_id:
-                remote_user = _fetch_remote_user(token, settings.supabase_url, _anon_key, self._http_client)
+                remote_user = _fetch_remote_user(
+                    token, settings.supabase_url, _anon_key, self._http_client
+                )
                 if remote_user is None:
                     return None
                 user_id, user_email = remote_user["id"], remote_user["email"]
 
-            return _resolve_profile(user_id, user_email, token, get_sync_redis_client(), Database.get_anon_client())
+            return _resolve_profile(
+                user_id, user_email, token, get_sync_redis_client(), Database.get_anon_client()
+            )
 
         try:
             return await asyncio.wait_for(
