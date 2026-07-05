@@ -20,7 +20,7 @@ import {
   Calendar, ArrowLeftRight, Users, ClipboardList,
 } from 'lucide-react';
 
-// â”€â”€ Types â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Types ──────────────────────────────────────────────────────────────────────
 
 interface KpiData {
   economiaTotal: number;
@@ -39,7 +39,7 @@ interface ScatterPoint {
   reducao: number;
 }
 
-// â”€â”€ Helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Helpers ────────────────────────────────────────────────────────────────────
 
 function toMonth(dateStr: string): string {
   const d = new Date(dateStr);
@@ -52,7 +52,7 @@ function buildEconomyData(indicators: Indicator[]): EconomyPoint[] {
     const m = toMonth(ind.reference_date);
     if (!byMonth[m]) byMonth[m] = { month: m, retencao: 0, glosas: 0 };
     const cat = ind.category?.toLowerCase() || '';
-    if (cat.includes('retenc') || cat.includes('retenÃ§Ã£o')) byMonth[m].retencao += ind.value;
+    if (cat.includes('retenc') || cat.includes('retenção')) byMonth[m].retencao += ind.value;
     if (cat.includes('glosa')) byMonth[m].glosas += ind.value;
     if (cat.includes('financ') || cat.includes('economia')) {
       byMonth[m].retencao += ind.value * 0.6;
@@ -74,7 +74,7 @@ function buildScatterData(indicators: Indicator[], avgScore: number): ScatterPoi
   }));
 }
 
-// â”€â”€ Empty state â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Empty state ────────────────────────────────────────────────────────────────
 
 function EmptyChart({ message }: { message: string }) {
   return (
@@ -87,7 +87,7 @@ function EmptyChart({ message }: { message: string }) {
   );
 }
 
-// â”€â”€ Custom tooltip â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Custom tooltip ─────────────────────────────────────────────────────────────
 
 function CurrencyTooltip({ active, payload, label }: TooltipProps<number, string>) {
   if (!active || !payload?.length) return null;
@@ -96,14 +96,14 @@ function CurrencyTooltip({ active, payload, label }: TooltipProps<number, string
       <p className="font-bold text-white mb-2">{label}</p>
       {payload.map((p) => (
         <p key={p.name} style={{ color: p.color }}>
-          {p.name === 'retencao' ? 'RetenÃ§Ã£o' : 'Glosas'}: R$ {(p.value ?? 0).toLocaleString('pt-BR')}
+          {p.name === 'retencao' ? 'Retenção' : 'Glosas'}: R$ {(p.value ?? 0).toLocaleString('pt-BR')}
         </p>
       ))}
     </div>
   );
 }
 
-// â”€â”€ Page â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Page ───────────────────────────────────────────────────────────────────────
 
 const EMPTY_KPI: KpiData = {
   economiaTotal: 0,
@@ -145,7 +145,7 @@ export default function ManagerDashboardPage() {
       const indicators: Indicator[] = indicatorsResult.status === 'fulfilled' ? indicatorsResult.value : [];
       const tracks = tracksResult.status === 'fulfilled' ? tracksResult.value : [];
 
-      // Compute avg test score â€” cap at 5 tracks Ã— 20 lessons to avoid N+1
+      // Compute avg test score — cap at 5 tracks × 20 lessons to avoid N+1
       let avgScore = 0;
       let attemptCount = 0;
       if (tracks.length > 0) {
@@ -224,15 +224,15 @@ export default function ManagerDashboardPage() {
   const kpiCards = useMemo(() => [
     {
       label: 'Economia Projetada',
-      value: hasEconomy ? `R$ ${(kpi.economiaTotal / 1000).toFixed(0)}k` : 'â€”',
-      desc: hasEconomy ? 'RetenÃ§Ã£o + reduÃ§Ã£o de glosas' : 'Sem indicadores financeiros ainda',
+      value: hasEconomy ? `R$ ${(kpi.economiaTotal / 1000).toFixed(0)}k` : '—',
+      desc: hasEconomy ? 'Retenção + redução de glosas' : 'Sem indicadores financeiros ainda',
       icon: <DollarSign size={22} />,
       color: '#00dce5',
     },
     {
       label: 'Score de Engajamento',
-      value: hasEngagement ? `${kpi.engagementScore.toFixed(0)}pts` : 'â€”',
-      desc: hasEngagement ? `MÃ©dia de ${kpi.attemptCount} avaliaÃ§Ãµes` : 'Sem testes realizados ainda',
+      value: hasEngagement ? `${kpi.engagementScore.toFixed(0)}pts` : '—',
+      desc: hasEngagement ? `Média de ${kpi.attemptCount} avaliações` : 'Sem testes realizados ainda',
       icon: <TrendingUp size={22} />,
       color: '#E9C349',
     },
@@ -248,14 +248,14 @@ export default function ManagerDashboardPage() {
             <div className="flex items-center gap-3 mb-3">
               <div className="w-1.5 h-6 bg-[#00dce5] rounded-full shadow-[0_0_10px_rgba(0,220,229,0.5)]" />
               <span className="text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-widest">
-                Painel da Diretoria â€” VisÃ£o B2B
+                Painel da Diretoria — Visão B2B
               </span>
             </div>
             <h1 className="text-4xl md:text-5xl font-black text-[#041329] dark:text-white tracking-tighter">
               ROI do <span className="text-[#00dce5]">Engajamento.</span>
             </h1>
             <p className="text-sm text-[#76849f] dark:text-[#b9c7e4] mt-2 font-medium">
-              Impacto financeiro gerado pela capacitaÃ§Ã£o dos mÃ©dicos
+              Impacto financeiro gerado pela capacitação dos médicos
             </p>
           </div>
           {error && (
@@ -290,7 +290,7 @@ export default function ManagerDashboardPage() {
                     {icon}
                   </div>
                   <p className="text-[10px] font-black text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-widest mb-1">{label}</p>
-                  <h3 className="text-4xl font-black tracking-tighter" style={{ color: value === 'â€”' ? '#76849f' : color }}>{value}</h3>
+                  <h3 className="text-4xl font-black tracking-tighter" style={{ color: value === '—' ? '#76849f' : color }}>{value}</h3>
                   <p className="text-xs text-[#76849f] dark:text-slate-400 mt-2 font-medium">{desc}</p>
                 </>
               )}
@@ -301,7 +301,7 @@ export default function ManagerDashboardPage() {
         {/* Charts row */}
         <div className="grid grid-cols-1 gap-6">
 
-          {/* Chart 1: Line â€” Economia Projetada */}
+          {/* Chart 1: Line — Economia Projetada */}
           <motion.div
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
@@ -310,12 +310,12 @@ export default function ManagerDashboardPage() {
           >
             <div className="mb-6">
               <p className="text-[10px] font-black text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-widest mb-1">Economia Projetada</p>
-              <h3 className="text-lg font-black text-[#041329] dark:text-white">RetenÃ§Ã£o de Profissionais vs Glosas (R$)</h3>
+              <h3 className="text-lg font-black text-[#041329] dark:text-white">Retenção de Profissionais vs Glosas (R$)</h3>
             </div>
             {isLoading ? (
               <div className="h-56 bg-[#f2f4f6] dark:bg-[#041329] rounded-2xl animate-pulse" />
             ) : economyData.length === 0 ? (
-              <EmptyChart message="Nenhum indicador financeiro registrado. Importe dados de retenÃ§Ã£o/glosas para ver a sÃ©rie temporal." />
+              <EmptyChart message="Nenhum indicador financeiro registrado. Importe dados de retenção/glosas para ver a série temporal." />
             ) : (
               <ResponsiveContainer width="100%" height={220}>
                 <LineChart data={economyData} margin={{ top: 4, right: 4, left: -10, bottom: 0 }}>
@@ -323,7 +323,7 @@ export default function ManagerDashboardPage() {
                   <XAxis dataKey="month" tick={{ fontSize: 11, fill: '#76849f' }} axisLine={false} tickLine={false} />
                   <YAxis tick={{ fontSize: 10, fill: '#76849f' }} axisLine={false} tickLine={false} tickFormatter={(v) => `R$${(v / 1000).toFixed(0)}k`} />
                   <Tooltip content={<CurrencyTooltip />} />
-                  <Legend formatter={(v) => v === 'retencao' ? 'RetenÃ§Ã£o' : 'Glosas'} wrapperStyle={{ fontSize: 11, color: '#76849f' }} />
+                  <Legend formatter={(v) => v === 'retencao' ? 'Retenção' : 'Glosas'} wrapperStyle={{ fontSize: 11, color: '#76849f' }} />
                   <Line type="monotone" dataKey="retencao" stroke="#00dce5" strokeWidth={2.5} dot={false} activeDot={{ r: 5, fill: '#00dce5' }} />
                   <Line type="monotone" dataKey="glosas" stroke="#E9C349" strokeWidth={2.5} dot={false} strokeDasharray="5 3" activeDot={{ r: 5, fill: '#E9C349' }} />
                 </LineChart>
@@ -332,7 +332,7 @@ export default function ManagerDashboardPage() {
           </motion.div>
         </div>
 
-        {/* Chart 2: Scatter â€” ConclusÃ£o vs ReduÃ§Ã£o de Custos */}
+        {/* Chart 2: Scatter — Conclusão vs Redução de Custos */}
         <motion.div
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
@@ -341,34 +341,34 @@ export default function ManagerDashboardPage() {
         >
           <div className="mb-6 flex items-start justify-between">
             <div>
-              <p className="text-[10px] font-black text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-widest mb-1">CorrelaÃ§Ã£o de ROI</p>
+              <p className="text-[10px] font-black text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-widest mb-1">Correlação de ROI</p>
               <h3 className="text-lg font-black text-[#041329] dark:text-white">
-                ConclusÃ£o de Treinamentos vs ReduÃ§Ã£o de Custos (R$)
+                Conclusão de Treinamentos vs Redução de Custos (R$)
               </h3>
             </div>
             {scatterData.length > 0 && (
               <div className="flex items-center gap-2 bg-[#00dce5]/10 px-3 py-1.5 rounded-full">
                 <div className="w-2 h-2 rounded-full bg-[#00dce5]" />
-                <span className="text-[10px] font-bold text-[#00dce5] uppercase tracking-wider">CorrelaÃ§Ã£o Positiva</span>
+                <span className="text-[10px] font-bold text-[#00dce5] uppercase tracking-wider">Correlação Positiva</span>
               </div>
             )}
           </div>
           {isLoading ? (
             <div className="h-52 bg-[#f2f4f6] dark:bg-[#041329] rounded-2xl animate-pulse" />
           ) : scatterData.length === 0 ? (
-            <EmptyChart message="Dados insuficientes â€” Ã© preciso ter indicadores financeiros e testes realizados pelos mÃ©dicos." />
+            <EmptyChart message="Dados insuficientes — é preciso ter indicadores financeiros e testes realizados pelos médicos." />
           ) : (
             <ResponsiveContainer width="100%" height={210}>
               <ScatterChart margin={{ top: 4, right: 20, left: -10, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#ffffff08" />
                 <XAxis
-                  type="number" dataKey="conclusao" name="ConclusÃ£o"
+                  type="number" dataKey="conclusao" name="Conclusão"
                   domain={[0, 100]} tick={{ fontSize: 11, fill: '#76849f' }}
                   axisLine={false} tickLine={false} tickFormatter={(v) => `${v}%`}
-                  label={{ value: 'ConclusÃ£o de Treinamentos (%)', position: 'insideBottom', offset: -2, fontSize: 10, fill: '#76849f' }}
+                  label={{ value: 'Conclusão de Treinamentos (%)', position: 'insideBottom', offset: -2, fontSize: 10, fill: '#76849f' }}
                 />
                 <YAxis
-                  type="number" dataKey="reducao" name="ReduÃ§Ã£o"
+                  type="number" dataKey="reducao" name="Redução"
                   tick={{ fontSize: 10, fill: '#76849f' }} axisLine={false} tickLine={false}
                   tickFormatter={(v) => `R$${(v / 1000).toFixed(0)}k`}
                 />
@@ -379,8 +379,8 @@ export default function ManagerDashboardPage() {
                     const d = payload[0].payload;
                     return (
                       <div className="bg-[#0d1c32] border border-white/10 rounded-xl px-4 py-3 text-xs">
-                        <p className="text-white font-bold">ConclusÃ£o: {d.conclusao}%</p>
-                        <p className="text-[#00dce5]">ReduÃ§Ã£o: R$ {d.reducao.toLocaleString('pt-BR')}</p>
+                        <p className="text-white font-bold">Conclusão: {d.conclusao}%</p>
+                        <p className="text-[#00dce5]">Redução: R$ {d.reducao.toLocaleString('pt-BR')}</p>
                       </div>
                     );
                   }}
@@ -395,13 +395,13 @@ export default function ManagerDashboardPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           {[
             { href: '/manager/cockpit', label: 'Cockpit Gerencial', desc: 'Priorizar equipes por risco educacional', icon: <BarChart3 size={20} /> },
-            { href: '/manager/interventions', label: 'IntervenÃ§Ãµes Educacionais', desc: 'Acompanhar aÃ§Ãµes, prazos e resultados', icon: <ClipboardList size={20} /> },
-            { href: '/manager/rostering', label: 'Painel de Escala IA', desc: 'Monitorar cobertura e orientaÃ§Ã£o consultiva', icon: <ClipboardList size={20} /> },
-            { href: '/manager/schedule', label: 'Escala Operacional', desc: 'Montar e publicar plantÃµes', icon: <Calendar size={20} /> },
-            { href: '/manager/shift-swaps', label: 'Trocas de PlantÃ£o', desc: 'Aprovar solicitaÃ§Ãµes pendentes', icon: <ArrowLeftRight size={20} /> },
+            { href: '/manager/interventions', label: 'Intervenções Educacionais', desc: 'Acompanhar ações, prazos e resultados', icon: <ClipboardList size={20} /> },
+            { href: '/manager/rostering', label: 'Painel de Escala IA', desc: 'Monitorar cobertura e orientação consultiva', icon: <ClipboardList size={20} /> },
+            { href: '/manager/schedule', label: 'Escala Operacional', desc: 'Montar e publicar plantões', icon: <Calendar size={20} /> },
+            { href: '/manager/shift-swaps', label: 'Trocas de Plantão', desc: 'Aprovar solicitações pendentes', icon: <ArrowLeftRight size={20} /> },
             { href: '/manager/tracks', label: 'Trilhas', desc: 'Criar e organizar treinamentos', icon: <BookOpen size={20} /> },
             { href: '/manager/users', label: 'Equipe Hospitalar', desc: 'Convidar e administrar equipe', icon: <Users size={20} /> },
-            { href: '/manager/doubts', label: 'Central de DÃºvidas', desc: 'Responder casos abertos', icon: <MessageSquare size={20} /> },
+            { href: '/manager/doubts', label: 'Central de Dúvidas', desc: 'Responder casos abertos', icon: <MessageSquare size={20} /> },
           ].map((action, i) => (
             <motion.div
               key={action.href}

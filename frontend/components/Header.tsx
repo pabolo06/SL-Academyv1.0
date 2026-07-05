@@ -6,8 +6,9 @@ import { Bell, Settings, LogOut, MessageSquare, Check, X, Edit2, Loader2 } from 
 import { motion, AnimatePresence } from 'framer-motion';
 import { useAuth } from '@/lib/hooks/useAuth';
 import { useTheme } from '@/lib/hooks/useTheme';
+import { fetchApi } from '@/lib/api/client';
 
-// â”€â”€â”€ Types â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ─── Types ────────────────────────────────────────────────────────────────────
 
 interface DoubtNotif {
   kind: 'doubt';
@@ -30,19 +31,16 @@ interface DoubtApiItem {
 type Notif = DoubtNotif;
 
 async function fetchPendingDoubts(): Promise<DoubtApiItem[]> {
-  const response = await fetch('/api/doubts?status=pending', { credentials: 'include' });
-
-  if (!response.ok) {
-    throw new Error('Failed to load pending doubts');
-  }
-
-  const data: unknown = await response.json();
+  // Use the shared fetchApi client so the Supabase Bearer token is attached and
+  // the request hits the backend directly (API_URL). A raw same-origin fetch with
+  // only cookies is rejected with 401 by the backend's get_current_user.
+  const data = await fetchApi<DoubtApiItem[]>('/api/doubts?status=pending');
 
   if (!Array.isArray(data)) {
     throw new Error('Invalid pending doubts response');
   }
 
-  return data as DoubtApiItem[];
+  return data;
 }
 
 function timeAgo(iso: string): string {
@@ -53,7 +51,7 @@ function timeAgo(iso: string): string {
   return `${Math.floor(diff / 86400)}d`;
 }
 
-// â”€â”€â”€ Hooks â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ─── Hooks ────────────────────────────────────────────────────────────────────
 
 function useClickOutside(ref: React.RefObject<HTMLElement | null>, handler: () => void) {
   useEffect(() => {
@@ -65,7 +63,7 @@ function useClickOutside(ref: React.RefObject<HTMLElement | null>, handler: () =
   }, [ref, handler]);
 }
 
-// â”€â”€â”€ Notifications Dropdown â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ─── Notifications Dropdown ───────────────────────────────────────────────────
 
 function NotificationsDropdown({ onClose }: { onClose: () => void }) {
   const router = useRouter();
@@ -86,8 +84,8 @@ function NotificationsDropdown({ onClose }: { onClose: () => void }) {
       const doubts: Notif[] = doubtsData.slice(0, 8).map((d) => ({
         kind: 'doubt',
         id: d.id,
-        doctorName: d.profiles?.display_name || d.profiles?.full_name || 'MÃ©dico',
-        text: (d.text ?? '').slice(0, 60) + ((d.text?.length ?? 0) > 60 ? 'â€¦' : ''),
+        doctorName: d.profiles?.display_name || d.profiles?.full_name || 'Médico',
+        text: (d.text ?? '').slice(0, 60) + ((d.text?.length ?? 0) > 60 ? '…' : ''),
         created_at: d.created_at,
       }));
 
@@ -98,7 +96,7 @@ function NotificationsDropdown({ onClose }: { onClose: () => void }) {
       setError(null);
     } catch {
       setNotifs([]);
-      setError('NÃ£o foi possÃ­vel carregar as dÃºvidas pendentes.');
+      setError('Não foi possível carregar as dúvidas pendentes.');
     } finally {
       setLoading(false);
     }
@@ -126,7 +124,7 @@ function NotificationsDropdown({ onClose }: { onClose: () => void }) {
       className="absolute right-0 top-full mt-2 w-80 bg-white dark:bg-[#0d1c32] rounded-2xl border border-gray-200 dark:border-[#00dce5]/15 shadow-2xl z-50 overflow-hidden"
     >
       <div className="px-4 py-3 border-b border-gray-100 dark:border-[#1a3a4f] flex items-center justify-between">
-        <span className="text-sm font-bold text-[#041329] dark:text-white">NotificaÃ§Ãµes</span>
+        <span className="text-sm font-bold text-[#041329] dark:text-white">Notificações</span>
         <button onClick={onClose} className="text-[#76849f] hover:text-[#041329] dark:hover:text-white transition-colors">
           <X size={14} />
         </button>
@@ -150,7 +148,7 @@ function NotificationsDropdown({ onClose }: { onClose: () => void }) {
       ) : notifs.length === 0 ? (
         <div className="py-10 text-center">
           <Bell size={24} className="text-[#76849f] mx-auto mb-2 opacity-40" />
-          <p className="text-sm text-[#76849f] dark:text-[#b9c7e4]">Nenhuma notificaÃ§Ã£o pendente</p>
+          <p className="text-sm text-[#76849f] dark:text-[#b9c7e4]">Nenhuma notificação pendente</p>
         </div>
       ) : (
         <div className="max-h-80 overflow-y-auto divide-y divide-gray-100 dark:divide-[#1a3a4f]">
@@ -169,7 +167,7 @@ function NotificationsDropdown({ onClose }: { onClose: () => void }) {
                   <span className="text-xs text-[#76849f] flex-shrink-0">{timeAgo(n.created_at)}</span>
                 </div>
                 <p className="text-xs text-[#76849f] dark:text-[#b9c7e4] mt-0.5 leading-snug">
-                  {`DÃºvida: "${n.text}"`}
+                  {`Dúvida: "${n.text}"`}
                 </p>
               </div>
             </button>
@@ -183,7 +181,7 @@ function NotificationsDropdown({ onClose }: { onClose: () => void }) {
             onClick={() => { router.push('/manager/doubts'); onClose(); }}
             className="text-xs font-semibold text-[#00dce5] hover:underline"
           >
-            Ver todas as pendÃªncias â†’
+            Ver todas as pendências →
           </button>
         </div>
       )}
@@ -191,7 +189,7 @@ function NotificationsDropdown({ onClose }: { onClose: () => void }) {
   );
 }
 
-// â”€â”€â”€ Settings Dropdown â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ─── Settings Dropdown ────────────────────────────────────────────────────────
 
 function SettingsDropdown({ onClose }: { onClose: () => void }) {
   const { theme, toggle } = useTheme();
@@ -208,7 +206,7 @@ function SettingsDropdown({ onClose }: { onClose: () => void }) {
       className="absolute right-0 top-full mt-2 w-52 bg-white dark:bg-[#0d1c32] rounded-2xl border border-gray-200 dark:border-[#00dce5]/15 shadow-2xl z-50 overflow-hidden"
     >
       <div className="px-4 py-3 border-b border-gray-100 dark:border-[#1a3a4f]">
-        <span className="text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide">ConfiguraÃ§Ãµes</span>
+        <span className="text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide">Configurações</span>
       </div>
       <div className="p-2">
         <button
@@ -227,7 +225,7 @@ function SettingsDropdown({ onClose }: { onClose: () => void }) {
   );
 }
 
-// â”€â”€â”€ Inline Name Editor â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ─── Inline Name Editor ───────────────────────────────────────────────────────
 
 function NameEditor({ current, onSave, onCancel }: { current: string; onSave: (v: string) => void; onCancel: () => void }) {
   const [val, setVal] = useState(current);
@@ -252,7 +250,7 @@ function NameEditor({ current, onSave, onCancel }: { current: string; onSave: (v
   );
 }
 
-// â”€â”€â”€ Main Header â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ─── Main Header ──────────────────────────────────────────────────────────────
 
 interface HeaderProps {
   onMenuOpen?: () => void;
@@ -287,25 +285,25 @@ export function Header({ onMenuOpen }: HeaderProps) {
   }, [user?.role, user?.hospital_id]);
 
   const getPageTitle = () => {
-    if (pathname === '/dashboard') return 'Ãrea ClÃ­nica';
+    if (pathname === '/dashboard') return 'Área Clínica';
     if (pathname === '/manager/dashboard') return 'Centro de Controle';
     if (pathname.includes('/manager/cockpit')) return 'Cockpit Gerencial';
-    if (pathname.includes('/manager/interventions')) return 'IntervenÃ§Ãµes Educacionais';
-    if (pathname.includes('/manager/teams/')) return 'DossiÃª de Equipe';
-    if (pathname.includes('/manager/doctors/')) return 'DossiÃª Individual';
+    if (pathname.includes('/manager/interventions')) return 'Intervenções Educacionais';
+    if (pathname.includes('/manager/teams/')) return 'Dossiê de Equipe';
+    if (pathname.includes('/manager/doctors/')) return 'Dossiê Individual';
     if (pathname.includes('/manager/rostering')) return 'Painel de Escala IA';
     if (pathname.includes('/manager/schedule')) return 'Escala Operacional';
-    if (pathname.includes('/manager/shift-swaps')) return 'Trocas de PlantÃ£o';
+    if (pathname.includes('/manager/shift-swaps')) return 'Trocas de Plantão';
     if (pathname.includes('/manager/tracks')) return 'Trilhas de Treinamento';
     if (pathname.includes('/manager/users')) return 'Equipe Hospitalar';
-    if (pathname.includes('/manager/doubts')) return 'Central de DÃºvidas';
+    if (pathname.includes('/manager/doubts')) return 'Central de Dúvidas';
     if (pathname.includes('/tracks')) return 'Aprimoramento Cognitivo';
-    if (pathname.includes('/doubts')) return 'ResoluÃ§Ã£o de Casos';
+    if (pathname.includes('/doubts')) return 'Resolução de Casos';
     if (pathname.includes('/shifts')) return 'Escala';
-    return 'VisÃ£o Geral';
+    return 'Visão Geral';
   };
 
-  const displayName = user?.display_name || user?.email?.split('@')[0] || 'â€”';
+  const displayName = user?.display_name || user?.email?.split('@')[0] || '—';
   const initials = displayName.split(' ').slice(0, 2).map((w: string) => w[0]).join('').toUpperCase().slice(0, 2);
 
   const handleSaveName = async (name: string) => {
@@ -346,7 +344,7 @@ export function Header({ onMenuOpen }: HeaderProps) {
             <div className="relative">
               <button
                 onClick={() => { setShowNotif(v => !v); setShowSettings(false); }}
-                aria-label={notifCountError ? 'Erro ao carregar notificaÃ§Ãµes' : 'NotificaÃ§Ãµes'}
+                aria-label={notifCountError ? 'Erro ao carregar notificações' : 'Notificações'}
                 className="w-11 h-11 rounded-full flex items-center justify-center text-[#041329] dark:text-white hover:bg-[#f2f4f6] dark:hover:bg-white/5 transition-colors relative"
               >
                 <Bell size={19} />
@@ -399,7 +397,7 @@ export function Header({ onMenuOpen }: HeaderProps) {
                 <div
                   className="flex items-center gap-1.5 cursor-pointer group"
                   onClick={() => setEditingName(true)}
-                  title="Clique para editar seu nome de exibiÃ§Ã£o"
+                  title="Clique para editar seu nome de exibição"
                 >
                   <div className="text-sm font-bold text-[#041329] dark:text-white group-hover:text-[#00dce5] transition-colors">
                     {displayName}
@@ -408,7 +406,7 @@ export function Header({ onMenuOpen }: HeaderProps) {
                 </div>
               )}
               <div className="text-xs font-semibold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wider">
-                {user?.role === 'manager' ? 'Diretor ClÃ­nico' : 'CirurgiÃ£o'}
+                {user?.role === 'manager' ? 'Diretor Clínico' : 'Cirurgião'}
               </div>
             </div>
 

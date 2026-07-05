@@ -115,7 +115,7 @@ function GroupSummary({
                 <span className="text-xs font-black text-slate-500 dark:text-slate-400">{group.count}</span>
               </div>
               <div className="mt-2 flex flex-wrap gap-2 text-[10px] font-black uppercase tracking-widest">
-                <span className="text-red-600 dark:text-red-300">{group.critical_count} crÃ­ticas</span>
+                <span className="text-red-600 dark:text-red-300">{group.critical_count} críticas</span>
                 <span className="text-amber-600 dark:text-amber-300">
                   {group.sla_breached_count} SLA estourado
                 </span>
@@ -147,7 +147,7 @@ function CriticalityReview({
     try {
       await onReview(doubt.id, criticality, theme);
     } catch (err: unknown) {
-      setError(getErrorMessage(err, 'NÃ£o foi possÃ­vel revisar a dÃºvida.'));
+      setError(getErrorMessage(err, 'Não foi possível revisar a dúvida.'));
     } finally {
       setIsSaving(false);
     }
@@ -213,7 +213,7 @@ function DoubtItem({
             </span>
           </div>
           <p className="text-xs font-bold uppercase tracking-widest text-slate-500 dark:text-slate-400">
-            {doubt.track.name} Â· {doubt.lesson.name}
+            {doubt.track.name} · {doubt.lesson.name}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -255,7 +255,7 @@ function DoubtItem({
             href={`/manager/teams/${doubt.primary_team.id}`}
             className="inline-flex items-center gap-2 text-xs font-black uppercase tracking-widest text-cyan-700 hover:text-cyan-900 dark:text-cyan-300"
           >
-            DossiÃª da equipe <ExternalLink size={13} />
+            Dossiê da equipe <ExternalLink size={13} />
           </Link>
         )}
         {doubt.doctor.id && (
@@ -263,7 +263,7 @@ function DoubtItem({
             href={`/manager/doctors/${doubt.doctor.id}`}
             className="inline-flex items-center gap-2 text-xs font-black uppercase tracking-widest text-cyan-700 hover:text-cyan-900 dark:text-cyan-300"
           >
-            DossiÃª do mÃ©dico <ExternalLink size={13} />
+            Dossiê do médico <ExternalLink size={13} />
           </Link>
         )}
       </div>
@@ -360,13 +360,13 @@ export default function ManagerDoubtsPage() {
           <div className="flex flex-col gap-6 md:flex-row md:items-end md:justify-between">
             <div>
               <p className="mb-3 text-[10px] font-black uppercase tracking-[0.35em] text-slate-500 dark:text-slate-400">
-                OperaÃ§Ã£o educacional
+                Operação educacional
               </p>
               <h1 className="text-3xl font-black tracking-tight text-slate-950 dark:text-white md:text-5xl">
-                Central de DÃºvidas
+                Central de Dúvidas
               </h1>
               <p className="mt-3 max-w-2xl text-sm font-semibold leading-6 text-slate-600 dark:text-slate-300">
-                Acompanhe SLA, recorrÃªncia, criticidade e temas sem alterar o status legado das dÃºvidas.
+                Acompanhe SLA, recorrência, criticidade e temas sem alterar o status legado das dúvidas.
               </p>
             </div>
             <button
@@ -390,7 +390,7 @@ export default function ManagerDoubtsPage() {
             <p className="mt-3 text-4xl font-black text-amber-600">{pendingDoubts.length}</p>
           </div>
           <div className="rounded-2xl bg-white p-5 dark:bg-[#0d1c32]">
-            <p className="text-xs font-black uppercase tracking-widest text-slate-500">CrÃ­ticas</p>
+            <p className="text-xs font-black uppercase tracking-widest text-slate-500">Críticas</p>
             <p className="mt-3 text-4xl font-black text-red-600">{doubts?.critical_count ?? 0}</p>
           </div>
           <div className="rounded-2xl bg-white p-5 dark:bg-[#0d1c32]">
@@ -453,7 +453,7 @@ export default function ManagerDoubtsPage() {
             <div className="flex items-start gap-3">
               <AlertCircle size={18} />
               <div>
-                <p className="text-sm font-black">Erro ao carregar dÃºvidas gerenciais.</p>
+                <p className="text-sm font-black">Erro ao carregar dúvidas gerenciais.</p>
                 <button type="button" onClick={() => refresh()} className="mt-3 text-xs font-black uppercase tracking-widest underline">
                   Tentar novamente
                 </button>
@@ -472,7 +472,7 @@ export default function ManagerDoubtsPage() {
           <div className="rounded-2xl border border-slate-200 bg-white p-12 text-center dark:border-white/10 dark:bg-[#0d1c32]">
             <Clock3 className="mx-auto mb-4 text-slate-400" />
             <p className="text-sm font-black uppercase tracking-widest text-slate-600 dark:text-slate-300">
-              Nenhuma dÃºvida encontrada
+              Nenhuma dúvida encontrada
             </p>
           </div>
         ) : (
@@ -509,7 +509,7 @@ export default function ManagerDoubtsPage() {
 
       <InterventionDrawer
         isOpen={Boolean(interventionDraft)}
-        title="IntervenÃ§Ã£o a partir da dÃºvida"
+        title="Intervenção a partir da dúvida"
         draft={interventionDraft}
         onClose={() => setInterventionDraft(null)}
       />

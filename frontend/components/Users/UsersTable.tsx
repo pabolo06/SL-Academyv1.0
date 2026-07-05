@@ -11,10 +11,10 @@ import type { CreateUserRequest, HospitalTeamListItem, PrimaryTeamRef, User } fr
 import { ApiError, teamsApi, userApi } from '@/lib/api';
 import { API_URL } from '@/lib/config';
 
-// â”€â”€â”€ Helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ─── Helpers ─────────────────────────────────────────────────────────────────
 
 const roleLabel = (role: string) =>
-  role === 'admin' ? 'Admin' : role === 'manager' ? 'Gestor' : 'MÃ©dico';
+  role === 'admin' ? 'Admin' : role === 'manager' ? 'Gestor' : 'Médico';
 const roleBadge = (role: string) =>
   role === 'admin'
     ? 'bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300'
@@ -34,7 +34,7 @@ const getErrorMessage = (error: unknown, fallback: string) =>
 const makeIdempotencyKey = (prefix: string) =>
   `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 
-// â”€â”€â”€ Invite Modal â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ─── Invite Modal ─────────────────────────────────────────────────────────────
 
 function InviteModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: () => void }) {
   const [form, setForm] = useState<CreateUserRequest>({ email: '', full_name: '', role: 'doctor' });
@@ -46,7 +46,7 @@ function InviteModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form.email || !form.full_name) { setError('Preencha todos os campos obrigatÃ³rios.'); return; }
+    if (!form.email || !form.full_name) { setError('Preencha todos os campos obrigatórios.'); return; }
     setLoading(true);
     setError('');
     try {
@@ -105,7 +105,7 @@ function InviteModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (
               <div>
                 <p className="text-sm font-bold text-emerald-700 dark:text-emerald-300">Convite criado para {inviteEmail}</p>
                 <p className="text-xs text-emerald-700/80 dark:text-emerald-400 mt-1">
-                  Copie o link abaixo e envie ao profissional. Ao acessar, ele poderÃ¡ definir uma senha e entrar na plataforma.
+                  Copie o link abaixo e envie ao profissional. Ao acessar, ele poderá definir uma senha e entrar na plataforma.
                 </p>
               </div>
             </div>
@@ -172,7 +172,7 @@ function InviteModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (
               type="text"
               value={form.full_name}
               onChange={e => setForm(f => ({ ...f, full_name: e.target.value }))}
-              placeholder="Dr. JoÃ£o Silva"
+              placeholder="Dr. João Silva"
               className="w-full px-4 py-3 rounded-xl border border-gray-200 dark:border-[#1a3a4f] bg-[#f7f9fb] dark:bg-[#041329] text-[#041329] dark:text-white placeholder-[#76849f] focus:outline-none focus:ring-2 focus:ring-[#00dce5] text-sm"
             />
           </div>
@@ -207,7 +207,7 @@ function InviteModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (
           )}
 
           <p className="text-xs text-[#76849f] dark:text-[#b9c7e4] leading-relaxed">
-            SerÃ¡ gerado um link de convite para vocÃª copiar e enviar ao profissional (WhatsApp, e-mail pessoal, etc).
+            Será gerado um link de convite para você copiar e enviar ao profissional (WhatsApp, e-mail pessoal, etc).
           </p>
 
           <div className="flex gap-3 pt-2">
@@ -234,7 +234,7 @@ function InviteModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (
   );
 }
 
-// â”€â”€â”€ Edit Modal â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ─── Edit Modal ───────────────────────────────────────────────────────────────
 
 function EditModal({ user, onClose, onSuccess }: { user: User; onClose: () => void; onSuccess: () => void }) {
   const [role, setRole] = useState<User['role']>(user.role);
@@ -279,7 +279,7 @@ function EditModal({ user, onClose, onSuccess }: { user: User; onClose: () => vo
             </div>
             <div>
               <p className="font-semibold text-[#041329] dark:text-white text-sm">{user.full_name}</p>
-              <p className="text-xs text-[#76849f] dark:text-[#b9c7e4]">{user.email ?? 'Email nÃ£o informado'}</p>
+              <p className="text-xs text-[#76849f] dark:text-[#b9c7e4]">{user.email ?? 'Email não informado'}</p>
             </div>
           </div>
 
@@ -310,7 +310,7 @@ function EditModal({ user, onClose, onSuccess }: { user: User; onClose: () => vo
             <div>
               <p className="text-sm font-semibold text-[#041329] dark:text-white">Ponto Focal</p>
               <p className="text-xs text-[#76849f] dark:text-[#b9c7e4] mt-0.5">
-                Acesso de supervisÃ£o a todas as trilhas
+                Acesso de supervisão a todas as trilhas
               </p>
             </div>
             <button
@@ -350,7 +350,7 @@ function EditModal({ user, onClose, onSuccess }: { user: User; onClose: () => vo
   );
 }
 
-// â”€â”€â”€ Activity Modal â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ─── Activity Modal ───────────────────────────────────────────────────────────
 
 interface ActivityStats {
   doubts: number;
@@ -377,7 +377,7 @@ function ActivityModal({ user, onClose }: { user: User; onClose: () => void }) {
   }, [user.id]);
 
   const items = [
-    { label: 'DÃºvidas enviadas', value: stats?.doubts ?? 0 },
+    { label: 'Dúvidas enviadas', value: stats?.doubts ?? 0 },
     { label: 'Testes realizados', value: stats?.testAttempts ?? 0 },
     { label: 'Tarefas ML', value: stats?.mlTasks ?? 0 },
   ];
@@ -434,7 +434,7 @@ function ActivityModal({ user, onClose }: { user: User; onClose: () => void }) {
   );
 }
 
-// â”€â”€â”€ Delete Confirm â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ─── Delete Confirm ───────────────────────────────────────────────────────────
 
 function DeleteConfirm({ user, onClose, onSuccess }: { user: User; onClose: () => void; onSuccess: () => void }) {
   const [loading, setLoading] = useState(false);
@@ -466,7 +466,7 @@ function DeleteConfirm({ user, onClose, onSuccess }: { user: User; onClose: () =
         </div>
         <h3 className="text-lg font-black text-[#041329] dark:text-white text-center mb-2">Remover profissional?</h3>
         <p className="text-sm text-[#76849f] dark:text-[#b9c7e4] text-center mb-6">
-          <span className="font-semibold text-[#041329] dark:text-white">{user.full_name}</span> perderÃ¡ acesso Ã  plataforma. Esta aÃ§Ã£o pode ser revertida pelo suporte.
+          <span className="font-semibold text-[#041329] dark:text-white">{user.full_name}</span> perderá acesso à plataforma. Esta ação pode ser revertida pelo suporte.
         </p>
 
         {error && (
@@ -494,7 +494,7 @@ function DeleteConfirm({ user, onClose, onSuccess }: { user: User; onClose: () =
   );
 }
 
-// â”€â”€â”€ Doctor Team Assignment â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ─── Doctor Team Assignment ──────────────────────────────────────────────────
 
 interface DoctorTeamAssignmentControlProps {
   user: User;
@@ -506,10 +506,10 @@ interface DoctorTeamAssignmentControlProps {
 
 function assignmentErrorMessage(error: unknown): string {
   if (error instanceof ApiError && (error.status === 404 || error.status === 403)) {
-    return 'NÃ£o foi possÃ­vel alterar o vÃ­nculo. A equipe ou mÃ©dico nÃ£o existe neste hospital.';
+    return 'Não foi possível alterar o vínculo. A equipe ou médico não existe neste hospital.';
   }
 
-  return getErrorMessage(error, 'NÃ£o foi possÃ­vel alterar a equipe principal.');
+  return getErrorMessage(error, 'Não foi possível alterar a equipe principal.');
 }
 
 function DoctorTeamAssignmentControl({
@@ -601,14 +601,14 @@ function DoctorTeamAssignmentControl({
         <p className="mt-1 text-xs font-semibold text-red-600 dark:text-red-400">{error}</p>
       ) : (
         <p className="mt-1 text-xs text-[#76849f] dark:text-[#b9c7e4]">
-          {user.primary_team?.name ?? 'Sem vÃ­nculo de equipe'}
+          {user.primary_team?.name ?? 'Sem vínculo de equipe'}
         </p>
       )}
     </div>
   );
 }
 
-// â”€â”€â”€ Main Table â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ─── Main Table ───────────────────────────────────────────────────────────────
 
 type SortField = 'full_name' | 'role' | 'created_at';
 type Modal = { type: 'invite' } | { type: 'edit'; user: User } | { type: 'activity'; user: User } | { type: 'delete'; user: User };
@@ -747,8 +747,8 @@ export function UsersTable({
             onChange={e => { setRoleFilter(e.target.value); setPage(1); }}
             className="px-4 py-2.5 text-sm border border-gray-200 dark:border-[#1a3a4f] rounded-xl bg-[#f7f9fb] dark:bg-[#0a1622] text-[#041329] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#00dce5] transition-all"
           >
-            <option value="all">Todos os papÃ©is</option>
-            <option value="doctor">MÃ©dicos</option>
+            <option value="all">Todos os papéis</option>
+            <option value="doctor">Médicos</option>
             <option value="manager">Gestores</option>
           </select>
           <select
@@ -860,7 +860,7 @@ export function UsersTable({
                     Equipe principal
                   </th>
                   <th className="px-5 py-3.5 text-right text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide">
-                    AÃ§Ãµes
+                    Ações
                   </th>
                 </tr>
               </thead>
@@ -896,7 +896,7 @@ export function UsersTable({
                     <td className="hidden md:table-cell px-5 py-4">
                       {u.is_focal_point
                         ? <Star size={16} className="text-amber-400 fill-amber-400" />
-                        : <span className="text-[#76849f] dark:text-[#1a3a4f] text-lg">â€”</span>}
+                        : <span className="text-[#76849f] dark:text-[#1a3a4f] text-lg">—</span>}
                     </td>
                     {/* Date */}
                     <td className="hidden md:table-cell px-5 py-4 text-sm text-[#76849f] dark:text-[#b9c7e4]">{fmtDate(u.created_at)}</td>
@@ -913,7 +913,7 @@ export function UsersTable({
                       ) : (
                         <span className="inline-flex items-center gap-1.5 rounded-full bg-gray-100 px-2.5 py-1 text-xs font-semibold text-[#76849f] dark:bg-[#041329] dark:text-[#b9c7e4]">
                           <UsersRound size={12} />
-                          NÃ£o aplicÃ¡vel
+                          Não aplicável
                         </span>
                       )}
                     </td>
@@ -953,7 +953,7 @@ export function UsersTable({
         {/* Pagination */}
         {!loading && filtered.length > PER_PAGE && (
           <div className="mt-5 flex items-center justify-between">
-            <p className="text-xs text-[#76849f] dark:text-[#b9c7e4]">PÃ¡gina {page} de {totalPages}</p>
+            <p className="text-xs text-[#76849f] dark:text-[#b9c7e4]">Página {page} de {totalPages}</p>
             <div className="flex gap-2">
               <button
                 onClick={() => setPage(p => Math.max(1, p - 1))}

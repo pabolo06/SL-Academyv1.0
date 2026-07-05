@@ -134,15 +134,15 @@ function TrackManagementIndicators({
                   className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#E9C349] px-4 py-3 text-[10px] font-black uppercase tracking-widest text-[#041329] transition hover:bg-[#F0D47A] disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   <Plus size={13} />
-                  IntervenÃ§Ã£o
+                  Intervenção
                 </button>
               </div>
 
               <div className="mt-6 grid grid-cols-2 gap-3 md:grid-cols-4">
-                <Metric label="ConclusÃ£o" value={formatPercent(indicator.completion_rate)} />
+                <Metric label="Conclusão" value={formatPercent(indicator.completion_rate)} />
                 <Metric label="Atrasos" value={indicator.delayed_count} />
-                <Metric label="PrÃ©-teste" value={formatScore(indicator.pre_test_avg)} />
-                <Metric label="PÃ³s-teste" value={formatScore(indicator.post_test_avg)} />
+                <Metric label="Pré-teste" value={formatScore(indicator.pre_test_avg)} />
+                <Metric label="Pós-teste" value={formatScore(indicator.post_test_avg)} />
               </div>
 
               <div className="mt-6 space-y-5">
@@ -173,7 +173,7 @@ function TrackManagementIndicators({
                 )}
                 <div>
                   <p className="mb-2 text-[9px] font-black uppercase tracking-widest text-[#D6E3FF]/40">
-                    QuestÃµes com mais erros
+                    Questões com mais erros
                   </p>
                   {indicator.top_wrong_questions.length === 0 ? (
                     <p className="text-xs font-bold text-[#D6E3FF]/30">Sem erros recorrentes retornados.</p>
@@ -193,7 +193,7 @@ function TrackManagementIndicators({
                   )}
                 </div>
                 <RiskRefs title="Equipes em risco" refs={indicator.risk_teams} />
-                <RiskRefs title="MÃ©dicos em risco" refs={indicator.risk_doctors} />
+                <RiskRefs title="Médicos em risco" refs={indicator.risk_doctors} />
               </div>
             </article>
           ))}
@@ -219,9 +219,9 @@ function InterventionDrawer({
 
   useEffect(() => {
     if (indicator) {
-      setTitle(`IntervenÃ§Ã£o educacional: ${indicator.track.name}`);
+      setTitle(`Intervenção educacional: ${indicator.track.name}`);
       setDescription(
-        `AÃ§Ã£o de acompanhamento para trilha crÃ­tica ${indicator.track.name}. ConclusÃ£o: ${formatPercent(indicator.completion_rate)}. Atrasos: ${indicator.delayed_count}.`
+        `Ação de acompanhamento para trilha crítica ${indicator.track.name}. Conclusão: ${formatPercent(indicator.completion_rate)}. Atrasos: ${indicator.delayed_count}.`
       );
     }
   }, [indicator]);
@@ -239,17 +239,17 @@ function InterventionDrawer({
         <div className="flex items-start justify-between gap-4">
           <div>
             <p className="text-[10px] font-black uppercase tracking-[0.3em] text-[#E9C349]">
-              Nova intervenÃ§Ã£o
+              Nova intervenção
             </p>
             <h2 className="mt-2 text-2xl font-black text-white">{indicator.track.name}</h2>
             <p className="mt-2 text-xs font-bold text-[#D6E3FF]/50">
-              Origem: track Â· Equipe: {indicator.risk_teams[0]?.name}
+              Origem: track · Equipe: {indicator.risk_teams[0]?.name}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Fechar criaÃ§Ã£o de intervenÃ§Ã£o"
+            aria-label="Fechar criação de intervenção"
             className="rounded-lg border border-white/10 p-2 text-white hover:bg-white/5"
           >
             <X size={18} />
@@ -259,7 +259,7 @@ function InterventionDrawer({
         <form onSubmit={handleSubmit} className="mt-8 flex flex-1 flex-col gap-5">
           <label className="space-y-2">
             <span className="text-[10px] font-black uppercase tracking-widest text-[#D6E3FF]/40">
-              TÃ­tulo
+              Título
             </span>
             <input
               value={title}
@@ -270,7 +270,7 @@ function InterventionDrawer({
           </label>
           <label className="flex flex-1 flex-col gap-2">
             <span className="text-[10px] font-black uppercase tracking-widest text-[#D6E3FF]/40">
-              DescriÃ§Ã£o
+              Descrição
             </span>
             <textarea
               value={description}
@@ -285,7 +285,7 @@ function InterventionDrawer({
             className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#E9C349] px-5 py-4 text-[10px] font-black uppercase tracking-widest text-[#041329] hover:bg-[#F0D47A] disabled:opacity-50"
           >
             {isSubmitting ? <RefreshCw size={14} className="animate-spin" /> : <Save size={14} />}
-            Criar intervenÃ§Ã£o
+            Criar intervenção
           </button>
         </form>
       </div>
@@ -351,7 +351,7 @@ export default function TrackManagementPage() {
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!formData.title.trim()) {
-      setError('TÃ­tulo Ã© obrigatÃ³rio');
+      setError('Título é obrigatório');
       return;
     }
     setIsSubmitting(true);
@@ -370,7 +370,7 @@ export default function TrackManagementPage() {
       await Promise.all([fetchTracks(), refreshIndicators()]);
       setTimeout(() => setSuccessMsg(''), 3000);
     } catch (err: unknown) {
-      setError(getErrorMessage(err, 'Falha na gravaÃ§Ã£o dos dados'));
+      setError(getErrorMessage(err, 'Falha na gravação dos dados'));
     } finally {
       setIsSubmitting(false);
     }
@@ -388,7 +388,7 @@ export default function TrackManagementPage() {
       await Promise.all([fetchTracks(), refreshIndicators()]);
       setTimeout(() => setSuccessMsg(''), 3000);
     } catch (err: unknown) {
-      setError(getErrorMessage(err, 'Erro na exclusÃ£o do registro'));
+      setError(getErrorMessage(err, 'Erro na exclusão do registro'));
     }
   }
 
@@ -414,11 +414,11 @@ export default function TrackManagementPage() {
         },
         makeIdempotencyKey('track-intervention')
       );
-      setSuccessMsg('INTERVENÃ‡ÃƒO CRIADA');
+      setSuccessMsg('INTERVENÇÃO CRIADA');
       setInterventionSource(null);
       setTimeout(() => setSuccessMsg(''), 3000);
     } catch (err: unknown) {
-      setError(getErrorMessage(err, 'Erro ao criar intervenÃ§Ã£o'));
+      setError(getErrorMessage(err, 'Erro ao criar intervenção'));
     } finally {
       setIsSubmittingIntervention(false);
     }
@@ -432,14 +432,14 @@ export default function TrackManagementPage() {
             <div className="mb-4 flex items-center gap-3">
               <div className="h-6 w-1.5 bg-[#E9C349]" />
               <span className="text-[10px] font-black uppercase tracking-[0.4em] text-white">
-                OperaÃ§Ã£o educacional
+                Operação educacional
               </span>
             </div>
             <h1 className="mb-2 text-4xl font-black uppercase tracking-tight text-white sm:text-5xl">
               Trilhas de <span className="text-[#E9C349]">Treinamento</span>
             </h1>
             <p className="max-w-2xl text-sm font-bold leading-relaxed text-[#D6E3FF]/50">
-              Gerencie o catÃ¡logo de trilhas e acompanhe indicadores educacionais por risco, desempenho e atraso.
+              Gerencie o catálogo de trilhas e acompanhe indicadores educacionais por risco, desempenho e atraso.
             </p>
           </div>
 
@@ -511,13 +511,13 @@ export default function TrackManagementPage() {
                   value={formData.title}
                   onChange={(event) => setFormData({ ...formData, title: event.target.value })}
                   className="w-full border border-white/5 bg-[#041329] px-5 py-4 text-[10px] font-black uppercase tracking-widest text-white focus:ring-1 focus:ring-[#E9C349]/30"
-                  placeholder="EX: URGÃŠNCIA NÃVEL 1"
+                  placeholder="EX: URGÊNCIA NÍVEL 1"
                   disabled={isSubmitting}
                 />
               </label>
               <label className="space-y-3">
                 <span className="block text-[9px] font-black uppercase tracking-[0.2em] text-[#D6E3FF]/40">
-                  DescriÃ§Ã£o
+                  Descrição
                 </span>
                 <textarea
                   value={formData.description}
@@ -534,7 +534,7 @@ export default function TrackManagementPage() {
                 </button>
                 <button type="submit" disabled={isSubmitting} className="inline-flex items-center gap-2 bg-[#E9C349] px-8 py-3 text-[9px] font-black uppercase tracking-widest text-[#041329] disabled:opacity-50">
                   {isSubmitting && <RefreshCw size={12} className="animate-spin" />}
-                  {editingTrack ? 'Salvar alteraÃ§Ãµes' : 'Criar trilha'}
+                  {editingTrack ? 'Salvar alterações' : 'Criar trilha'}
                 </button>
               </div>
             </form>
@@ -576,7 +576,7 @@ export default function TrackManagementPage() {
                       </div>
                     </div>
                     <div className="border border-white/10 bg-[#041329] px-3 py-2 text-[9px] font-black uppercase tracking-widest text-white">
-                      {track.lesson_count || 0} mÃ³dulos
+                      {track.lesson_count || 0} módulos
                     </div>
                   </div>
 
@@ -588,7 +588,7 @@ export default function TrackManagementPage() {
 
                   {indicator && (
                     <div className="mb-6 grid grid-cols-3 gap-2">
-                      <Metric label="ConclusÃ£o" value={formatPercent(indicator.completion_rate)} />
+                      <Metric label="Conclusão" value={formatPercent(indicator.completion_rate)} />
                       <Metric label="Atrasos" value={indicator.delayed_count} />
                       <Metric label="Risco" value={indicator.risk_doctors.length + indicator.risk_teams.length} />
                     </div>
@@ -596,7 +596,7 @@ export default function TrackManagementPage() {
 
                   <div className="mt-auto grid grid-cols-3 gap-0.5">
                     <Link href={`/manager/tracks/${track.id}/lessons`} className="flex items-center justify-center gap-2 border border-white/5 bg-[#0A192F] py-4 text-[9px] font-black uppercase tracking-widest text-white hover:bg-[#15233D]">
-                      ConteÃºdo <ChevronRight size={12} className="text-[#E9C349]" />
+                      Conteúdo <ChevronRight size={12} className="text-[#E9C349]" />
                     </Link>
                     <button type="button" onClick={() => handleEdit(track)} className="flex items-center justify-center gap-2 border border-white/5 bg-[#0A192F] py-4 text-[9px] font-black uppercase tracking-widest text-white hover:bg-[#15233D]">
                       Editar <Edit3 size={12} className="text-[#00F5FF]" />
@@ -631,7 +631,7 @@ export default function TrackManagementPage() {
       />
       <SharedInterventionDrawer
         isOpen={Boolean(aiInterventionDraft)}
-        title="IntervenÃ§Ã£o sugerida por IA"
+        title="Intervenção sugerida por IA"
         draft={aiInterventionDraft}
         onClose={() => setAiInterventionDraft(null)}
       />
