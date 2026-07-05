@@ -624,7 +624,7 @@ class EducationalRiskService:
             ManagerCockpitAction(
                 type="open_team_dossier",
                 label="Abrir dossiê da equipe",
-                href=f"/manager/teams/{team_id}/dossier",
+                href=f"/manager/teams/{team_id}",
             ),
             ManagerCockpitAction(
                 type="create_intervention",

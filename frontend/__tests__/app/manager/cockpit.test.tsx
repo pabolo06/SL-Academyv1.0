@@ -75,7 +75,7 @@ function makeItem(
       {
         type: 'open_team_dossier',
         label: 'Abrir dossiê da equipe',
-        href: '/manager/teams/team-1/dossier',
+        href: '/manager/teams/team-1',
       },
       {
         type: 'create_intervention',
@@ -272,7 +272,7 @@ describe('CockpitPage', () => {
     const actions = screen.getByTestId('quick-actions');
     expect(within(actions).getByTestId('action-open_team_dossier')).toHaveAttribute(
       'href',
-      '/manager/teams/team-1/dossier'
+      '/manager/teams/team-1'
     );
     expect(within(actions).getByTestId('action-users_by_team')).toHaveAttribute(
       'href',
