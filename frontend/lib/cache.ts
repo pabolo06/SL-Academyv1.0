@@ -29,9 +29,12 @@ export function cacheInvalidatePrefix(prefix: string): void {
 
 /** TTL presets (ms) */
 export const TTL = {
-  DOCTORS:    5 * 60_000,   // 5 min  — list rarely changes
-  TRACKS:     2 * 60_000,   // 2 min
-  SCHEDULE:      30_000,    // 30 s   — stale-while-revalidate
-  INDICATORS: 2 * 60_000,   // 2 min
-  ALERTS:        15_000,    // 15 s   — near real-time
+  DOCTORS:       5 * 60_000, // 5 min  — list rarely changes
+  TRACKS:        2 * 60_000, // 2 min
+  SCHEDULE:         30_000,  // 30 s   — stale-while-revalidate
+  INDICATORS:    2 * 60_000, // 2 min
+  ALERTS:           15_000,  // 15 s   — near real-time
+  COCKPIT:          60_000,  // 60 s max — managerial cockpit (SPEC requirement)
+  DOUBTS_SLA:       60_000,  // 60 s max — pending/SLA doubts (SPEC requirement)
+  INTERVENTIONS:    60_000,  // 60 s max — open interventions (SPEC requirement)
 } as const;

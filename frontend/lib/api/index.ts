@@ -12,3 +12,7 @@ export { aiApi, cdssApi, rosteringApi } from './ai';
 export { trackApi, lessonApi, questionApi, testAttemptApi } from './tracks';
 export { indicatorApi, occupationalApi, watcherApi, feedbackApi } from './indicators';
 export { shiftSwapApi } from './shift_swap';
+export { cockpitApi } from './cockpit';
+export { managerApi } from './manager';
+export { teamsApi } from './teams';
+export { interventionsApi } from './interventions';

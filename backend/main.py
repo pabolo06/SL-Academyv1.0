@@ -151,7 +151,7 @@ app.add_middleware(
     allow_origins=settings.cors_origins_list,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "Authorization", "Cookie"],
+    allow_headers=["Content-Type", "Authorization", "Cookie", "Idempotency-Key"],
     max_age=3600,
 )
 
@@ -183,6 +183,7 @@ from api.routes import (
     health,
     indicators,
     lessons,
+    manager,
     monitoring,
     occupational,
     questions,
@@ -206,6 +207,7 @@ app.include_router(indicators.router, prefix="/api/indicators", tags=["Indicator
 app.include_router(ai.router, tags=["AI"])
 app.include_router(upload.router, prefix="/api/upload", tags=["Upload"])
 app.include_router(admin.router, prefix="/api/admin", tags=["Admin"])
+app.include_router(manager.router, prefix="/api/manager", tags=["Manager"])
 app.include_router(youtube.router, prefix="/api", tags=["YouTube"])
 app.include_router(schedule.router, tags=["Schedule"])
 app.include_router(monitoring.router)  # prefix="/api/monitoring" already set in router

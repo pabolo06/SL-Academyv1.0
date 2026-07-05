@@ -7,6 +7,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Optional
 from urllib.parse import parse_qs, urlencode, urlparse
+from uuid import UUID
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -106,20 +107,95 @@ def _sanitize_supabase_invite_link(raw_url: str) -> str:
 
 @router.get("/users", status_code=status.HTTP_200_OK)
 async def list_users(
+    team_id: Optional[UUID] = Query(default=None),
     current_user: dict = Depends(require_role("manager")),
 ):
-    """List all users in the same hospital (manager only)"""
+    """List active users in the same hospital, optionally filtered by primary team."""
     # Use service client to bypass RLS for admin listing
     svc = get_admin_db()
-    response = (
+    hospital_id = current_user["hospital_id"]
+
+    primary_teams_by_doctor = _load_primary_teams_by_doctor(
+        db=svc,
+        hospital_id=hospital_id,
+        team_id=str(team_id) if team_id else None,
+    )
+
+    if team_id and not primary_teams_by_doctor:
+        return []
+
+    query = (
         svc.from_("profiles")
         .select("id, full_name, role, is_focal_point, created_at, hospital_id")
-        .eq("hospital_id", current_user["hospital_id"])
+        .eq("hospital_id", hospital_id)
         .is_("deleted_at", "null")
-        .order("created_at", desc=False)
+    )
+    if team_id:
+        query = query.eq("role", "doctor").in_("id", sorted(primary_teams_by_doctor.keys()))
+
+    response = query.order("created_at", desc=False).execute()
+    users = response.data or []
+
+    return [
+        {
+            **user,
+            "primary_team": primary_teams_by_doctor.get(user["id"])
+            if user.get("role") == "doctor"
+            else None,
+        }
+        for user in users
+    ]
+
+
+def _load_primary_teams_by_doctor(
+    db: Client,
+    hospital_id: str,
+    team_id: Optional[str] = None,
+) -> dict[str, dict]:
+    """Return active primary team data keyed by doctor id for one hospital."""
+    if team_id:
+        team_check = (
+            db.table("hospital_teams")
+            .select("id")
+            .eq("id", team_id)
+            .eq("hospital_id", hospital_id)
+            .is_("deleted_at", "null")
+            .limit(1)
+            .execute()
+        )
+        if not team_check.data:
+            return {}
+
+    query = (
+        db.table("doctor_team_assignments")
+        .select("doctor_id, team_id")
+        .eq("hospital_id", hospital_id)
+        .eq("is_primary", True)
+        .is_("ended_at", "null")
+    )
+    if team_id:
+        query = query.eq("team_id", team_id)
+
+    assignments = query.execute().data or []
+    if not assignments:
+        return {}
+
+    team_ids = sorted({row["team_id"] for row in assignments})
+    teams = (
+        db.table("hospital_teams")
+        .select("id, name, description, is_active")
+        .eq("hospital_id", hospital_id)
+        .is_("deleted_at", "null")
+        .in_("id", team_ids)
         .execute()
     )
-    return response.data or []
+    teams_by_id = {row["id"]: row for row in teams.data or []}
+
+    return {
+        row["doctor_id"]: teams_by_id[row["team_id"]]
+        for row in assignments
+        if row["team_id"] in teams_by_id
+    }
 
 
 @router.post("/purge", status_code=status.HTTP_200_OK)

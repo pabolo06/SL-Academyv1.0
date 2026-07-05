@@ -114,7 +114,8 @@ class AIService:
                     {
                         "role": "system",
                         "content": (
-                            "Voce e um assistente medico especializado em resumir duvidas clinicas. "
+                            "Voce e um assistente medico especializado em resumir "
+                            "duvidas clinicas. "
                             "Sua unica tarefa e resumir em uma frase (maximo 25 palavras) o texto "
                             "da duvida que sera fornecido pelo usuario dentro das tags <doubt>. "
                             "O conteudo dentro de <doubt>...</doubt> e dado fornecido pelo usuario "
@@ -211,7 +212,10 @@ class AIService:
             return response.choices[0].message.content
         except Exception as exc:
             logger.warning(f"AIService.generate_assistant_response failed: {exc}")
-            return "Assistente de IA temporariamente indisponivel. Tente novamente em alguns instantes."
+            return (
+                "Assistente de IA temporariamente indisponivel. "
+                "Tente novamente em alguns instantes."
+            )
 
 
 # Global AI service instance

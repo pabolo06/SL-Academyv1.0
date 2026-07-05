@@ -1,8 +1,10 @@
 import { User, CreateUserRequest } from '@/types';
 import { fetchApi } from './client';
+import { buildQueryString } from './query';
 
 export const userApi = {
-  getAll: () => fetchApi<User[]>('/api/admin/users'),
+  getAll: (filters: { team_id?: string | null } = {}) =>
+    fetchApi<User[]>(`/api/admin/users${buildQueryString({ team_id: filters.team_id })}`),
   invite: (data: CreateUserRequest) =>
     fetchApi<{ status: string; user_id: string; email: string; invite_link?: string }>(
       '/api/admin/users/invite',

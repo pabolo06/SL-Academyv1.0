@@ -1,333 +1,518 @@
-'use client';
+﻿'use client';
 
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { FormEvent, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { DashboardLayout } from '@/components/DashboardLayout';
-import { DoubtCard } from '@/components/DoubtCard';
-import { doubtApi, trackApi } from '@/lib/api';
-import { Doubt, Track } from '@/types';
+import { InterventionDrawer } from '@/components/manager/InterventionDrawer';
+import { ManagerAiActions } from '@/components/manager/ManagerAiActions';
 import {
-  DndContext,
-  DragOverlay,
-  DragStartEvent,
-  PointerSensor,
-  useSensor,
-  useSensors,
-} from '@dnd-kit/core';
-import { motion, AnimatePresence } from 'framer-motion';
+  makeIdempotencyKey,
+  useManagerDoubts,
+  useTeams,
+} from '@/lib/hooks/useManagerData';
+import { lessonApi, trackApi } from '@/lib/api';
+import type {
+  Criticality,
+  DoubtStatus,
+  InterventionCreate,
+  ManagerAIInterventionSuggestionResult,
+  Lesson,
+  ManagerialDoubtFilters,
+  ManagerialDoubtGroup,
+  ManagerialDoubtItem,
+  OperationalStatus,
+  Track,
+} from '@/types';
+import useSWR from 'swr';
+import {
+  AlertCircle,
+  AlertTriangle,
+  CheckCircle2,
+  Clock3,
+  ExternalLink,
+  Filter,
+  RefreshCw,
+  Save,
+  Search,
+} from 'lucide-react';
 
-import { RefreshCw, Layout, Clock, CheckCircle2, Filter, AlertCircle, Search, MessageSquare, Trash2 } from 'lucide-react';
+const CRITICALITIES: Criticality[] = ['Critica', 'Alta', 'Media', 'Baixa'];
+const OPERATIONAL_STATUSES: OperationalStatus[] = [
+  'Dentro do SLA',
+  'SLA estourado',
+  'Recorrente',
+];
+
+function formatDateTime(value?: string | null): string {
+  if (!value) return 'Sem data';
+  return new Intl.DateTimeFormat('pt-BR', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(new Date(value));
+}
 
 function getErrorMessage(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
 }
 
-function SkeletonDoubt() {
+function SlaBadge({ doubt }: { doubt: ManagerialDoubtItem }) {
+  const breached = doubt.is_sla_breached;
   return (
-    <div className="bg-white dark:bg-[#0d1c32] p-6 rounded-2xl shadow-sm border border-transparent dark:border-white/5 animate-pulse mt-4">
-      <div className="h-4 bg-[#e2e8f0] dark:bg-white/5 w-3/4 mb-4 rounded" />
-      <div className="h-3 bg-[#e2e8f0] dark:bg-white/5 w-full mb-2 rounded" />
-      <div className="h-3 bg-[#e2e8f0] dark:bg-white/5 w-1/2 rounded" />
-    </div>
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[10px] font-black uppercase tracking-widest ${
+        breached
+          ? 'bg-red-50 text-red-700 ring-1 ring-red-200 dark:bg-red-950/30 dark:text-red-200 dark:ring-red-800'
+          : 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200 dark:bg-emerald-950/30 dark:text-emerald-200 dark:ring-emerald-800'
+      }`}
+    >
+      {breached ? <AlertTriangle size={12} /> : <CheckCircle2 size={12} />}
+      {breached ? 'SLA estourado' : 'Dentro do SLA'}
+    </span>
+  );
+}
+
+function OperationalStatusBadge({ status }: { status: OperationalStatus }) {
+  const isBreached = status === 'SLA estourado';
+  const isRecurring = status === 'Recorrente';
+  return (
+    <span
+      className={`inline-flex items-center rounded-full px-3 py-1 text-[10px] font-black uppercase tracking-widest ring-1 ${
+        isBreached
+          ? 'bg-red-50 text-red-700 ring-red-200 dark:bg-red-950/30 dark:text-red-200 dark:ring-red-800'
+          : isRecurring
+            ? 'bg-amber-50 text-amber-700 ring-amber-200 dark:bg-amber-950/30 dark:text-amber-200 dark:ring-amber-800'
+            : 'bg-sky-50 text-sky-700 ring-sky-200 dark:bg-sky-950/30 dark:text-sky-200 dark:ring-sky-800'
+      }`}
+    >
+      {status}
+    </span>
+  );
+}
+
+function GroupSummary({
+  title,
+  groups,
+}: {
+  title: string;
+  groups: ManagerialDoubtGroup[];
+}) {
+  return (
+    <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-white/10 dark:bg-[#0d1c32]">
+      <h2 className="mb-4 text-xs font-black uppercase tracking-[0.25em] text-slate-500 dark:text-slate-400">
+        {title}
+      </h2>
+      <div className="space-y-3">
+        {groups.length === 0 ? (
+          <p className="text-xs font-bold text-slate-500 dark:text-slate-400">Sem agrupamentos.</p>
+        ) : (
+          groups.slice(0, 6).map((group) => (
+            <div key={`${title}-${group.id ?? group.name}`} className="rounded-xl bg-slate-50 p-3 dark:bg-[#041329]">
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-sm font-black text-slate-900 dark:text-white">{group.name}</span>
+                <span className="text-xs font-black text-slate-500 dark:text-slate-400">{group.count}</span>
+              </div>
+              <div className="mt-2 flex flex-wrap gap-2 text-[10px] font-black uppercase tracking-widest">
+                <span className="text-red-600 dark:text-red-300">{group.critical_count} crÃ­ticas</span>
+                <span className="text-amber-600 dark:text-amber-300">
+                  {group.sla_breached_count} SLA estourado
+                </span>
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+    </section>
+  );
+}
+
+function CriticalityReview({
+  doubt,
+  onReview,
+}: {
+  doubt: ManagerialDoubtItem;
+  onReview: (doubtId: string, criticality: Criticality, theme: string) => Promise<void>;
+}) {
+  const [criticality, setCriticality] = useState<Criticality>(doubt.criticality ?? 'Media');
+  const [theme, setTheme] = useState(doubt.theme ?? '');
+  const [isSaving, setIsSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setIsSaving(true);
+    setError(null);
+    try {
+      await onReview(doubt.id, criticality, theme);
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, 'NÃ£o foi possÃ­vel revisar a dÃºvida.'));
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  return (
+    <form onSubmit={handleSubmit} className="mt-5 grid gap-3 rounded-xl bg-slate-50 p-4 dark:bg-[#041329] md:grid-cols-[180px_1fr_auto]">
+      <label className="sr-only" htmlFor={`criticality-${doubt.id}`}>
+        Criticidade
+      </label>
+      <select
+        id={`criticality-${doubt.id}`}
+        value={criticality}
+        onChange={(event) => setCriticality(event.target.value as Criticality)}
+        className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-cyan-300 dark:border-white/10 dark:bg-[#0d1c32] dark:text-white"
+      >
+        {CRITICALITIES.map((value) => (
+          <option key={value} value={value}>
+            {value}
+          </option>
+        ))}
+      </select>
+      <label className="sr-only" htmlFor={`theme-${doubt.id}`}>
+        Tema
+      </label>
+      <input
+        id={`theme-${doubt.id}`}
+        value={theme}
+        onChange={(event) => setTheme(event.target.value)}
+        placeholder="Tema opcional"
+        className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-300 dark:border-white/10 dark:bg-[#0d1c32] dark:text-white"
+      />
+      <button
+        type="submit"
+        disabled={isSaving}
+        className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#041329] px-4 py-2 text-[10px] font-black uppercase tracking-widest text-white transition hover:bg-slate-800 disabled:opacity-50 dark:bg-[#E9C349] dark:text-[#041329]"
+      >
+        {isSaving ? <RefreshCw size={14} className="animate-spin" /> : <Save size={14} />}
+        Salvar
+      </button>
+      {error && <p className="md:col-span-3 text-xs font-bold text-red-600 dark:text-red-300">{error}</p>}
+    </form>
+  );
+}
+
+function DoubtItem({
+  doubt,
+  onReview,
+  onCreateIntervention,
+}: {
+  doubt: ManagerialDoubtItem;
+  onReview: (doubtId: string, criticality: Criticality, theme: string) => Promise<void>;
+  onCreateIntervention: (draft: InterventionCreate) => void;
+}) {
+  return (
+    <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-white/10 dark:bg-[#0d1c32]">
+      <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
+        <div className="min-w-0 space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-sm font-black text-slate-950 dark:text-white">{doubt.doctor.name}</span>
+            <span className="text-xs font-bold text-slate-500 dark:text-slate-400">
+              {doubt.primary_team?.name ?? 'Sem equipe'}
+            </span>
+          </div>
+          <p className="text-xs font-bold uppercase tracking-widest text-slate-500 dark:text-slate-400">
+            {doubt.track.name} Â· {doubt.lesson.name}
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <span className="rounded-full bg-slate-100 px-3 py-1 text-[10px] font-black uppercase tracking-widest text-slate-700 dark:bg-white/10 dark:text-slate-200">
+            {doubt.status === 'pending' ? 'Pendente' : 'Respondida'}
+          </span>
+          <span className="rounded-full bg-purple-50 px-3 py-1 text-[10px] font-black uppercase tracking-widest text-purple-700 ring-1 ring-purple-200 dark:bg-purple-950/30 dark:text-purple-200 dark:ring-purple-800">
+            {doubt.criticality ?? 'Media'}
+          </span>
+          <SlaBadge doubt={doubt} />
+          <OperationalStatusBadge status={doubt.operational_status} />
+          {doubt.is_recurring && (
+            <span className="rounded-full bg-amber-50 px-3 py-1 text-[10px] font-black uppercase tracking-widest text-amber-700 ring-1 ring-amber-200 dark:bg-amber-950/30 dark:text-amber-200 dark:ring-amber-800">
+              Recorrente
+            </span>
+          )}
+        </div>
+      </div>
+
+      <p className="mt-5 whitespace-pre-wrap text-sm leading-6 text-slate-700 dark:text-slate-200">
+        {doubt.text}
+      </p>
+      {doubt.answer && (
+        <p className="mt-4 rounded-xl border border-emerald-100 bg-emerald-50 p-4 text-sm font-semibold text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-100">
+          {doubt.answer}
+        </p>
+      )}
+
+      <div className="mt-5 grid gap-3 text-xs font-bold text-slate-500 dark:text-slate-400 md:grid-cols-2">
+        <span>SLA: {formatDateTime(doubt.sla_due_at)}</span>
+        <span>Tema: {doubt.theme || 'Sem tema revisado'}</span>
+        <span>Origem da criticidade: {doubt.criticality_source || 'Derivada'}</span>
+        <span>Revisado em: {formatDateTime(doubt.criticality_reviewed_at ?? doubt.theme_reviewed_at)}</span>
+      </div>
+
+      <div className="mt-5 flex flex-wrap gap-3">
+        {doubt.primary_team?.id && (
+          <Link
+            href={`/manager/teams/${doubt.primary_team.id}`}
+            className="inline-flex items-center gap-2 text-xs font-black uppercase tracking-widest text-cyan-700 hover:text-cyan-900 dark:text-cyan-300"
+          >
+            DossiÃª da equipe <ExternalLink size={13} />
+          </Link>
+        )}
+        {doubt.doctor.id && (
+          <Link
+            href={`/manager/doctors/${doubt.doctor.id}`}
+            className="inline-flex items-center gap-2 text-xs font-black uppercase tracking-widest text-cyan-700 hover:text-cyan-900 dark:text-cyan-300"
+          >
+            DossiÃª do mÃ©dico <ExternalLink size={13} />
+          </Link>
+        )}
+      </div>
+
+      {doubt.primary_team?.id && (
+        <div className="mt-5">
+          <ManagerAiActions
+            suggestionRequest={{
+              source_type: 'doubt',
+              team_id: doubt.primary_team.id,
+              doctor_id: doubt.doctor.id,
+              track_id: doubt.track.id,
+              doubt_id: doubt.id,
+            }}
+            summaryRequest={{
+              source_type: 'doubt',
+              team_id: doubt.primary_team.id,
+              track_id: doubt.track.id,
+              theme: doubt.theme ?? undefined,
+            }}
+            onSuggestionReady={(result: ManagerAIInterventionSuggestionResult) =>
+              onCreateIntervention({
+                team_id: result.team_id,
+                doctor_id: result.doctor_id ?? doubt.doctor.id,
+                track_id: doubt.track.id,
+                doubt_id: doubt.id,
+                origin_type: result.origin_type,
+                title: result.title,
+                description: result.description,
+                due_date: result.due_date ?? undefined,
+              })
+            }
+          />
+        </div>
+      )}
+
+      <CriticalityReview doubt={doubt} onReview={onReview} />
+    </article>
   );
 }
 
 export default function ManagerDoubtsPage() {
-  const [doubts, setDoubts] = useState<Doubt[]>([]);
-  const [tracks, setTracks] = useState<Track[]>([]);
-  const [activeDoubt, setActiveDoubt] = useState<Doubt | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [lessonFilter, setLessonFilter] = useState<string>('');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [isClearing, setIsClearing] = useState(false);
+  const [filters, setFilters] = useState<ManagerialDoubtFilters>({});
+  const [searchDraft, setSearchDraft] = useState('');
+  const { data: tracks = [] } = useSWR<Track[]>('manager-doubts-tracks', () => trackApi.getAll());
+  const { data: lessons = [] } = useSWR<Lesson[]>('manager-doubts-lessons', () => lessonApi.getAll());
+  const { teams = [] } = useTeams({});
+  const { doubts, isLoading, isError, refresh, reviewCriticality } = useManagerDoubts(filters);
+  const [interventionDraft, setInterventionDraft] = useState<InterventionCreate | null>(null);
 
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 8 } })
+  const pendingDoubts = useMemo(
+    () => (doubts?.items ?? []).filter((doubt) => doubt.status === 'pending'),
+    [doubts?.items]
+  );
+  const answeredDoubts = useMemo(
+    () => (doubts?.items ?? []).filter((doubt) => doubt.status === 'answered'),
+    [doubts?.items]
   );
 
-  const fetchInitialData = useCallback(async () => {
-    try {
-      setIsLoading(true);
-      setError(null);
-      const [doubtsData, tracksData] = await Promise.all([
-        doubtApi.getAll(undefined, lessonFilter || undefined),
-        trackApi.getAll()
-      ]);
-      setDoubts(doubtsData);
-      setTracks(tracksData);
-    } catch (err: unknown) {
-      setError(getErrorMessage(err, 'Erro ao carregar dúvidas'));
-    } finally {
-      setIsLoading(false);
-    }
-  }, [lessonFilter]);
+  function updateFilter<Key extends keyof ManagerialDoubtFilters>(
+    key: Key,
+    value: ManagerialDoubtFilters[Key] | ''
+  ) {
+    setFilters((current) => {
+      const next = { ...current };
+      if (value === '' || value === null) {
+        delete next[key];
+      } else {
+        next[key] = value as ManagerialDoubtFilters[Key];
+      }
+      return next;
+    });
+  }
 
-  useEffect(() => { fetchInitialData(); }, [fetchInitialData]);
-
-  const handleDragStart = (event: DragStartEvent) => {
-    const doubt = doubts.find((d) => d.id === event.active.id);
-    if (doubt) setActiveDoubt(doubt);
-  };
-
-  const handleDragEnd = () => {
-    setActiveDoubt(null);
-  };
-
-  const filteredDoubts = useMemo(() => {
-    const query = searchQuery.trim().toLowerCase();
-    if (!query) return doubts;
-    return doubts.filter((doubt) =>
-      [doubt.text, doubt.answer, doubt.ai_summary]
-        .filter(Boolean)
-        .some((value) => value?.toLowerCase().includes(query))
+  async function handleReview(doubtId: string, criticality: Criticality, theme: string) {
+    await reviewCriticality(
+      doubtId,
+      { criticality, theme: theme.trim() || null },
+      makeIdempotencyKey('doubt-criticality')
     );
-  }, [doubts, searchQuery]);
+  }
 
-  const pendingDoubts = filteredDoubts.filter((d) => d.status === 'pending');
-  const answeredDoubts = filteredDoubts.filter((d) => d.status === 'answered');
+  function submitSearch(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    updateFilter('search', searchDraft.trim());
+  }
 
-  const handleClearResolved = async () => {
-    if (!answeredDoubts.length) return;
-    setIsClearing(true);
-    try {
-      await Promise.all(answeredDoubts.map((d) => doubtApi.delete(d.id)));
-      setDoubts((prev) => prev.filter((d) => d.status !== 'answered'));
-    } catch {
-      setError('Erro ao limpar registros resolvidos');
-    } finally {
-      setIsClearing(false);
-    }
-  };
+  const empty = !isLoading && !isError && (doubts?.items.length ?? 0) === 0;
 
   return (
     <DashboardLayout requiredRole="manager">
-      <div className="max-w-7xl mx-auto space-y-10 pb-24">
-
-        {/* Header: Tactical Oversight */}
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="flex flex-col md:flex-row md:items-end justify-between gap-8 bg-white dark:bg-[#0d1c32] p-10 md:p-12 rounded-[3xl] shadow-[0_20px_40px_-15px_rgba(4,19,41,0.04)] dark:shadow-none border border-transparent dark:border-white/5 relative overflow-hidden"
-        >
-          <div className="absolute top-0 right-0 w-[300px] h-[300px] bg-gradient-to-bl from-[#E9C349]/10 to-transparent dark:from-[#E9C349]/5 rounded-bl-full pointer-events-none" />
-
-          <div className="relative z-10">
-            <div className="flex items-center gap-3 mb-4">
-              <div className="w-1.5 h-6 bg-[#00dce5] rounded-full shadow-[0_0_10px_rgba(0,220,229,0.5)]" />
-              <span className="text-[10px] font-black text-[#76849f] dark:text-slate-400 uppercase tracking-[0.3em]">Central gerencial : dúvidas clínicas</span>
+      <div className="mx-auto max-w-7xl space-y-8 pb-20">
+        <header className="rounded-3xl border border-slate-200 bg-white p-8 dark:border-white/10 dark:bg-[#0d1c32]">
+          <div className="flex flex-col gap-6 md:flex-row md:items-end md:justify-between">
+            <div>
+              <p className="mb-3 text-[10px] font-black uppercase tracking-[0.35em] text-slate-500 dark:text-slate-400">
+                OperaÃ§Ã£o educacional
+              </p>
+              <h1 className="text-3xl font-black tracking-tight text-slate-950 dark:text-white md:text-5xl">
+                Central de DÃºvidas
+              </h1>
+              <p className="mt-3 max-w-2xl text-sm font-semibold leading-6 text-slate-600 dark:text-slate-300">
+                Acompanhe SLA, recorrÃªncia, criticidade e temas sem alterar o status legado das dÃºvidas.
+              </p>
             </div>
-            <h1 className="text-4xl sm:text-5xl font-black text-[#041329] dark:text-white tracking-tighter uppercase mb-4 leading-none">
-              Central de <span className="text-[#E9C349]">Dúvidas</span>
-            </h1>
-            <p className="text-[#44474d] dark:text-slate-300 text-sm font-semibold leading-relaxed max-w-2xl">
-              Monitoramento e resposta de consultas clínicas em tempo real. Mantenha a agilidade na resolução para otimizar os fluxos de trabalho.
-            </p>
-          </div>
-
-          <div className="flex items-center gap-4 relative z-10 mt-6 md:mt-0">
             <button
-              onClick={fetchInitialData}
-              className="flex items-center justify-center gap-3 px-8 py-4 bg-white dark:bg-[#041329] shadow-sm border border-[#e2e8f0] dark:border-white/10 rounded-2xl text-[10px] font-black text-[#041329] dark:text-white uppercase tracking-widest hover:bg-[#f7f9fb] dark:hover:bg-white/5 hover:border-[#00dce5]/50 transition-all w-full md:w-auto"
+              type="button"
+              onClick={() => refresh()}
+              className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 px-5 py-3 text-[10px] font-black uppercase tracking-widest text-slate-900 hover:bg-slate-50 dark:border-white/10 dark:text-white dark:hover:bg-white/5"
             >
-              <RefreshCw size={16} className={isLoading ? "animate-spin text-[#00dce5]" : "text-[#00dce5]"} />
-              Sincronizar dúvidas
+              <RefreshCw size={14} className={isLoading ? 'animate-spin' : ''} />
+              Atualizar
             </button>
           </div>
-        </motion.div>
+        </header>
 
-        {/* Stats Grid: Tactical Precision */}
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.1 }}
-          className="grid grid-cols-1 md:grid-cols-3 gap-4"
-        >
-          {[
-            { label: 'Total de dúvidas', value: filteredDoubts.length, icon: MessageSquare, accent: 'bg-[#f7f9fb] dark:bg-[#041329]', borderTheme: 'border-[#44474d] dark:border-white/20', text: 'text-[#041329] dark:text-white' },
-            { label: 'Dúvidas pendentes', value: pendingDoubts.length, icon: Clock, accent: 'bg-[#E9C349]/10', borderTheme: 'border-[#E9C349]/30', text: 'text-[#E9C349]' },
-            { label: 'Dúvidas resolvidas', value: answeredDoubts.length, icon: CheckCircle2, accent: 'bg-[#00dce5]/10', borderTheme: 'border-[#00dce5]/30', text: 'text-[#00dce5]' },
-          ].map(({ label, value, icon: Icon, accent, borderTheme, text }, idx) => (
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              transition={{ delay: 0.2 + (idx * 0.05) }}
-              key={label}
-              className="bg-white dark:bg-[#0d1c32] p-8 rounded-[2rem] shadow-[0_10px_20px_-10px_rgba(4,19,41,0.02)] border border-transparent dark:border-white/5 flex flex-col justify-between group overflow-hidden relative"
-            >
-              <div className="absolute -right-4 -bottom-4 opacity-[0.03] dark:opacity-[0.02] transform group-hover:scale-110 transition-transform duration-700 pointer-events-none">
-                <Icon size={120} />
-              </div>
-              <div className="flex items-start justify-between relative z-10 w-full mb-6">
-                <p className="text-[10px] font-black text-[#76849f] dark:text-slate-400 uppercase tracking-widest leading-tight">{label}</p>
-                <div className={`w-12 h-12 rounded-xl border ${borderTheme} ${accent} flex items-center justify-center text-[#041329] dark:text-white group-hover:scale-110 transition-transform duration-500 shadow-sm`}>
-                  <Icon size={20} />
-                </div>
-              </div>
-              <p className={`text-6xl font-black tracking-tighter leading-none ${text} relative z-10`}>{value.toString().padStart(2, '0')}</p>
-            </motion.div>
-          ))}
-        </motion.div>
+        <section className="grid gap-4 md:grid-cols-4">
+          <div className="rounded-2xl bg-white p-5 dark:bg-[#0d1c32]">
+            <p className="text-xs font-black uppercase tracking-widest text-slate-500">Total</p>
+            <p className="mt-3 text-4xl font-black text-slate-950 dark:text-white">{doubts?.count ?? 0}</p>
+          </div>
+          <div className="rounded-2xl bg-white p-5 dark:bg-[#0d1c32]">
+            <p className="text-xs font-black uppercase tracking-widest text-slate-500">Pendentes</p>
+            <p className="mt-3 text-4xl font-black text-amber-600">{pendingDoubts.length}</p>
+          </div>
+          <div className="rounded-2xl bg-white p-5 dark:bg-[#0d1c32]">
+            <p className="text-xs font-black uppercase tracking-widest text-slate-500">CrÃ­ticas</p>
+            <p className="mt-3 text-4xl font-black text-red-600">{doubts?.critical_count ?? 0}</p>
+          </div>
+          <div className="rounded-2xl bg-white p-5 dark:bg-[#0d1c32]">
+            <p className="text-xs font-black uppercase tracking-widest text-slate-500">SLA estourado</p>
+            <p className="mt-3 text-4xl font-black text-red-600">{doubts?.sla_breached_count ?? 0}</p>
+          </div>
+        </section>
 
-        {/* Filtering Interface */}
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.2 }}
-          className="bg-white dark:bg-[#0d1c32] p-6 lg:p-8 rounded-[2rem] shadow-[0_10px_20px_-10px_rgba(4,19,41,0.02)] border border-transparent dark:border-white/5"
-        >
-          <div className="flex flex-col lg:flex-row gap-6 items-start lg:items-center">
-            <div className="flex items-center gap-4 min-w-[200px]">
-              <div className="w-12 h-12 bg-[#f7f9fb] dark:bg-[#041329] rounded-xl flex items-center justify-center text-[#E9C349] shadow-inner">
-                <Filter size={18} strokeWidth={2.5} />
-              </div>
-              <span className="text-sm font-black text-[#041329] dark:text-white uppercase tracking-widest">Filtros</span>
-            </div>
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-white/10 dark:bg-[#0d1c32]">
+          <div className="mb-4 flex items-center gap-3">
+            <Filter size={16} className="text-cyan-600" />
+            <h2 className="text-xs font-black uppercase tracking-[0.25em] text-slate-600 dark:text-slate-300">
+              Filtros
+            </h2>
+          </div>
+          <div className="grid gap-3 md:grid-cols-4">
+            <select aria-label="Status legado" onChange={(event) => updateFilter('status', event.target.value as DoubtStatus | '')} className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm font-bold dark:border-white/10 dark:bg-[#041329] dark:text-white">
+              <option value="">Todos os status</option>
+              <option value="pending">Pendentes</option>
+              <option value="answered">Respondidas</option>
+            </select>
+            <select aria-label="Trilha" onChange={(event) => updateFilter('track_id', event.target.value)} className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm font-bold dark:border-white/10 dark:bg-[#041329] dark:text-white">
+              <option value="">Todas as trilhas</option>
+              {tracks.map((track) => <option key={track.id} value={track.id}>{track.title}</option>)}
+            </select>
+            <select aria-label="Aula" onChange={(event) => updateFilter('lesson_id', event.target.value)} className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm font-bold dark:border-white/10 dark:bg-[#041329] dark:text-white">
+              <option value="">Todas as aulas</option>
+              {lessons.map((lesson) => <option key={lesson.id} value={lesson.id}>{lesson.title}</option>)}
+            </select>
+            <select aria-label="Equipe" onChange={(event) => updateFilter('team_id', event.target.value)} className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm font-bold dark:border-white/10 dark:bg-[#041329] dark:text-white">
+              <option value="">Todas as equipes</option>
+              {teams.map((team) => <option key={team.id} value={team.id}>{team.name}</option>)}
+            </select>
+            <select aria-label="Criticidade" onChange={(event) => updateFilter('criticality', event.target.value as Criticality | '')} className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm font-bold dark:border-white/10 dark:bg-[#041329] dark:text-white">
+              <option value="">Todas as criticidades</option>
+              {CRITICALITIES.map((value) => <option key={value} value={value}>{value}</option>)}
+            </select>
+            <select aria-label="Status operacional" onChange={(event) => updateFilter('operational_status', event.target.value as OperationalStatus | '')} className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm font-bold dark:border-white/10 dark:bg-[#041329] dark:text-white">
+              <option value="">Todos os status operacionais</option>
+              {OPERATIONAL_STATUSES.map((value) => <option key={value} value={value}>{value}</option>)}
+            </select>
+            <input aria-label="Tema" placeholder="Tema" onChange={(event) => updateFilter('theme', event.target.value)} className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm font-bold dark:border-white/10 dark:bg-[#041329] dark:text-white" />
+            <form onSubmit={submitSearch} className="flex gap-2">
+              <input aria-label="Busca textual" value={searchDraft} onChange={(event) => setSearchDraft(event.target.value)} placeholder="Buscar texto" className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm font-bold dark:border-white/10 dark:bg-[#041329] dark:text-white" />
+              <button type="submit" aria-label="Aplicar busca" className="rounded-xl bg-cyan-600 px-4 text-white"><Search size={16} /></button>
+            </form>
+          </div>
+        </section>
 
-            <div className="flex-1 grid grid-cols-1 md:grid-cols-2 gap-4 w-full">
-              <div className="relative group">
-                <Layout className="absolute left-5 top-1/2 -translate-y-1/2 text-[#76849f] dark:text-slate-500 group-focus-within:text-[#00dce5] transition-colors" size={18} />
-                <select
-                  id="lesson-filter"
-                  value={lessonFilter}
-                  onChange={(e) => setLessonFilter(e.target.value)}
-                  className="w-full bg-[#f7f9fb] dark:bg-[#041329] border border-[#e2e8f0] dark:border-white/5 disabled:opacity-50 rounded-2xl py-4 pl-14 pr-6 text-[10px] font-black text-[#041329] dark:text-white uppercase tracking-widest focus:outline-none focus:ring-2 focus:ring-[#00dce5]/50 appearance-none transition-all shadow-sm"
-                >
-                  <option value="">TODAS AS UNIDADES DE ENSINO</option>
-                  {tracks.map(track => (
-                    <option key={track.id} value={track.id}>{track.title.toUpperCase()}</option>
-                  ))}
-                </select>
-                <div className="absolute right-5 top-1/2 -translate-y-1/2 pointer-events-none text-[#76849f] dark:text-slate-500">
-                  <svg width="10" height="6" viewBox="0 0 10 6" fill="none" xmlns="http://www.w3.org/2000/svg">
-                    <path d="M1 1L5 5L9 1" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-                  </svg>
-                </div>
-              </div>
+        {doubts && (
+          <div className="grid gap-4 lg:grid-cols-3">
+            <GroupSummary title="Por equipe" groups={doubts.groups.team} />
+            <GroupSummary title="Por trilha" groups={doubts.groups.track} />
+            <GroupSummary title="Por tema" groups={doubts.groups.theme} />
+          </div>
+        )}
 
-              <div className="relative group">
-                <Search className="absolute left-5 top-1/2 -translate-y-1/2 text-[#76849f] dark:text-slate-500 group-focus-within:text-[#00dce5] transition-colors" size={18} />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(event) => setSearchQuery(event.target.value)}
-                  placeholder="PESQUISAR POR CONTEÚDO..."
-                  className="w-full bg-[#f7f9fb] dark:bg-[#041329] border border-[#e2e8f0] dark:border-white/5 rounded-2xl py-4 pl-14 pr-6 text-[10px] font-black text-[#041329] dark:text-white placeholder:text-[#76849f] dark:placeholder:text-slate-500 uppercase tracking-widest focus:outline-none focus:ring-2 focus:ring-[#00dce5]/50 transition-all shadow-sm"
-                />
+        {isError && (
+          <div className="rounded-2xl border border-red-200 bg-red-50 p-5 text-red-800 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200">
+            <div className="flex items-start gap-3">
+              <AlertCircle size={18} />
+              <div>
+                <p className="text-sm font-black">Erro ao carregar dÃºvidas gerenciais.</p>
+                <button type="button" onClick={() => refresh()} className="mt-3 text-xs font-black uppercase tracking-widest underline">
+                  Tentar novamente
+                </button>
               </div>
             </div>
           </div>
-        </motion.div>
+        )}
 
-        {/* Error Notification */}
-        <AnimatePresence>
-          {error && (
-            <motion.div
-              initial={{ opacity: 0, height: 0, margin: 0 }}
-              animate={{ opacity: 1, height: 'auto', marginBottom: 24 }}
-              exit={{ opacity: 0, height: 0, margin: 0 }}
-              className="overflow-hidden"
-            >
-              <div className="bg-[#ba1a1a]/5 border border-[#ba1a1a]/20 rounded-2xl p-6 flex items-start gap-5">
-                <div className="mt-0.5 w-10 h-10 bg-white dark:bg-[#041329] rounded-xl flex items-center justify-center shadow-sm flex-shrink-0">
-                  <AlertCircle size={20} className="text-[#ba1a1a]" />
-                </div>
-                <div>
-                  <h3 className="text-xs font-black text-[#041329] dark:text-white uppercase tracking-widest mb-1">Falha ao carregar dúvidas</h3>
-                  <p className="text-[11px] font-bold text-[#76849f] dark:text-slate-400 uppercase tracking-tight mb-3 leading-relaxed">{error}</p>
-                  <button onClick={fetchInitialData} className="text-[10px] font-black text-[#ba1a1a] uppercase hover:text-[#041329] dark:hover:text-white tracking-widest underline transition-colors">Tentar novamente</button>
-                </div>
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        {/* Kanban Board: Clinical Flow */}
         {isLoading ? (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <div className="space-y-4">
-              {[1, 2, 3].map((i) => <SkeletonDoubt key={i} />)}
-            </div>
-            <div className="space-y-4">
-              {[1, 2].map((i) => <SkeletonDoubt key={i} />)}
-            </div>
+          <div className="grid gap-5 lg:grid-cols-2">
+            {[1, 2, 3, 4].map((item) => (
+              <div key={item} className="h-56 animate-pulse rounded-2xl bg-white dark:bg-[#0d1c32]" />
+            ))}
+          </div>
+        ) : empty ? (
+          <div className="rounded-2xl border border-slate-200 bg-white p-12 text-center dark:border-white/10 dark:bg-[#0d1c32]">
+            <Clock3 className="mx-auto mb-4 text-slate-400" />
+            <p className="text-sm font-black uppercase tracking-widest text-slate-600 dark:text-slate-300">
+              Nenhuma dÃºvida encontrada
+            </p>
           </div>
         ) : (
-          <DndContext sensors={sensors} onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
-            <motion.div
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.3 }}
-              className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-10"
-            >
-              {/* Pending Column */}
-              <div className="space-y-6">
-                <div className="flex items-center gap-4 py-4 border-b border-[#e2e8f0] dark:border-white/5">
-                  <div className="w-2 h-2 rounded-full bg-[#E9C349] animate-pulse shadow-[0_0_8px_#E9C349]" />
-                  <span className="text-[11px] font-black text-[#041329] dark:text-white uppercase tracking-[0.2em]">Dúvidas pendentes</span>
-                  <div className="ml-auto px-4 py-1.5 bg-white dark:bg-[#0d1c32] rounded-lg border border-[#e2e8f0] dark:border-white/10 text-[10px] font-black text-[#E9C349] shadow-sm">
-                    {pendingDoubts.length.toString().padStart(2, '0')}
-                  </div>
-                </div>
-
-                <div className="space-y-4">
-                  {pendingDoubts.length === 0 ? (
-                    <div className="bg-white dark:bg-[#0d1c32] rounded-3xl border border-transparent dark:border-white/5 p-16 text-center shadow-sm">
-                      <p className="text-[11px] font-bold text-[#76849f] dark:text-slate-500 uppercase tracking-widest">Não há dúvidas pendentes</p>
-                    </div>
-                  ) : (
-                    pendingDoubts.map((doubt) => (
-                      <DoubtCard key={doubt.id} doubt={doubt} onUpdate={fetchInitialData} />
-                    ))
-                  )}
-                </div>
-              </div>
-
-              {/* Answered Column */}
-              <div className="space-y-6">
-                <div className="flex items-center gap-4 py-4 border-b border-[#e2e8f0] dark:border-white/5">
-                  <div className="w-2 h-2 rounded-full bg-[#00dce5] shadow-[0_0_8px_#00dce5]" />
-                  <span className="text-[11px] font-black text-[#041329] dark:text-white uppercase tracking-[0.2em]">Dúvidas resolvidas</span>
-                  <div className="ml-auto flex items-center gap-3">
-                    {answeredDoubts.length > 0 && (
-                      <button
-                        onClick={handleClearResolved}
-                        disabled={isClearing}
-                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-widest text-[#ba1a1a] bg-[#ba1a1a]/5 hover:bg-[#ba1a1a]/10 border border-[#ba1a1a]/20 transition-all disabled:opacity-50"
-                      >
-                        {isClearing ? <RefreshCw size={11} className="animate-spin" /> : <Trash2 size={11} />}
-                        Limpar
-                      </button>
-                    )}
-                    <div className="px-4 py-1.5 bg-white dark:bg-[#0d1c32] rounded-lg border border-[#e2e8f0] dark:border-white/10 text-[10px] font-black text-[#00dce5] shadow-sm">
-                      {answeredDoubts.length.toString().padStart(2, '0')}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="space-y-4">
-                  {answeredDoubts.length === 0 ? (
-                    <div className="bg-white dark:bg-[#0d1c32] rounded-3xl border border-transparent dark:border-white/5 p-16 text-center shadow-sm">
-                      <p className="text-[11px] font-bold text-[#76849f] dark:text-slate-500 uppercase tracking-widest">Não há dúvidas resolvidas</p>
-                    </div>
-                  ) : (
-                    answeredDoubts.map((doubt) => (
-                      <DoubtCard key={doubt.id} doubt={doubt} onUpdate={fetchInitialData} />
-                    ))
-                  )}
-                </div>
-              </div>
-            </motion.div>
-
-            <DragOverlay>
-              {activeDoubt ? (
-                <div className="opacity-80 scale-[1.02] shadow-2xl transition-transform">
-                  <DoubtCard doubt={activeDoubt} />
-                </div>
-              ) : null}
-            </DragOverlay>
-          </DndContext>
+          <div className="grid gap-8 lg:grid-cols-2">
+            <section className="space-y-4">
+              <h2 className="text-xs font-black uppercase tracking-[0.25em] text-slate-500">
+                Pendentes ({pendingDoubts.length})
+              </h2>
+              {pendingDoubts.map((doubt) => (
+                <DoubtItem
+                  key={doubt.id}
+                  doubt={doubt}
+                  onReview={handleReview}
+                  onCreateIntervention={setInterventionDraft}
+                />
+              ))}
+            </section>
+            <section className="space-y-4">
+              <h2 className="text-xs font-black uppercase tracking-[0.25em] text-slate-500">
+                Respondidas ({answeredDoubts.length})
+              </h2>
+              {answeredDoubts.map((doubt) => (
+                <DoubtItem
+                  key={doubt.id}
+                  doubt={doubt}
+                  onReview={handleReview}
+                  onCreateIntervention={setInterventionDraft}
+                />
+              ))}
+            </section>
+          </div>
         )}
       </div>
+
+      <InterventionDrawer
+        isOpen={Boolean(interventionDraft)}
+        title="IntervenÃ§Ã£o a partir da dÃºvida"
+        draft={interventionDraft}
+        onClose={() => setInterventionDraft(null)}
+      />
     </DashboardLayout>
   );
 }

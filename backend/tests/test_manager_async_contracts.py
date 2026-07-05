@@ -25,7 +25,7 @@ with patch("core.database.Database") as _mock_database:
 
 from api.routes import cdss  # noqa: E402
 from core.database import get_db  # noqa: E402
-from utils.celery_status import _LOCAL_TASK_OWNERS  # noqa: E402
+from utils.celery_status import _LOCAL_TASK_METADATA, _LOCAL_TASK_OWNERS  # noqa: E402
 
 
 MOCK_MANAGER = {
@@ -95,6 +95,7 @@ def _auth_patches(user: dict):
 def _clear_state() -> None:
     app.dependency_overrides.clear()
     _LOCAL_TASK_OWNERS.clear()
+    _LOCAL_TASK_METADATA.clear()
 
 
 class TestAIAssistantAsyncContract:
@@ -154,6 +155,148 @@ class TestAIAssistantAsyncContract:
             response = _client().get("/api/ai/task/task-ai-status")
 
         assert response.status_code == 403
+
+
+class TestManagerAIAsyncContract:
+    """Managerial AI endpoints must queue read-only reviewable tasks."""
+
+    def setup_method(self) -> None:
+        _clear_state()
+
+    def teardown_method(self) -> None:
+        _clear_state()
+
+    def test_manager_intervention_suggestion_returns_202_with_queued_status(self) -> None:
+        payload = {
+            "source_type": "team_dossier",
+            "team_id": "00000000-0000-0000-0000-000000000011",
+            "factors": [],
+        }
+
+        with _auth_patches(MOCK_MANAGER)[0], _auth_patches(MOCK_MANAGER)[1]:
+            with patch(
+                "api.routes.ai.ManagerAIService.validate_intervention_request",
+                return_value=None,
+            ):
+                with patch(
+                    "tasks.ai_tasks.manager_intervention_suggestion_task.delay",
+                    return_value=_Task(),
+                ):
+                    response = _client().post(
+                        "/api/ai/manager/intervention-suggestions",
+                        json=payload,
+                    )
+
+        assert response.status_code == 202
+        assert response.json() == {"task_id": "task-async-1", "status": "queued"}
+        assert _LOCAL_TASK_METADATA["task-async-1"]["task_scope"] == "manager_ai"
+        assert _LOCAL_TASK_METADATA["task-async-1"]["hospital_id"] == MOCK_MANAGER["hospital_id"]
+
+    def test_doctor_intervention_suggestion_returns_403(self) -> None:
+        payload = {
+            "source_type": "team_dossier",
+            "team_id": "00000000-0000-0000-0000-000000000011",
+        }
+
+        with _auth_patches(MOCK_DOCTOR)[0], _auth_patches(MOCK_DOCTOR)[1]:
+            response = _client().post(
+                "/api/ai/manager/intervention-suggestions",
+                json=payload,
+            )
+
+        assert response.status_code == 403
+
+    def test_intervention_suggestion_requires_matching_source_id(self) -> None:
+        with _auth_patches(MOCK_MANAGER)[0], _auth_patches(MOCK_MANAGER)[1]:
+            response = _client().post(
+                "/api/ai/manager/intervention-suggestions",
+                json={"source_type": "doctor_dossier", "factors": []},
+            )
+
+        assert response.status_code == 422
+
+    def test_manager_pattern_summary_returns_202_with_queued_status(self) -> None:
+        payload = {
+            "source_type": "cockpit",
+            "team_id": "00000000-0000-0000-0000-000000000011",
+            "theme": "adesao",
+            "period_start": "2026-01-01",
+            "period_end": "2026-01-31",
+            "factors": [],
+        }
+
+        with _auth_patches(MOCK_MANAGER)[0], _auth_patches(MOCK_MANAGER)[1]:
+            with patch(
+                "api.routes.ai.ManagerAIService.validate_pattern_summary_request",
+                return_value=None,
+            ):
+                with patch(
+                    "tasks.ai_tasks.manager_pattern_summary_task.delay",
+                    return_value=_Task(),
+                ):
+                    response = _client().post(
+                        "/api/ai/manager/pattern-summary",
+                        json=payload,
+                    )
+
+        assert response.status_code == 202
+        assert response.json() == {"task_id": "task-async-1", "status": "queued"}
+        assert _LOCAL_TASK_METADATA["task-async-1"]["task_type"] == "manager_pattern_summary"
+
+    def test_pattern_summary_rejects_invalid_period(self) -> None:
+        payload = {
+            "source_type": "cockpit",
+            "period_start": "2026-02-01",
+            "period_end": "2026-01-01",
+        }
+
+        with _auth_patches(MOCK_MANAGER)[0], _auth_patches(MOCK_MANAGER)[1]:
+            response = _client().post("/api/ai/manager/pattern-summary", json=payload)
+
+        assert response.status_code == 422
+
+    def test_doctor_pattern_summary_returns_403(self) -> None:
+        """POST /api/ai/manager/pattern-summary must return 403 for doctor role."""
+        payload = {
+            "source_type": "cockpit",
+            "period_start": "2026-01-01",
+            "period_end": "2026-01-31",
+        }
+
+        with _auth_patches(MOCK_DOCTOR)[0], _auth_patches(MOCK_DOCTOR)[1]:
+            response = _client().post("/api/ai/manager/pattern-summary", json=payload)
+
+        assert response.status_code == 403
+
+    def test_manager_ai_task_status_allows_same_hospital_manager(self) -> None:
+        _LOCAL_TASK_OWNERS["manager-ai-task"] = "other-manager"
+        _LOCAL_TASK_METADATA["manager-ai-task"] = {
+            "task_scope": "manager_ai",
+            "task_type": "intervention_suggestion",
+            "hospital_id": MOCK_MANAGER["hospital_id"],
+        }
+
+        async_result = MagicMock()
+        async_result.status = "SUCCESS"
+        async_result.ready.return_value = True
+        async_result.successful.return_value = True
+        async_result.result = {
+            "title": "Plano de reforco educacional",
+            "description": "Rascunho para revisao do gestor.",
+            "team_id": "00000000-0000-0000-0000-000000000011",
+            "doctor_id": None,
+            "due_date": None,
+            "origin_type": "ai_suggestion",
+            "factors_used": [],
+        }
+
+        with _auth_patches(MOCK_MANAGER)[0], _auth_patches(MOCK_MANAGER)[1]:
+            with patch("celery.result.AsyncResult", return_value=async_result):
+                response = _client().get("/api/ai/task/manager-ai-task")
+
+        assert response.status_code == 200
+        assert response.json()["status"] == "completed"
+        assert response.json()["result"]["origin_type"] == "ai_suggestion"
 
 
 class TestCDSSAsyncContract:

@@ -1,4 +1,4 @@
-import {
+﻿import {
   RecommendationRequest,
   RecommendationResponse,
   AssistantRequest,
@@ -9,6 +9,10 @@ import {
   CdssResponse,
   CdssTaskAccepted,
   CdssTaskStatus,
+  ManagerAIInterventionSuggestionRequest,
+  ManagerAIPatternSummaryRequest,
+  ManagerAIQueuedResponse,
+  ManagerAITaskStatus,
 } from '@/types';
 import { fetchApi } from './client';
 
@@ -22,6 +26,18 @@ export const aiApi = {
     fetchApi<AiTaskAccepted>('/api/ai/assistant', { method: 'POST', body: JSON.stringify(data) }),
   getTask: (taskId: string) =>
     fetchApi<AiTaskStatus>(`/api/ai/task/${taskId}`),
+  suggestManagerIntervention: (data: ManagerAIInterventionSuggestionRequest) =>
+    fetchApi<ManagerAIQueuedResponse>('/api/ai/manager/intervention-suggestions', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  summarizeManagerPatterns: (data: ManagerAIPatternSummaryRequest) =>
+    fetchApi<ManagerAIQueuedResponse>('/api/ai/manager/pattern-summary', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  getManagerTask: <T = unknown>(taskId: string) =>
+    fetchApi<ManagerAITaskStatus<T>>(`/api/ai/task/${taskId}`),
 };
 
 export const cdssApi = {

@@ -226,7 +226,7 @@ def recommend_lessons_task(
         recommendation_items = []
         for rec in recommendations:
             lesson_data = next(
-                (l for l in available_lessons if l["id"] == rec["lesson_id"]),
+                (item for item in available_lessons if item["id"] == rec["lesson_id"]),
                 None,
             )
             if lesson_data:
@@ -239,7 +239,8 @@ def recommend_lessons_task(
                 )
 
         logger.info(
-            f"Celery task: generated {len(recommendation_items)} recommendations for lesson {lesson_id}"
+            "Celery task: generated recommendations",
+            extra={"lesson_id": lesson_id, "count": len(recommendation_items)},
         )
         return {"recommendations": recommendation_items}
 
@@ -295,3 +296,97 @@ def assistant_chat_task(
 
     except Exception as exc:
         _handle_task_error(self, "assistant_chat", exc)
+
+
+@celery_app.task(
+    bind=True,
+    name="tasks.manager_intervention_suggestion",
+    max_retries=2,
+    default_retry_delay=20,
+    acks_late=True,
+    time_limit=90,
+    soft_time_limit=75,
+)
+def manager_intervention_suggestion_task(
+    self,
+    hospital_id: str,
+    payload: dict,
+) -> dict:
+    """
+    Generate a reviewable managerial educational intervention draft.
+
+    This task does not create rows in educational_interventions and does not
+    mutate doubts, tracks, schedules, users, or teams.
+    """
+    try:
+        logger.info("Celery task: manager intervention suggestion")
+        self.update_state(
+            state="PROCESSING",
+            meta={
+                "hospital_id": hospital_id,
+                "task_type": "manager_intervention_suggestion",
+                "message": "Generating managerial intervention suggestion...",
+            },
+        )
+
+        from models.ai import ManagerAIInterventionSuggestionRequest
+        from services.manager_ai_service import ManagerAIService
+
+        request_data = ManagerAIInterventionSuggestionRequest.model_validate(payload)
+        result = _run_async(
+            ManagerAIService().generate_intervention_suggestion(
+                hospital_id=hospital_id,
+                payload=request_data,
+            )
+        )
+        return result
+
+    except Exception as exc:
+        _handle_task_error(self, "manager_intervention_suggestion", exc)
+
+
+@celery_app.task(
+    bind=True,
+    name="tasks.manager_pattern_summary",
+    max_retries=2,
+    default_retry_delay=20,
+    acks_late=True,
+    time_limit=90,
+    soft_time_limit=75,
+)
+def manager_pattern_summary_task(
+    self,
+    hospital_id: str,
+    payload: dict,
+) -> dict:
+    """
+    Generate a managerial summary of recurring doubts and educational patterns.
+
+    The task reads hospital-scoped managerial data only and returns text for
+    review; it never mutates operational state.
+    """
+    try:
+        logger.info("Celery task: manager pattern summary")
+        self.update_state(
+            state="PROCESSING",
+            meta={
+                "hospital_id": hospital_id,
+                "task_type": "manager_pattern_summary",
+                "message": "Generating managerial pattern summary...",
+            },
+        )
+
+        from models.ai import ManagerAIPatternSummaryRequest
+        from services.manager_ai_service import ManagerAIService
+
+        request_data = ManagerAIPatternSummaryRequest.model_validate(payload)
+        result = _run_async(
+            ManagerAIService().generate_pattern_summary(
+                hospital_id=hospital_id,
+                payload=request_data,
+            )
+        )
+        return result
+
+    except Exception as exc:
+        _handle_task_error(self, "manager_pattern_summary", exc)

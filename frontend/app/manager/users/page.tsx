@@ -4,10 +4,25 @@ import { useState } from 'react';
 import { motion } from 'framer-motion';
 import { DashboardLayout } from '@/components/DashboardLayout';
 import { UserCard } from '@/components/Users/UserCard';
+import { TeamsPanel } from '@/components/Users/TeamsPanel';
 import { UsersTable } from '@/components/Users/UsersTable';
+import { useTeams } from '@/lib/hooks/useManagerData';
 
 export default function UserManagementPage() {
   const [refreshKey, setRefreshKey] = useState(0);
+  const [selectedTeamId, setSelectedTeamId] = useState<string>('all');
+  const { teams, isLoading, isError, refresh, createTeam, updateTeam } = useTeams({
+    include_inactive: true,
+  });
+
+  const handleTeamsChanged = () => {
+    refresh();
+    setRefreshKey(k => k + 1);
+  };
+
+  const handleTeamAssignmentChanged = () => {
+    refresh();
+  };
 
   return (
     <DashboardLayout requiredRole="manager">
@@ -17,7 +32,7 @@ export default function UserManagementPage() {
           initial={{ opacity: 0, y: -20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.5 }}
-          className="space-y-4"
+          className="rounded-[2rem] border border-transparent bg-white p-8 shadow-[0_20px_40px_-15px_rgba(4,19,41,0.06)] dark:border-white/5 dark:bg-[#0d1c32] dark:shadow-none"
         >
           <div className="flex items-center gap-3 mb-4">
             <div className="w-1.5 h-6 bg-[#00dce5] rounded-full shadow-[0_0_10px_rgba(0,220,229,0.5)]" />
@@ -36,10 +51,24 @@ export default function UserManagementPage() {
         {/* Stats */}
         <UserCard refreshKey={refreshKey} />
 
+        <TeamsPanel
+          teams={teams ?? []}
+          loading={isLoading}
+          error={isError ? 'Não foi possível carregar as equipes.' : ''}
+          onCreateTeam={createTeam}
+          onUpdateTeam={updateTeam}
+          onChanged={handleTeamsChanged}
+        />
+
         {/* Table */}
         <UsersTable
           refreshKey={refreshKey}
           onRefresh={() => setRefreshKey(k => k + 1)}
+          teams={teams ?? []}
+          teamsLoading={isLoading}
+          selectedTeamId={selectedTeamId}
+          onSelectedTeamIdChange={setSelectedTeamId}
+          onTeamAssignmentChanged={handleTeamAssignmentChanged}
         />
       </div>
     </DashboardLayout>

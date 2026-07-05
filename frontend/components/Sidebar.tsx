@@ -1,11 +1,11 @@
-'use client';
+﻿'use client';
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
   LayoutDashboard, BookOpen, Calendar, HelpCircle,
   Settings, MessageSquare, ArrowLeftRight,
-  Users, Stethoscope
+  Users, Stethoscope, Gauge, ClipboardList
 } from 'lucide-react';
 import { useAuth } from '@/lib/hooks/useAuth';
 
@@ -25,6 +25,8 @@ export function Sidebar() {
 
   const managerNav = [
     { name: 'Centro de Controle', href: '/manager/dashboard', icon: LayoutDashboard },
+    { name: 'Cockpit Gerencial', href: '/manager/cockpit', icon: Gauge },
+    { name: 'Intervenções Educacionais', href: '/manager/interventions', icon: ClipboardList },
     { name: 'Painel de Escala IA', href: '/manager/rostering', icon: ArrowLeftRight },
     { name: 'Escala Operacional', href: '/manager/schedule', icon: Calendar },
     { name: 'Trocas de Plantão', href: '/manager/shift-swaps', icon: ArrowLeftRight },

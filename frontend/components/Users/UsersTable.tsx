@@ -1,23 +1,20 @@
-'use client';
+﻿'use client';
 
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Search, Edit2, Trash2, UserPlus, X, Check, Star,
   ChevronUp, ChevronDown, ChevronLeft, ChevronRight, Activity,
-  AlertCircle, Loader2, Copy, CheckCircle2, Link2,
+  AlertCircle, Loader2, Copy, CheckCircle2, Link2, UsersRound,
 } from 'lucide-react';
-import { User, CreateUserRequest } from '@/types';
-import { userApi } from '@/lib/api';
+import type { CreateUserRequest, HospitalTeamListItem, PrimaryTeamRef, User } from '@/types';
+import { ApiError, teamsApi, userApi } from '@/lib/api';
 import { API_URL } from '@/lib/config';
 
-// ─── Helpers ─────────────────────────────────────────────────────────────────
-
-const getErrorMessage = (error: unknown, fallback: string) =>
-  error instanceof Error ? error.message : fallback;
+// â”€â”€â”€ Helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 const roleLabel = (role: string) =>
-  role === 'admin' ? 'Admin' : role === 'manager' ? 'Gestor' : 'Médico';
+  role === 'admin' ? 'Admin' : role === 'manager' ? 'Gestor' : 'MÃ©dico';
 const roleBadge = (role: string) =>
   role === 'admin'
     ? 'bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300'
@@ -31,7 +28,13 @@ const initials = (name: string) =>
 const fmtDate = (iso: string) =>
   new Date(iso).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
 
-// ─── Invite Modal ─────────────────────────────────────────────────────────────
+const getErrorMessage = (error: unknown, fallback: string) =>
+  error instanceof Error && error.message ? error.message : fallback;
+
+const makeIdempotencyKey = (prefix: string) =>
+  `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+
+// â”€â”€â”€ Invite Modal â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 function InviteModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: () => void }) {
   const [form, setForm] = useState<CreateUserRequest>({ email: '', full_name: '', role: 'doctor' });
@@ -43,7 +46,7 @@ function InviteModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form.email || !form.full_name) { setError('Preencha todos os campos obrigatórios.'); return; }
+    if (!form.email || !form.full_name) { setError('Preencha todos os campos obrigatÃ³rios.'); return; }
     setLoading(true);
     setError('');
     try {
@@ -56,7 +59,7 @@ function InviteModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (
         onClose();
       }
     } catch (err: unknown) {
-      setError(getErrorMessage(err, 'Erro ao convidar profissional.'));
+      setError(getErrorMessage(err, 'Erro ao convidar utilizador.'));
     } finally {
       setLoading(false);
     }
@@ -102,7 +105,7 @@ function InviteModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (
               <div>
                 <p className="text-sm font-bold text-emerald-700 dark:text-emerald-300">Convite criado para {inviteEmail}</p>
                 <p className="text-xs text-emerald-700/80 dark:text-emerald-400 mt-1">
-                  Copie o link abaixo e envie ao profissional. Ao acessar, ele poderá definir uma senha e entrar na plataforma.
+                  Copie o link abaixo e envie ao profissional. Ao acessar, ele poderÃ¡ definir uma senha e entrar na plataforma.
                 </p>
               </div>
             </div>
@@ -169,7 +172,7 @@ function InviteModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (
               type="text"
               value={form.full_name}
               onChange={e => setForm(f => ({ ...f, full_name: e.target.value }))}
-              placeholder="Dr. João Silva"
+              placeholder="Dr. JoÃ£o Silva"
               className="w-full px-4 py-3 rounded-xl border border-gray-200 dark:border-[#1a3a4f] bg-[#f7f9fb] dark:bg-[#041329] text-[#041329] dark:text-white placeholder-[#76849f] focus:outline-none focus:ring-2 focus:ring-[#00dce5] text-sm"
             />
           </div>
@@ -204,7 +207,7 @@ function InviteModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (
           )}
 
           <p className="text-xs text-[#76849f] dark:text-[#b9c7e4] leading-relaxed">
-            Será gerado um link de convite para você copiar e enviar ao profissional (WhatsApp, e-mail pessoal, etc).
+            SerÃ¡ gerado um link de convite para vocÃª copiar e enviar ao profissional (WhatsApp, e-mail pessoal, etc).
           </p>
 
           <div className="flex gap-3 pt-2">
@@ -231,7 +234,7 @@ function InviteModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (
   );
 }
 
-// ─── Edit Modal ───────────────────────────────────────────────────────────────
+// â”€â”€â”€ Edit Modal â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 function EditModal({ user, onClose, onSuccess }: { user: User; onClose: () => void; onSuccess: () => void }) {
   const [role, setRole] = useState<User['role']>(user.role);
@@ -247,7 +250,7 @@ function EditModal({ user, onClose, onSuccess }: { user: User; onClose: () => vo
       onSuccess();
       onClose();
     } catch (err: unknown) {
-      setError(getErrorMessage(err, 'Erro ao atualizar profissional.'));
+      setError(getErrorMessage(err, 'Erro ao atualizar utilizador.'));
     } finally {
       setLoading(false);
     }
@@ -276,7 +279,7 @@ function EditModal({ user, onClose, onSuccess }: { user: User; onClose: () => vo
             </div>
             <div>
               <p className="font-semibold text-[#041329] dark:text-white text-sm">{user.full_name}</p>
-              <p className="text-xs text-[#76849f] dark:text-[#b9c7e4]">{user.email ?? 'Email não informado'}</p>
+              <p className="text-xs text-[#76849f] dark:text-[#b9c7e4]">{user.email ?? 'Email nÃ£o informado'}</p>
             </div>
           </div>
 
@@ -307,7 +310,7 @@ function EditModal({ user, onClose, onSuccess }: { user: User; onClose: () => vo
             <div>
               <p className="text-sm font-semibold text-[#041329] dark:text-white">Ponto Focal</p>
               <p className="text-xs text-[#76849f] dark:text-[#b9c7e4] mt-0.5">
-                Acesso de supervisão a todas as trilhas
+                Acesso de supervisÃ£o a todas as trilhas
               </p>
             </div>
             <button
@@ -347,7 +350,7 @@ function EditModal({ user, onClose, onSuccess }: { user: User; onClose: () => vo
   );
 }
 
-// ─── Activity Modal ───────────────────────────────────────────────────────────
+// â”€â”€â”€ Activity Modal â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 interface ActivityStats {
   doubts: number;
@@ -374,7 +377,7 @@ function ActivityModal({ user, onClose }: { user: User; onClose: () => void }) {
   }, [user.id]);
 
   const items = [
-    { label: 'Dúvidas enviadas', value: stats?.doubts ?? 0 },
+    { label: 'DÃºvidas enviadas', value: stats?.doubts ?? 0 },
     { label: 'Testes realizados', value: stats?.testAttempts ?? 0 },
     { label: 'Tarefas ML', value: stats?.mlTasks ?? 0 },
   ];
@@ -431,7 +434,7 @@ function ActivityModal({ user, onClose }: { user: User; onClose: () => void }) {
   );
 }
 
-// ─── Delete Confirm ───────────────────────────────────────────────────────────
+// â”€â”€â”€ Delete Confirm â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 function DeleteConfirm({ user, onClose, onSuccess }: { user: User; onClose: () => void; onSuccess: () => void }) {
   const [loading, setLoading] = useState(false);
@@ -444,7 +447,7 @@ function DeleteConfirm({ user, onClose, onSuccess }: { user: User; onClose: () =
       onSuccess();
       onClose();
     } catch (err: unknown) {
-      setError(getErrorMessage(err, 'Erro ao remover profissional.'));
+      setError(getErrorMessage(err, 'Erro ao remover utilizador.'));
     } finally {
       setLoading(false);
     }
@@ -463,7 +466,7 @@ function DeleteConfirm({ user, onClose, onSuccess }: { user: User; onClose: () =
         </div>
         <h3 className="text-lg font-black text-[#041329] dark:text-white text-center mb-2">Remover profissional?</h3>
         <p className="text-sm text-[#76849f] dark:text-[#b9c7e4] text-center mb-6">
-          <span className="font-semibold text-[#041329] dark:text-white">{user.full_name}</span> perderá acesso à plataforma. Esta ação pode ser revertida pelo suporte.
+          <span className="font-semibold text-[#041329] dark:text-white">{user.full_name}</span> perderÃ¡ acesso Ã  plataforma. Esta aÃ§Ã£o pode ser revertida pelo suporte.
         </p>
 
         {error && (
@@ -491,7 +494,121 @@ function DeleteConfirm({ user, onClose, onSuccess }: { user: User; onClose: () =
   );
 }
 
-// ─── Main Table ───────────────────────────────────────────────────────────────
+// â”€â”€â”€ Doctor Team Assignment â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+interface DoctorTeamAssignmentControlProps {
+  user: User;
+  teams: HospitalTeamListItem[];
+  loading: boolean;
+  onChanged: (userId: string, primaryTeam: PrimaryTeamRef | null) => void;
+  onTeamsChanged: () => void;
+}
+
+function assignmentErrorMessage(error: unknown): string {
+  if (error instanceof ApiError && (error.status === 404 || error.status === 403)) {
+    return 'NÃ£o foi possÃ­vel alterar o vÃ­nculo. A equipe ou mÃ©dico nÃ£o existe neste hospital.';
+  }
+
+  return getErrorMessage(error, 'NÃ£o foi possÃ­vel alterar a equipe principal.');
+}
+
+function DoctorTeamAssignmentControl({
+  user,
+  teams,
+  loading,
+  onChanged,
+  onTeamsChanged,
+}: DoctorTeamAssignmentControlProps) {
+  const [selectedTeamId, setSelectedTeamId] = useState(user.primary_team?.id ?? '');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    setSelectedTeamId(user.primary_team?.id ?? '');
+  }, [user.primary_team?.id]);
+
+  const activeTeams = useMemo(() => teams.filter(team => team.is_active), [teams]);
+  const currentInactiveTeam = useMemo(
+    () =>
+      user.primary_team
+        ? teams.find(team => team.id === user.primary_team?.id && !team.is_active)
+        : undefined,
+    [teams, user.primary_team]
+  );
+
+  const applyTeamChange = async (nextTeamId: string) => {
+    const previousTeamId = user.primary_team?.id ?? '';
+    setSelectedTeamId(nextTeamId);
+    setSaving(true);
+    setError('');
+
+    try {
+      if (nextTeamId) {
+        await teamsApi.assignDoctor(
+          nextTeamId,
+          user.id,
+          makeIdempotencyKey('doctor-team-assignment')
+        );
+        const nextTeam = teams.find(team => team.id === nextTeamId);
+        onChanged(user.id, nextTeam ? { id: nextTeam.id, name: nextTeam.name } : null);
+      } else if (previousTeamId) {
+        await teamsApi.removeDoctor(
+          previousTeamId,
+          user.id,
+          makeIdempotencyKey('doctor-team-assignment-remove')
+        );
+        onChanged(user.id, null);
+      }
+
+      onTeamsChanged();
+    } catch (assignmentError: unknown) {
+      setSelectedTeamId(previousTeamId);
+      setError(assignmentErrorMessage(assignmentError));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="min-w-[220px]">
+      <label htmlFor={`team-${user.id}`} className="sr-only">
+        Equipe principal de {user.full_name}
+      </label>
+      <div className="flex items-center gap-2">
+        <select
+          id={`team-${user.id}`}
+          value={selectedTeamId}
+          onChange={event => applyTeamChange(event.target.value)}
+          disabled={loading || saving}
+          className="w-full px-3 py-2 text-xs border border-gray-200 dark:border-[#1a3a4f] rounded-xl bg-white dark:bg-[#041329] text-[#041329] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#00dce5] disabled:opacity-60"
+          aria-label={`Equipe principal de ${user.full_name}`}
+        >
+          <option value="">Sem equipe principal</option>
+          {currentInactiveTeam && (
+            <option value={currentInactiveTeam.id}>
+              {currentInactiveTeam.name} (inativa)
+            </option>
+          )}
+          {activeTeams.map(team => (
+            <option key={team.id} value={team.id}>
+              {team.name}
+            </option>
+          ))}
+        </select>
+        {saving && <Loader2 size={15} className="animate-spin text-[#00dce5] flex-shrink-0" />}
+      </div>
+      {error ? (
+        <p className="mt-1 text-xs font-semibold text-red-600 dark:text-red-400">{error}</p>
+      ) : (
+        <p className="mt-1 text-xs text-[#76849f] dark:text-[#b9c7e4]">
+          {user.primary_team?.name ?? 'Sem vÃ­nculo de equipe'}
+        </p>
+      )}
+    </div>
+  );
+}
+
+// â”€â”€â”€ Main Table â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 type SortField = 'full_name' | 'role' | 'created_at';
 type Modal = { type: 'invite' } | { type: 'edit'; user: User } | { type: 'activity'; user: User } | { type: 'delete'; user: User };
@@ -499,9 +616,22 @@ type Modal = { type: 'invite' } | { type: 'edit'; user: User } | { type: 'activi
 interface UsersTableProps {
   refreshKey?: number;
   onRefresh?: () => void;
+  teams?: HospitalTeamListItem[];
+  teamsLoading?: boolean;
+  selectedTeamId?: string;
+  onSelectedTeamIdChange?: (teamId: string) => void;
+  onTeamAssignmentChanged?: () => void;
 }
 
-export function UsersTable({ refreshKey = 0, onRefresh }: UsersTableProps) {
+export function UsersTable({
+  refreshKey = 0,
+  onRefresh,
+  teams = [],
+  teamsLoading = false,
+  selectedTeamId = 'all',
+  onSelectedTeamIdChange,
+  onTeamAssignmentChanged,
+}: UsersTableProps) {
   const [users, setUsers] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -517,14 +647,16 @@ export function UsersTable({ refreshKey = 0, onRefresh }: UsersTableProps) {
     setLoading(true);
     setError('');
     try {
-      const data = await userApi.getAll();
+      const data = await userApi.getAll({
+        team_id: selectedTeamId !== 'all' ? selectedTeamId : null,
+      });
       setUsers(data);
     } catch (err: unknown) {
-      setError(getErrorMessage(err, 'Erro ao carregar profissionais.'));
+      setError(getErrorMessage(err, 'Erro ao carregar utilizadores.'));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [selectedTeamId]);
 
   useEffect(() => { load(); }, [load, refreshKey]);
 
@@ -533,9 +665,7 @@ export function UsersTable({ refreshKey = 0, onRefresh }: UsersTableProps) {
     if (roleFilter !== 'all') list = list.filter(u => u.role === roleFilter);
     if (search) {
       const q = search.toLowerCase();
-      list = list.filter(u =>
-        u.full_name.toLowerCase().includes(q) || (u.email ?? '').toLowerCase().includes(q)
-      );
+      list = list.filter(u => u.full_name.toLowerCase().includes(q) || (u.email ?? '').toLowerCase().includes(q));
     }
     list.sort((a, b) => {
       const av = a[sortField] ?? '';
@@ -544,6 +674,8 @@ export function UsersTable({ refreshKey = 0, onRefresh }: UsersTableProps) {
     });
     return list;
   }, [users, roleFilter, search, sortField, sortAsc]);
+  const hasActiveFilters =
+    search.trim().length > 0 || roleFilter !== 'all' || selectedTeamId !== 'all';
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PER_PAGE));
   const paginated = filtered.slice((page - 1) * PER_PAGE, page * PER_PAGE);
@@ -564,7 +696,19 @@ export function UsersTable({ refreshKey = 0, onRefresh }: UsersTableProps) {
     onRefresh?.();
   };
 
-  const hasActiveFilters = search.trim().length > 0 || roleFilter !== 'all';
+  const handleTeamAssignmentChanged = (userId: string, primaryTeam: PrimaryTeamRef | null) => {
+    setUsers(currentUsers => {
+      const updatedUsers = currentUsers.map(user =>
+        user.id === userId ? { ...user, primary_team: primaryTeam } : user
+      );
+
+      if (selectedTeamId === 'all') {
+        return updatedUsers;
+      }
+
+      return updatedUsers.filter(user => user.primary_team?.id === selectedTeamId);
+    });
+  };
 
   return (
     <>
@@ -603,9 +747,27 @@ export function UsersTable({ refreshKey = 0, onRefresh }: UsersTableProps) {
             onChange={e => { setRoleFilter(e.target.value); setPage(1); }}
             className="px-4 py-2.5 text-sm border border-gray-200 dark:border-[#1a3a4f] rounded-xl bg-[#f7f9fb] dark:bg-[#0a1622] text-[#041329] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#00dce5] transition-all"
           >
-            <option value="all">Todos os papéis</option>
-            <option value="doctor">Médicos</option>
+            <option value="all">Todos os papÃ©is</option>
+            <option value="doctor">MÃ©dicos</option>
             <option value="manager">Gestores</option>
+          </select>
+          <select
+            value={selectedTeamId}
+            onChange={e => {
+              onSelectedTeamIdChange?.(e.target.value);
+              setPage(1);
+            }}
+            disabled={teamsLoading}
+            className="px-4 py-2.5 text-sm border border-gray-200 dark:border-[#1a3a4f] rounded-xl bg-[#f7f9fb] dark:bg-[#0a1622] text-[#041329] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#00dce5] transition-all disabled:opacity-60"
+            aria-label="Filtrar por equipe"
+          >
+            <option value="all">Todas as equipes</option>
+            {teams.map(team => (
+              <option key={team.id} value={team.id}>
+                {team.name}
+                {team.is_active ? '' : ' (inativa)'}
+              </option>
+            ))}
           </select>
         </div>
 
@@ -694,8 +856,11 @@ export function UsersTable({ refreshKey = 0, onRefresh }: UsersTableProps) {
                   >
                     Membro desde <SortIcon field="created_at" />
                   </th>
+                  <th className="px-5 py-3.5 text-left text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide">
+                    Equipe principal
+                  </th>
                   <th className="px-5 py-3.5 text-right text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide">
-                    Ações
+                    AÃ§Ãµes
                   </th>
                 </tr>
               </thead>
@@ -714,7 +879,9 @@ export function UsersTable({ refreshKey = 0, onRefresh }: UsersTableProps) {
                         <div className="w-8 h-8 rounded-full bg-[#00dce5]/15 flex items-center justify-center text-[#00dce5] text-xs font-bold flex-shrink-0">
                           {initials(u.full_name)}
                         </div>
-                        <span className="font-semibold text-sm text-[#041329] dark:text-white">{u.full_name}</span>
+                        <div className="min-w-0">
+                          <span className="block truncate font-semibold text-sm text-[#041329] dark:text-white">{u.full_name}</span>
+                        </div>
                       </div>
                     </td>
                     {/* Email */}
@@ -729,10 +896,27 @@ export function UsersTable({ refreshKey = 0, onRefresh }: UsersTableProps) {
                     <td className="hidden md:table-cell px-5 py-4">
                       {u.is_focal_point
                         ? <Star size={16} className="text-amber-400 fill-amber-400" />
-                        : <span className="text-[#76849f] dark:text-[#1a3a4f] text-lg">—</span>}
+                        : <span className="text-[#76849f] dark:text-[#1a3a4f] text-lg">â€”</span>}
                     </td>
                     {/* Date */}
                     <td className="hidden md:table-cell px-5 py-4 text-sm text-[#76849f] dark:text-[#b9c7e4]">{fmtDate(u.created_at)}</td>
+                    {/* Team */}
+                    <td className="px-5 py-4">
+                      {u.role === 'doctor' ? (
+                        <DoctorTeamAssignmentControl
+                          user={u}
+                          teams={teams}
+                          loading={teamsLoading}
+                          onChanged={handleTeamAssignmentChanged}
+                          onTeamsChanged={onTeamAssignmentChanged ?? (() => undefined)}
+                        />
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-gray-100 px-2.5 py-1 text-xs font-semibold text-[#76849f] dark:bg-[#041329] dark:text-[#b9c7e4]">
+                          <UsersRound size={12} />
+                          NÃ£o aplicÃ¡vel
+                        </span>
+                      )}
+                    </td>
                     {/* Actions */}
                     <td className="px-2 sm:px-5 py-3 sm:py-4">
                       <div className="flex items-center justify-end gap-1.5">
@@ -769,7 +953,7 @@ export function UsersTable({ refreshKey = 0, onRefresh }: UsersTableProps) {
         {/* Pagination */}
         {!loading && filtered.length > PER_PAGE && (
           <div className="mt-5 flex items-center justify-between">
-            <p className="text-xs text-[#76849f] dark:text-[#b9c7e4]">Página {page} de {totalPages}</p>
+            <p className="text-xs text-[#76849f] dark:text-[#b9c7e4]">PÃ¡gina {page} de {totalPages}</p>
             <div className="flex gap-2">
               <button
                 onClick={() => setPage(p => Math.max(1, p - 1))}

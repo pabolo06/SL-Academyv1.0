@@ -1,0 +1,271 @@
+{
+  "project": {
+    "id": "95303abeed6aa1a981939282647c234c",
+    "name": "usuario",
+    "description": "",
+    "path": "C:\\Users\\pablo\\OneDrive\\Documentos\\Oslo",
+    "stack": [],
+    "config": {
+      "max_rounds_per_sprint": 3,
+      "use_playwright": false,
+      "evaluator_agent_id": "harness-evaluator",
+      "planner_agent_id": "harness-planner"
+    }
+  },
+  "sprints": [
+    {
+      "id": "sprint-001",
+      "index": 0,
+      "name": "Backend — Criterio Elite 80% → 100%",
+      "description": "Alterar limiares de auto-aprovacao Elite de 80% para 100% na funcao check_elite_status e alinhar rank Ouro ao novo criterio na funcao get_my_elite_status. Alteracoes cirurgicas em dois arquivos backend sem mudar contratos de API.",
+      "coder_agent_id": "python-pro",
+      "stack": [
+        "python",
+        "fastapi"
+      ],
+      "features": [
+        {
+          "id": "feat-001",
+          "name": "Limiar de auto-aprovacao Elite: 80% → 100% (RF-06)",
+          "description": "Na funcao check_elite_status em shift_swap_service.py, alterar o limiar de completion_pct de >= 80.0 para >= 100.0. A condicao is_elite passa a exigir avg_score >= 70.0 AND completion_pct >= 100.0.",
+          "acceptance_criteria": [
+            "A funcao check_elite_status em backend/services/shift_swap_service.py usa completion_pct >= 100.0 (nao 80.0) na condicao de is_elite",
+            "is_elite retorna False quando avg_score=75.0 e completion_pct=99.9",
+            "is_elite retorna True quando avg_score=75.0 e completion_pct=100.0",
+            "is_elite retorna False quando avg_score=69.9 e completion_pct=100.0",
+            "Assinatura da funcao permanece inalterada: retorna tupla (is_elite, avg_score, completion_pct)",
+            "Logs existentes nas linhas subsequentes continuam registrando valores corretamente sem alteracao"
+          ]
+        },
+        {
+          "id": "feat-002",
+          "name": "Rank Ouro alinhado ao limiar 100% (RF-07)",
+          "description": "Na funcao get_my_elite_status em shift_swap.py, alterar a condicao do rank Ouro de completion_pct >= 80 para >= 100. Demais ranks (Platina, Prata, Bronze) permanecem inalterados. Campo auto_approval_active deve ser sempre igual a is_elite.",
+          "acceptance_criteria": [
+            "Rank Ouro em backend/api/routes/shift_swap.py exige completion_pct >= 100 (nao 80)",
+            "avg_score=72.0 e completion_pct=100.0 retorna rank='Ouro' e is_elite=True",
+            "avg_score=72.0 e completion_pct=85.0 retorna rank='Prata' (nao Ouro) e is_elite=False",
+            "avg_score=90.0 e completion_pct=100.0 retorna rank='Platina' (inalterado)",
+            "avg_score=100.0 e completion_pct=50.0 retorna rank='Prata' e is_elite=False",
+            "Campo auto_approval_active no response JSON e sempre igual ao valor de is_elite",
+            "Contrato de response do GET /api/shift-swap/my-elite-status permanece identico (mesmos campos, tipos e status codes)"
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/services/shift_swap_service.py — funcao check_elite_status (~linha 469): condicao atual 'is_elite = avg_score >= 70.0 and completion_pct >= 80.0'",
+          "backend/api/routes/shift_swap.py — funcao get_my_elite_status (~linhas 663-670): logica de ranks com limiares de completion_pct e avg_score"
+        ],
+        "key_interfaces": [
+          "check_elite_status(profile_id, db) → tupla (is_elite: bool, avg_score: float, completion_pct: float)",
+          "get_my_elite_status() → JSON {is_elite, rank, avg_score, completion_pct, auto_approval_active}",
+          "Ranks atuais: Platina (avg>=85 AND pct>=100), Ouro (avg>=70 AND pct>=80→MUDAR PARA 100), Prata (avg>=50 AND pct>=50), Bronze (demais)"
+        ],
+        "architecture_notes": "Alteracoes SOMENTE nos limiares numericos. NAO alterar assinaturas de funcoes, nomes de variaveis, logs existentes ou contrato de response da API. A funcao check_elite_status e chamada internamente pelo fluxo de shift swap requests para decidir auto_approved — manter compatibilidade total. Leia os dois arquivos ANTES de alterar para entender o contexto completo."
+      },
+      "dependencies": [],
+      "complexity": "low",
+      "estimated_rounds": 1
+    },
+    {
+      "id": "sprint-002",
+      "index": 1,
+      "name": "Backend — Sanitizacao do Link de Convite",
+      "description": "Modificar o endpoint POST /api/admin/users/invite em admin.py para sanitizar action_link (novo convite) e recovery_link (re-attach) retornados pela Supabase Admin API. Extrair token e type com urllib.parse e reconstruir URL no dominio do frontend. URLs Supabase nunca devem aparecer na resposta.",
+      "coder_agent_id": "python-pro",
+      "stack": [
+        "python",
+        "fastapi"
+      ],
+      "features": [
+        {
+          "id": "feat-003",
+          "name": "Sanitizacao do action_link de novo convite (RF-01)",
+          "description": "Apos receber action_link da Supabase Admin API na funcao invite_user, parsear a URL com urllib.parse.urlparse + parse_qs, extrair token e type, e reconstruir URL limpa: {frontend_url}/auth/accept-invite?token={token}&type={type}. Usar urlencode para encoding correto. frontend_url com .rstrip('/').",
+          "acceptance_criteria": [
+            "O campo invite_link na resposta do POST /api/admin/users/invite passa na regex ^https://[^/]+/auth/accept-invite\\?token=.+&type=.+$",
+            "Nenhuma URL contendo '.supabase.co' aparece no body da resposta HTTP",
+            "O token e extraido da query string do action_link usando urllib.parse.urlparse + parse_qs",
+            "A query string final e construida com urllib.parse.urlencode para encoding correto de caracteres especiais",
+            "A URL base usa settings.frontend_url com fallback para settings.site_url, ambos com .rstrip('/') aplicado",
+            "Se action_link nao contem parametro 'token' parseavel: logger.error com mensagem identificavel + HTTP 500 com body {\"detail\": \"Erro ao processar o convite. Tente novamente ou contate o suporte.\"}",
+            "Se action_link nao contem parametro 'type' parseavel: logger.error com mensagem DISTINTA do cenario de token ausente + HTTP 500 com mesma mensagem generica"
+          ]
+        },
+        {
+          "id": "feat-004",
+          "name": "Sanitizacao do recovery_link de re-attach e seguranca de logs (RF-02)",
+          "description": "Quando o email ja existe (fluxo de re-attach ja implementado), aplicar mesma logica de sanitizacao ao recovery_link. Se geracao falhar, retornar invite_link vazio. Garantir que logs nunca exponham tokens ou URLs sensiveis.",
+          "acceptance_criteria": [
+            "Response de re-attach tem status='reattached' e invite_link sanitizado com type=recovery no formato {frontend_url}/auth/accept-invite?token={token}&type=recovery",
+            "O invite_link de re-attach tambem passa na regex ^https://[^/]+/auth/accept-invite\\?token=.+&type=.+$",
+            "Se a geracao do recovery_link falhar no Supabase, invite_link retorna string vazia '' (nao null, nao omitido)",
+            "Quando recovery_link falha, logger.warning e chamado com mensagem descritiva (sem tokens)",
+            "Logs do fluxo inteiro NUNCA registram: token completo, URL com query string, access_token, refresh_token ou service_role_key",
+            "O hospital_id usado no fluxo de convite vem exclusivamente da sessao do gestor autenticado, nunca do corpo da requisicao",
+            "Se nem settings.frontend_url nem settings.site_url estiverem definidas, o backend levanta ValueError (ou validacao Pydantic equivalente) durante o startup — validado em backend/core/config.py (E4)"
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/api/routes/admin.py — funcao invite_user: endpoint POST /api/admin/users/invite. Usa require_role('manager'), get_admin_db, httpx para chamar Supabase Admin API generate_link. O try/except para detectar email existente e acionar fluxo de recovery JA EXISTE (E5).",
+          "backend/core/config.py — settings.frontend_url e settings.site_url ja existentes. Validacao de startup (E4) OBRIGATORIA: se nem frontend_url nem site_url estiverem definidas, o backend NAO deve subir — raise ValueError ou validacao Pydantic no model de settings. Implementar se nao existir."
+        ],
+        "key_interfaces": [
+          "invite_user — funcao do endpoint de convite, usa current_user (com hospital_id da sessao)",
+          "settings.frontend_url — URL principal do frontend (ex: https://sl-academy.vercel.app)",
+          "settings.site_url — fallback caso frontend_url nao exista",
+          "require_role('manager') — decorator RBAC pre-existente",
+          "get_admin_db — dependency injection Supabase com service_role (bypassa RLS)",
+          "urllib.parse: urlparse, parse_qs, urlencode — stdlib Python para parsing de URLs"
+        ],
+        "architecture_notes": "O fluxo de convite JA FUNCIONA. A alteracao e SOMENTE no pos-processamento: apos receber action_link ou recovery_link do Supabase, parsear e reconstruir URL limpa. NAO alterar a chamada ao Supabase generate_link, apenas o que se faz com a resposta. O mecanismo de deteccao de email existente (try/except) e o fluxo de recovery JA EXISTEM (E5). Usar APENAS stdlib Python (urllib.parse) para parsing — sem dependencias novas. Cuidado: urlencode e necessario porque tokens Supabase podem conter caracteres especiais (+, =, etc)."
+      },
+      "dependencies": [],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    },
+    {
+      "id": "sprint-003",
+      "index": 2,
+      "name": "Frontend — Aceitacao de Convite via Query Params",
+      "description": "Modificar a pagina accept-invite para ler token e type de query params (URLSearchParams) e usar supabase.auth.verifyOtp. Manter fallback retrocompativel para links antigos via hash fragment. Limpar URL apos verificacao bem-sucedida.",
+      "coder_agent_id": "nextjs-developer",
+      "stack": [
+        "nextjs",
+        "react",
+        "typescript",
+        "supabase"
+      ],
+      "features": [
+        {
+          "id": "feat-005",
+          "name": "Suporte a token via query params com verifyOtp (RF-03)",
+          "description": "No useEffect da pagina accept-invite, ANTES de qualquer parse de hash, ler URLSearchParams(window.location.search). Se token presente E type = 'invite' ou 'recovery', chamar supabase.auth.verifyOtp({ token_hash: token, type }). Em sucesso: setSession + limpar URL com replaceState + avancar para stage 'form'. Em erro: mensagem humanizada + stage 'error'.",
+          "acceptance_criteria": [
+            "Quando URL contem ?token=TOKEN&type=invite, a pagina chama supabase.auth.verifyOtp({ token_hash: TOKEN, type: 'invite' })",
+            "Quando URL contem ?token=TOKEN&type=recovery, a pagina chama supabase.auth.verifyOtp({ token_hash: TOKEN, type: 'recovery' })",
+            "Apos verifyOtp bem-sucedido: supabase.auth.setSession(data.session) e chamado",
+            "Apos verifyOtp bem-sucedido: window.history.replaceState(null, '', pathname) remove token e type da URL do navegador",
+            "Apos verifyOtp bem-sucedido: setEmail(data.session.user.email) e chamado para pre-preencher o email no formulario de senha",
+            "Apos verifyOtp bem-sucedido: stage muda para 'form' (formulario de definicao de senha)",
+            "Apos verifyOtp com erro: mensagem exibida ao usuario e 'Link invalido ou expirado. Solicite um novo convite ao gestor.' — NUNCA a mensagem raw do Supabase",
+            "Apos verifyOtp com erro: stage muda para 'error' com link para /login visivel"
+          ]
+        },
+        {
+          "id": "feat-006",
+          "name": "Fallback retrocompativel para links antigos via hash (RF-04)",
+          "description": "Se token NAO encontrado em query params OU type invalido (diferente de 'invite'/'recovery'), cair no fluxo existente de parse de window.location.hash para extrair access_token e refresh_token. Apos setSession via hash bem-sucedido, limpar URL com replaceState para remover hash.",
+          "acceptance_criteria": [
+            "Quando URL contem apenas hash (#access_token=AT&refresh_token=RT&type=signup), a pagina extrai tokens do hash e chama supabase.auth.setSession({ access_token, refresh_token })",
+            "Apos setSession via hash bem-sucedido: window.history.replaceState(null, '', pathname) remove o hash da URL do navegador",
+            "Apos setSession via hash bem-sucedido: stage muda para 'form'",
+            "Se hash invalido, ausente ou setSession falha: stage muda para 'error' com mensagem humanizada",
+            "Type 'signup' presente em query params (nao hash) aciona o fallback de hash — nao gera erro direto (E3)",
+            "Stage inicial ao montar a pagina e 'loading' com indicador visual (spinner ou mensagem 'Verificando convite...')"
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "frontend/app/auth/accept-invite/page.tsx — pagina 'use client' com stages: 'loading' | 'form' | 'success' | 'error'. JA tem useEffect com logica de parse de hash fragment e supabase.auth.setSession. Modificar o useEffect para PRIORIZAR query params ANTES do hash.",
+          "frontend/lib/supabase.ts — exporta cliente Supabase (@supabase/supabase-js) com metodos auth: verifyOtp, setSession, etc."
+        ],
+        "key_interfaces": [
+          "supabase.auth.verifyOtp({ token_hash: string, type: 'invite' | 'recovery' }) — valida token OTP do Supabase",
+          "supabase.auth.setSession({ access_token, refresh_token }) — seta sessao a partir de tokens do hash (fluxo legado)",
+          "supabase.auth.setSession(data.session) — seta sessao a partir do retorno do verifyOtp (fluxo novo)",
+          "window.history.replaceState(null, '', window.location.pathname) — limpa query params E hash da URL",
+          "Stages: 'loading' (spinner), 'form' (definicao de senha), 'success' (boas-vindas + link /dashboard), 'error' (msg humanizada + link /login)"
+        ],
+        "architecture_notes": "A pagina JA FUNCIONA com hash fragments (links antigos do Supabase). A mudanca e adicionar NO INICIO do useEffect a leitura de query params via URLSearchParams(window.location.search). Ordem logica: (1) tentar query params → se token E type valido → verifyOtp, (2) se nao encontrou token em query params OU type invalido → fallback para hash existente. NAO remover a logica de hash — retrocompatibilidade obrigatoria com links ja enviados. A Sprint 2 ja alterou o backend para gerar links com query params no formato /auth/accept-invite?token=TOKEN&type=invite."
+      },
+      "dependencies": [
+        "sprint-002"
+      ],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    },
+    {
+      "id": "sprint-004",
+      "index": 3,
+      "name": "Frontend — Dashboard CTA, Logica Elite e DossieCard",
+      "description": "Adicionar botao 'Continuar Trilha' proeminente no dashboard, corrigir logica hasPriority de OR para AND com nova constante COMPLETION_THRESHOLD=100, atualizar texto do PriorityBanner, e ajustar hint de desbloqueio e limiar de cor da ProgressBar no DossieCard para refletir criterio de 100%.",
+      "coder_agent_id": "nextjs-developer",
+      "stack": [
+        "nextjs",
+        "react",
+        "typescript",
+        "tailwindcss"
+      ],
+      "features": [
+        {
+          "id": "feat-007",
+          "name": "Botao Continuar Trilha no dashboard (RF-05)",
+          "description": "Adicionar um elemento Link (next/link) para /tracks posicionado imediatamente apos o componente DossieCard no dashboard. Seguir design system: fundo cyan #00dce5, texto navy #041329, font-black, uppercase, rounded-xl. Icone ChevronRight do lucide-react a direita. Responsivo: w-full em mobile, w-auto em md+. Elemento 100% estatico sem API.",
+          "acceptance_criteria": [
+            "Existe um <Link href='/tracks'> com texto 'CONTINUAR TRILHA' visivel na pagina dashboard",
+            "O botao esta posicionado imediatamente apos o componente DossieCard na arvore JSX",
+            "O botao tem classes: bg-[#00dce5] text-[#041329] font-black text-sm uppercase tracking-widest rounded-xl px-8 py-3 hover:bg-[#0cc2c9] transition inline-flex items-center gap-2",
+            "O botao contem icone <ChevronRight size={16} /> de lucide-react posicionado a direita do texto",
+            "O botao e responsivo: w-full justify-center em mobile e md:w-auto em telas maiores",
+            "O botao NAO faz nenhuma chamada de API e NAO depende de estado de loading — e sempre visivel"
+          ]
+        },
+        {
+          "id": "feat-008",
+          "name": "Logica hasPriority AND + texto PriorityBanner (RF-08, RF-09)",
+          "description": "Adicionar constante COMPLETION_THRESHOLD = 100 ao lado da PRIORITY_THRESHOLD existente. Alterar calculo hasPriority de (pct === 100 || avgScore >= PRIORITY_THRESHOLD) para (pct >= COMPLETION_THRESHOLD && avgScore >= PRIORITY_THRESHOLD). Atualizar texto do PriorityBanner bloqueado para usar ambas constantes interpoladas com conjuncao 'E'.",
+          "acceptance_criteria": [
+            "Constante COMPLETION_THRESHOLD = 100 declarada em dashboard/page.tsx proximo a PRIORITY_THRESHOLD = 70",
+            "hasPriority calculado como: pct >= COMPLETION_THRESHOLD && avgScore >= PRIORITY_THRESHOLD (operador AND, nao OR)",
+            "PriorityBanner estado bloqueado exibe texto interpolado: 'Complete ${COMPLETION_THRESHOLD}% dos treinamentos E supere nota ${PRIORITY_THRESHOLD} para ativar a prioridade de escala.'",
+            "PriorityBanner estado ativo (hasPriority=true) exibe: 'Voce possui prioridade de escolha de plantoes. Suas trocas de turno sao auto-aprovadas.' (texto inalterado)",
+            "Nenhum valor numerico (100, 70) aparece hardcoded no JSX do PriorityBanner — ambos usam as constantes COMPLETION_THRESHOLD e PRIORITY_THRESHOLD"
+          ]
+        },
+        {
+          "id": "feat-009",
+          "name": "DossieCard: hint e ProgressBar alinhados a 100% (RF-10)",
+          "description": "No componente DossieCard, alterar limiar de cor da ProgressBar de conclusao de >=80 para >=100 (verde quando 100% completo, amarelo caso contrario). Atualizar texto do hint de desbloqueio para '100% dos treinamentos' e 'nota >= 70'.",
+          "acceptance_criteria": [
+            "ProgressBar de conclusao no DossieCard usa cor bg-green-500 (verde) quando completion_pct >= 100 (era >= 80)",
+            "ProgressBar de conclusao usa cor bg-yellow-400 (amarelo) quando completion_pct < 100",
+            "Hint de desbloqueio exibe: 'Complete <strong>100% dos treinamentos</strong> e alcance <strong>nota >= 70</strong> para desbloquear autoaprovacao de trocas.'",
+            "DossieCard continua consumindo GET /api/shift-swap/my-elite-status via fetchApi existente — sem alterar mecanismo de chamada"
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "frontend/app/dashboard/page.tsx — 'use client'. Constante PRIORITY_THRESHOLD = 70 existente. Logica hasPriority atual (~linha 230): 'const hasPriority = pct === 100 || avgScore >= PRIORITY_THRESHOLD'. PriorityBanner e inline (~linha 143) com textos ativo/bloqueado. Layout com max-w-7xl mx-auto space-y-10 pb-24. DossieCard importado e renderizado.",
+          "frontend/components/DossieCard.tsx — 'use client'. Consome GET /api/shift-swap/my-elite-status via fetchApi. Interface EliteStatus { is_elite, rank, avg_score, completion_pct, auto_approval_active }. ProgressBar com limiar de cor em completion_pct >= 80 (~verde). Hint de desbloqueio (~linhas 128-129) com texto '80% de conclusao'."
+        ],
+        "key_interfaces": [
+          "PRIORITY_THRESHOLD = 70 — constante existente em dashboard/page.tsx",
+          "COMPLETION_THRESHOLD = 100 — nova constante a ser criada em dashboard/page.tsx junto a PRIORITY_THRESHOLD",
+          "hasPriority: boolean — calculado a partir de pct (completion %) e avgScore (nota media)",
+          "EliteStatus: { is_elite: boolean, rank: string, avg_score: number, completion_pct: number, auto_approval_active: boolean }",
+          "fetchApi — funcao customizada de data fetching usada no DossieCard (NAO usar swr)",
+          "ChevronRight — icone de lucide-react para o botao CTA",
+          "Link — de next/link para navegacao do botao Continuar Trilha"
+        ],
+        "architecture_notes": "Design system: cyan #00dce5 (CTAs), navy #041329 (texto sobre cyan), hover #0cc2c9, amarelo #E9C349 (atencao). A Sprint 1 ja atualizou o backend para usar limiar 100% — esta sprint alinha o frontend. O DossieCard usa fetchApi customizado (NAO swr). O dashboard usa useEffect com fetch direto. NAO criar novos componentes — todas as alteracoes sao nos arquivos existentes. O botao Continuar Trilha e um Link estatico sem logica condicional (sempre visivel, sem loading flash). Icones via lucide-react (ja instalado)."
+      },
+      "dependencies": [
+        "sprint-001"
+      ],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    }
+  ],
+  "metadata": {
+    "version": 1,
+    "created_at": "2026-06-01T14:16:08.041Z",
+    "total_sprints": 4,
+    "total_features": 9
+  }
+}
