@@ -1,12 +1,12 @@
-'use client';
+﻿'use client';
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
-import { Bell, Settings, LogOut, Sun, Moon, MessageSquare, AlertTriangle, Check, X, Edit2, Loader2 } from 'lucide-react';
+import { Bell, Settings, LogOut, MessageSquare, Check, X, Edit2, Loader2 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useAuth } from '@/lib/hooks/useAuth';
 import { useTheme } from '@/lib/hooks/useTheme';
-import { API_URL } from '@/lib/config';
+import { fetchApi } from '@/lib/api/client';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -18,22 +18,30 @@ interface DoubtNotif {
   created_at: string;
 }
 
-interface BurnoutNotif {
-  kind: 'burnout';
+interface DoubtApiItem {
   id: string;
-  doctorName: string;
-  riskLevel: 'high' | 'medium' | 'low';
+  text?: string;
   created_at: string;
+  profiles?: {
+    display_name?: string;
+    full_name?: string;
+  };
 }
 
-type Notif = DoubtNotif | BurnoutNotif;
+type Notif = DoubtNotif;
 
-const riskLabel: Record<string, string> = { high: 'Alto risco', medium: 'Risco moderado', low: 'Baixo risco' };
-const riskColor: Record<string, string> = {
-  high: 'text-red-500 bg-red-500/10',
-  medium: 'text-amber-500 bg-amber-500/10',
-  low: 'text-emerald-500 bg-emerald-500/10',
-};
+async function fetchPendingDoubts(): Promise<DoubtApiItem[]> {
+  // Use the shared fetchApi client so the Supabase Bearer token is attached and
+  // the request hits the backend directly (API_URL). A raw same-origin fetch with
+  // only cookies is rejected with 401 by the backend's get_current_user.
+  const data = await fetchApi<DoubtApiItem[]>('/api/doubts?status=pending');
+
+  if (!Array.isArray(data)) {
+    throw new Error('Invalid pending doubts response');
+  }
+
+  return data;
+}
 
 function timeAgo(iso: string): string {
   const diff = Math.floor((Date.now() - new Date(iso).getTime()) / 1000);
@@ -57,56 +65,52 @@ function useClickOutside(ref: React.RefObject<HTMLElement | null>, handler: () =
 
 // ─── Notifications Dropdown ───────────────────────────────────────────────────
 
-function NotificationsDropdown({ hospitalId, onClose }: { hospitalId: string; onClose: () => void }) {
+function NotificationsDropdown({ onClose }: { onClose: () => void }) {
   const router = useRouter();
   const [notifs, setNotifs] = useState<Notif[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   useClickOutside(ref, onClose);
 
-  const load = useCallback(async () => {
-    const [doubtsRes, alertsRes] = await Promise.all([
-      fetch('/api/doubts?status=pending', { credentials: 'include' }).then(r => r.ok ? r.json() : []).catch(() => []),
-      fetch('/api/occupational/alerts?acknowledged=false', { credentials: 'include' }).then(r => r.ok ? r.json() : { alerts: [] }).catch(() => ({ alerts: [] })),
-    ]);
+  const load = useCallback(async (showLoading = false) => {
+    if (showLoading) {
+      setLoading(true);
+      setError(null);
+    }
 
-    const doubtsData: any[] = Array.isArray(doubtsRes) ? doubtsRes : [];
-    const alertsData: any[] = alertsRes?.alerts ?? [];
+    try {
+      const doubtsData = await fetchPendingDoubts();
+      const doubts: Notif[] = doubtsData.slice(0, 8).map((d) => ({
+        kind: 'doubt',
+        id: d.id,
+        doctorName: d.profiles?.display_name || d.profiles?.full_name || 'Médico',
+        text: (d.text ?? '').slice(0, 60) + ((d.text?.length ?? 0) > 60 ? '…' : ''),
+        created_at: d.created_at,
+      }));
 
-    const doubts: Notif[] = doubtsData.slice(0, 8).map((d: any) => ({
-      kind: 'doubt',
-      id: d.id,
-      doctorName: d.profiles?.display_name || d.profiles?.full_name || 'Médico',
-      text: (d.text ?? '').slice(0, 60) + ((d.text?.length ?? 0) > 60 ? '…' : ''),
-      created_at: d.created_at,
-    }));
-
-    const alerts: Notif[] = alertsData.slice(0, 8).map((a: any) => ({
-      kind: 'burnout',
-      id: a.id,
-      doctorName: a.profiles?.full_name || 'Médico',
-      riskLevel: a.risk_level,
-      created_at: a.created_at,
-    }));
-
-    // Merge and sort by date
-    const all = [...doubts, ...alerts].sort(
-      (x, y) => new Date(y.created_at).getTime() - new Date(x.created_at).getTime()
-    );
-    setNotifs(all);
-    setLoading(false);
+      const all = doubts.sort(
+        (x, y) => new Date(y.created_at).getTime() - new Date(x.created_at).getTime()
+      );
+      setNotifs(all);
+      setError(null);
+    } catch {
+      setNotifs([]);
+      setError('Não foi possível carregar as dúvidas pendentes.');
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
   useEffect(() => {
     load();
-    // Poll every 60 s — replaces Supabase realtime subscription
+    // Poll every 60 s; replaces Supabase realtime subscription
     const interval = setInterval(load, 60_000);
     return () => clearInterval(interval);
   }, [load]);
 
-  const handleClick = (n: Notif) => {
-    if (n.kind === 'doubt') router.push('/manager/doubts');
-    else router.push('/manager/occupational');
+  const handleClick = () => {
+    router.push('/manager/doubts');
     onClose();
   };
 
@@ -130,6 +134,17 @@ function NotificationsDropdown({ hospitalId, onClose }: { hospitalId: string; on
         <div className="flex justify-center py-8">
           <Loader2 size={22} className="animate-spin text-[#00dce5]" />
         </div>
+      ) : error ? (
+        <div className="py-8 px-4 text-center">
+          <Bell size={24} className="text-red-500 mx-auto mb-2 opacity-70" />
+          <p className="text-sm text-[#76849f] dark:text-[#b9c7e4]">{error}</p>
+          <button
+            onClick={() => load(true)}
+            className="mt-3 text-xs font-semibold text-[#00dce5] hover:underline"
+          >
+            Tentar novamente
+          </button>
+        </div>
       ) : notifs.length === 0 ? (
         <div className="py-10 text-center">
           <Bell size={24} className="text-[#76849f] mx-auto mb-2 opacity-40" />
@@ -140,14 +155,11 @@ function NotificationsDropdown({ hospitalId, onClose }: { hospitalId: string; on
           {notifs.map(n => (
             <button
               key={n.kind + n.id}
-              onClick={() => handleClick(n)}
+              onClick={handleClick}
               className="w-full px-4 py-3 flex items-start gap-3 hover:bg-[#f7f9fb] dark:hover:bg-[#041329] transition-colors text-left"
             >
-              <div className={`w-8 h-8 rounded-xl flex items-center justify-center flex-shrink-0 mt-0.5 ${n.kind === 'doubt' ? 'bg-blue-500/10' : riskColor[n.riskLevel]}`}>
-                {n.kind === 'doubt'
-                  ? <MessageSquare size={14} className="text-blue-500" />
-                  : <AlertTriangle size={14} className={`text-${n.riskLevel === 'high' ? 'red' : n.riskLevel === 'medium' ? 'amber' : 'emerald'}-500`} />
-                }
+              <div className="w-8 h-8 rounded-xl flex items-center justify-center flex-shrink-0 mt-0.5 bg-blue-500/10">
+                <MessageSquare size={14} className="text-blue-500" />
               </div>
               <div className="flex-1 min-w-0">
                 <div className="flex items-center justify-between gap-2">
@@ -155,9 +167,7 @@ function NotificationsDropdown({ hospitalId, onClose }: { hospitalId: string; on
                   <span className="text-xs text-[#76849f] flex-shrink-0">{timeAgo(n.created_at)}</span>
                 </div>
                 <p className="text-xs text-[#76849f] dark:text-[#b9c7e4] mt-0.5 leading-snug">
-                  {n.kind === 'doubt'
-                    ? `Dúvida: "${n.text}"`
-                    : riskLabel[n.riskLevel] + ' detectado'}
+                  {`Dúvida: "${n.text}"`}
                 </p>
               </div>
             </button>
@@ -253,19 +263,20 @@ export function Header({ onMenuOpen }: HeaderProps) {
   const [showSettings, setShowSettings] = useState(false);
   const [editingName, setEditingName] = useState(false);
   const [notifCount, setNotifCount] = useState(0);
+  const [notifCountError, setNotifCountError] = useState(false);
 
   // Count unread notifications (manager only)
   useEffect(() => {
     if (user?.role !== 'manager' || !user.hospital_id) return;
 
     const countPending = async () => {
-      const [doubtsRes, alertsRes] = await Promise.all([
-        fetch('/api/doubts?status=pending', { credentials: 'include' }).then(r => r.ok ? r.json() : []).catch(() => []),
-        fetch('/api/occupational/alerts?acknowledged=false', { credentials: 'include' }).then(r => r.ok ? r.json() : { count: 0 }).catch(() => ({ count: 0 })),
-      ]);
-      const doubtsCount = Array.isArray(doubtsRes) ? doubtsRes.length : 0;
-      const alertsCount = alertsRes?.count ?? (Array.isArray(alertsRes?.alerts) ? alertsRes.alerts.length : 0);
-      setNotifCount(doubtsCount + alertsCount);
+      try {
+        const doubts = await fetchPendingDoubts();
+        setNotifCount(doubts.length);
+        setNotifCountError(false);
+      } catch {
+        setNotifCountError(true);
+      }
     };
 
     countPending();
@@ -276,15 +287,19 @@ export function Header({ onMenuOpen }: HeaderProps) {
   const getPageTitle = () => {
     if (pathname === '/dashboard') return 'Área Clínica';
     if (pathname === '/manager/dashboard') return 'Centro de Controle';
+    if (pathname.includes('/manager/cockpit')) return 'Cockpit Gerencial';
+    if (pathname.includes('/manager/interventions')) return 'Intervenções Educacionais';
+    if (pathname.includes('/manager/teams/')) return 'Dossiê de Equipe';
+    if (pathname.includes('/manager/doctors/')) return 'Dossiê Individual';
+    if (pathname.includes('/manager/rostering')) return 'Painel de Escala IA';
+    if (pathname.includes('/manager/schedule')) return 'Escala Operacional';
+    if (pathname.includes('/manager/shift-swaps')) return 'Trocas de Plantão';
+    if (pathname.includes('/manager/tracks')) return 'Trilhas de Treinamento';
+    if (pathname.includes('/manager/users')) return 'Equipe Hospitalar';
+    if (pathname.includes('/manager/doubts')) return 'Central de Dúvidas';
     if (pathname.includes('/tracks')) return 'Aprimoramento Cognitivo';
     if (pathname.includes('/doubts')) return 'Resolução de Casos';
-    if (pathname.includes('/cdss')) return 'Suporte à Decisão (CDSS)';
     if (pathname.includes('/shifts')) return 'Escala';
-    if (pathname.includes('/occupational')) return 'Saúde Ocupacional';
-    if (pathname.includes('/rostering')) return 'Rostering Inteligente';
-    if (pathname.includes('/users')) return 'Gestão de Utilizadores';
-    if (pathname.includes('/watcher')) return 'Monitor Clínico';
-    if (pathname.includes('/schedule')) return 'Escala Operacional';
     return 'Visão Geral';
   };
 
@@ -329,6 +344,7 @@ export function Header({ onMenuOpen }: HeaderProps) {
             <div className="relative">
               <button
                 onClick={() => { setShowNotif(v => !v); setShowSettings(false); }}
+                aria-label={notifCountError ? 'Erro ao carregar notificações' : 'Notificações'}
                 className="w-11 h-11 rounded-full flex items-center justify-center text-[#041329] dark:text-white hover:bg-[#f2f4f6] dark:hover:bg-white/5 transition-colors relative"
               >
                 <Bell size={19} />
@@ -337,11 +353,13 @@ export function Header({ onMenuOpen }: HeaderProps) {
                     {notifCount > 9 ? '9+' : notifCount}
                   </span>
                 )}
+                {notifCountError && notifCount === 0 && (
+                  <span className="absolute top-2 right-2 w-2.5 h-2.5 rounded-full bg-red-500 border-2 border-white dark:border-[#0d1c32]" />
+                )}
               </button>
               <AnimatePresence>
                 {showNotif && user.hospital_id && (
                   <NotificationsDropdown
-                    hospitalId={user.hospital_id}
                     onClose={() => setShowNotif(false)}
                   />
                 )}

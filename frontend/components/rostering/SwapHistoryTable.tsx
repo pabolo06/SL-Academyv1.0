@@ -1,9 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { useRostering } from '@/hooks/useRostering';
+import { RosteringSwapRequest, useRostering } from '@/hooks/useRostering';
 import { ArrowLeftRight } from 'lucide-react';
-
-interface SwapRequest { id: string; status: string; reason?: string; created_at: string; target_id: string; slot_id: string; }
 
 const STATUS_LABELS: Record<string, { label: string; className: string }> = {
   pending: { label: 'Pendente', className: 'bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-400' },
@@ -22,7 +20,7 @@ type Filter = typeof FILTERS[number];
 
 export function SwapHistoryTable() {
   const { getSwapRequests, loading, error } = useRostering();
-  const [requests, setRequests] = useState<SwapRequest[]>([]);
+  const [requests, setRequests] = useState<RosteringSwapRequest[]>([]);
   const [filter, setFilter] = useState<Filter>('all');
 
   useEffect(() => {
@@ -69,7 +67,7 @@ export function SwapHistoryTable() {
                 const s = STATUS_LABELS[req.status] ?? { label: req.status, className: 'bg-gray-100 text-gray-600' };
                 return (
                   <tr key={req.id} className="hover:bg-gray-50 dark:hover:bg-white/5 transition-colors">
-                    <td className="px-4 py-3">{new Date(req.created_at).toLocaleDateString('pt-BR')}</td>
+                    <td className="px-4 py-3">{new Date(req.createdAt).toLocaleDateString('pt-BR')}</td>
                     <td className="px-4 py-3"><span className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${s.className}`}>{s.label}</span></td>
                     <td className="px-4 py-3 text-gray-500 dark:text-gray-400">{req.reason ?? '—'}</td>
                   </tr>

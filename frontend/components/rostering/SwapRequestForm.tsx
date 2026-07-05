@@ -2,8 +2,9 @@
 import { useEffect, useState } from 'react';
 import { useRostering } from '@/hooks/useRostering';
 import { ArrowLeftRight, Loader2 } from 'lucide-react';
+import { ShiftType } from '@/types';
 
-interface Slot { slot_id: string; slot_date: string; shift: string; }
+interface Slot { slot_id: string; slot_date: string; shift: ShiftType; }
 interface Doctor { doctor_id: string; full_name: string; email: string; }
 
 interface SwapRequestFormProps {

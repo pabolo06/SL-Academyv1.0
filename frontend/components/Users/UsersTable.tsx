@@ -1,22 +1,24 @@
-'use client';
+﻿'use client';
 
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-  Search, Edit2, Trash2, UserPlus, X, Check, Star, StarOff,
+  Search, Edit2, Trash2, UserPlus, X, Check, Star,
   ChevronUp, ChevronDown, ChevronLeft, ChevronRight, Activity,
-  AlertCircle, Loader2, Copy, CheckCircle2, Link2,
+  AlertCircle, Loader2, Copy, CheckCircle2, Link2, UsersRound,
 } from 'lucide-react';
-import { User, CreateUserRequest } from '@/types';
-import { userApi } from '@/lib/api';
-import { useAuth } from '@/lib/hooks/useAuth';
+import type { CreateUserRequest, HospitalTeamListItem, PrimaryTeamRef, User } from '@/types';
+import { ApiError, teamsApi, userApi } from '@/lib/api';
 import { API_URL } from '@/lib/config';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
-const roleLabel = (role: string) => (role === 'manager' ? 'Gestor' : 'Médico');
+const roleLabel = (role: string) =>
+  role === 'admin' ? 'Admin' : role === 'manager' ? 'Gestor' : 'Médico';
 const roleBadge = (role: string) =>
-  role === 'manager'
+  role === 'admin'
+    ? 'bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300'
+    : role === 'manager'
     ? 'bg-violet-100 dark:bg-violet-900/30 text-violet-700 dark:text-violet-300'
     : 'bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300';
 
@@ -25,6 +27,12 @@ const initials = (name: string) =>
 
 const fmtDate = (iso: string) =>
   new Date(iso).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+
+const getErrorMessage = (error: unknown, fallback: string) =>
+  error instanceof Error && error.message ? error.message : fallback;
+
+const makeIdempotencyKey = (prefix: string) =>
+  `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 
 // ─── Invite Modal ─────────────────────────────────────────────────────────────
 
@@ -50,8 +58,8 @@ function InviteModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (
       } else {
         onClose();
       }
-    } catch (err: any) {
-      setError(err?.message || 'Erro ao convidar utilizador.');
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, 'Erro ao convidar utilizador.'));
     } finally {
       setLoading(false);
     }
@@ -83,7 +91,7 @@ function InviteModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (
       >
         <div className="flex items-center justify-between mb-6">
           <h3 className="text-xl font-black text-[#041329] dark:text-white">
-            {inviteLink ? 'Convite Gerado' : 'Convidar Utilizador'}
+            {inviteLink ? 'Convite Gerado' : 'Convidar profissional'}
           </h3>
           <button onClick={onClose} className="text-[#76849f] hover:text-[#041329] dark:hover:text-white transition-colors">
             <X size={20} />
@@ -97,7 +105,7 @@ function InviteModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (
               <div>
                 <p className="text-sm font-bold text-emerald-700 dark:text-emerald-300">Convite criado para {inviteEmail}</p>
                 <p className="text-xs text-emerald-700/80 dark:text-emerald-400 mt-1">
-                  Copie o link abaixo e envie ao usuário. Ao acessar, ele poderá definir uma senha e entrar na plataforma.
+                  Copie o link abaixo e envie ao profissional. Ao acessar, ele poderá definir uma senha e entrar na plataforma.
                 </p>
               </div>
             </div>
@@ -199,7 +207,7 @@ function InviteModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (
           )}
 
           <p className="text-xs text-[#76849f] dark:text-[#b9c7e4] leading-relaxed">
-            Será gerado um link de convite para você copiar e enviar ao usuário (WhatsApp, e-mail pessoal, etc).
+            Será gerado um link de convite para você copiar e enviar ao profissional (WhatsApp, e-mail pessoal, etc).
           </p>
 
           <div className="flex gap-3 pt-2">
@@ -216,7 +224,7 @@ function InviteModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (
               className="flex-1 py-3 rounded-xl bg-[#00dce5] text-[#041329] text-sm font-bold hover:bg-[#00c4cc] transition-colors disabled:opacity-60 flex items-center justify-center gap-2"
             >
               {loading ? <Loader2 size={16} className="animate-spin" /> : <UserPlus size={16} />}
-              {loading ? 'Convidando...' : 'Gerar Link de Convite'}
+              {loading ? 'Convidando...' : 'Gerar link de convite'}
             </button>
           </div>
         </form>
@@ -229,7 +237,7 @@ function InviteModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (
 // ─── Edit Modal ───────────────────────────────────────────────────────────────
 
 function EditModal({ user, onClose, onSuccess }: { user: User; onClose: () => void; onSuccess: () => void }) {
-  const [role, setRole] = useState<'manager' | 'doctor'>(user.role);
+  const [role, setRole] = useState<User['role']>(user.role);
   const [isFocal, setIsFocal] = useState(user.is_focal_point);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -241,8 +249,8 @@ function EditModal({ user, onClose, onSuccess }: { user: User; onClose: () => vo
       await userApi.update(user.id, { role, is_focal_point: isFocal });
       onSuccess();
       onClose();
-    } catch (err: any) {
-      setError(err?.message || 'Erro ao atualizar utilizador.');
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, 'Erro ao atualizar utilizador.'));
     } finally {
       setLoading(false);
     }
@@ -257,7 +265,7 @@ function EditModal({ user, onClose, onSuccess }: { user: User; onClose: () => vo
         className="bg-white dark:bg-[#0d1c32] rounded-3xl p-8 w-full max-w-md border border-transparent dark:border-[#00dce5]/20 shadow-2xl"
       >
         <div className="flex items-center justify-between mb-6">
-          <h3 className="text-xl font-black text-[#041329] dark:text-white">Editar Utilizador</h3>
+          <h3 className="text-xl font-black text-[#041329] dark:text-white">Editar profissional</h3>
           <button onClick={onClose} className="text-[#76849f] hover:text-[#041329] dark:hover:text-white transition-colors">
             <X size={20} />
           </button>
@@ -271,7 +279,7 @@ function EditModal({ user, onClose, onSuccess }: { user: User; onClose: () => vo
             </div>
             <div>
               <p className="font-semibold text-[#041329] dark:text-white text-sm">{user.full_name}</p>
-              <p className="text-xs text-[#76849f] dark:text-[#b9c7e4]">{user.email}</p>
+              <p className="text-xs text-[#76849f] dark:text-[#b9c7e4]">{user.email ?? 'Email não informado'}</p>
             </div>
           </div>
 
@@ -280,8 +288,8 @@ function EditModal({ user, onClose, onSuccess }: { user: User; onClose: () => vo
             <label className="block text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide mb-2">
               Papel
             </label>
-            <div className="grid grid-cols-2 gap-3">
-              {(['doctor', 'manager'] as const).map(r => (
+            <div className="grid grid-cols-3 gap-3">
+              {(['doctor', 'manager', 'admin'] as const).map(r => (
                 <button
                   key={r}
                   onClick={() => setRole(r)}
@@ -438,8 +446,8 @@ function DeleteConfirm({ user, onClose, onSuccess }: { user: User; onClose: () =
       await userApi.delete(user.id);
       onSuccess();
       onClose();
-    } catch (err: any) {
-      setError(err?.message || 'Erro ao remover utilizador.');
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, 'Erro ao remover utilizador.'));
     } finally {
       setLoading(false);
     }
@@ -456,7 +464,7 @@ function DeleteConfirm({ user, onClose, onSuccess }: { user: User; onClose: () =
         <div className="w-12 h-12 rounded-full bg-red-100 dark:bg-red-900/30 flex items-center justify-center mx-auto mb-4">
           <Trash2 size={22} className="text-red-500" />
         </div>
-        <h3 className="text-lg font-black text-[#041329] dark:text-white text-center mb-2">Remover utilizador?</h3>
+        <h3 className="text-lg font-black text-[#041329] dark:text-white text-center mb-2">Remover profissional?</h3>
         <p className="text-sm text-[#76849f] dark:text-[#b9c7e4] text-center mb-6">
           <span className="font-semibold text-[#041329] dark:text-white">{user.full_name}</span> perderá acesso à plataforma. Esta ação pode ser revertida pelo suporte.
         </p>
@@ -486,6 +494,120 @@ function DeleteConfirm({ user, onClose, onSuccess }: { user: User; onClose: () =
   );
 }
 
+// ─── Doctor Team Assignment ──────────────────────────────────────────────────
+
+interface DoctorTeamAssignmentControlProps {
+  user: User;
+  teams: HospitalTeamListItem[];
+  loading: boolean;
+  onChanged: (userId: string, primaryTeam: PrimaryTeamRef | null) => void;
+  onTeamsChanged: () => void;
+}
+
+function assignmentErrorMessage(error: unknown): string {
+  if (error instanceof ApiError && (error.status === 404 || error.status === 403)) {
+    return 'Não foi possível alterar o vínculo. A equipe ou médico não existe neste hospital.';
+  }
+
+  return getErrorMessage(error, 'Não foi possível alterar a equipe principal.');
+}
+
+function DoctorTeamAssignmentControl({
+  user,
+  teams,
+  loading,
+  onChanged,
+  onTeamsChanged,
+}: DoctorTeamAssignmentControlProps) {
+  const [selectedTeamId, setSelectedTeamId] = useState(user.primary_team?.id ?? '');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    setSelectedTeamId(user.primary_team?.id ?? '');
+  }, [user.primary_team?.id]);
+
+  const activeTeams = useMemo(() => teams.filter(team => team.is_active), [teams]);
+  const currentInactiveTeam = useMemo(
+    () =>
+      user.primary_team
+        ? teams.find(team => team.id === user.primary_team?.id && !team.is_active)
+        : undefined,
+    [teams, user.primary_team]
+  );
+
+  const applyTeamChange = async (nextTeamId: string) => {
+    const previousTeamId = user.primary_team?.id ?? '';
+    setSelectedTeamId(nextTeamId);
+    setSaving(true);
+    setError('');
+
+    try {
+      if (nextTeamId) {
+        await teamsApi.assignDoctor(
+          nextTeamId,
+          user.id,
+          makeIdempotencyKey('doctor-team-assignment')
+        );
+        const nextTeam = teams.find(team => team.id === nextTeamId);
+        onChanged(user.id, nextTeam ? { id: nextTeam.id, name: nextTeam.name } : null);
+      } else if (previousTeamId) {
+        await teamsApi.removeDoctor(
+          previousTeamId,
+          user.id,
+          makeIdempotencyKey('doctor-team-assignment-remove')
+        );
+        onChanged(user.id, null);
+      }
+
+      onTeamsChanged();
+    } catch (assignmentError: unknown) {
+      setSelectedTeamId(previousTeamId);
+      setError(assignmentErrorMessage(assignmentError));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="min-w-[220px]">
+      <label htmlFor={`team-${user.id}`} className="sr-only">
+        Equipe principal de {user.full_name}
+      </label>
+      <div className="flex items-center gap-2">
+        <select
+          id={`team-${user.id}`}
+          value={selectedTeamId}
+          onChange={event => applyTeamChange(event.target.value)}
+          disabled={loading || saving}
+          className="w-full px-3 py-2 text-xs border border-gray-200 dark:border-[#1a3a4f] rounded-xl bg-white dark:bg-[#041329] text-[#041329] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#00dce5] disabled:opacity-60"
+          aria-label={`Equipe principal de ${user.full_name}`}
+        >
+          <option value="">Sem equipe principal</option>
+          {currentInactiveTeam && (
+            <option value={currentInactiveTeam.id}>
+              {currentInactiveTeam.name} (inativa)
+            </option>
+          )}
+          {activeTeams.map(team => (
+            <option key={team.id} value={team.id}>
+              {team.name}
+            </option>
+          ))}
+        </select>
+        {saving && <Loader2 size={15} className="animate-spin text-[#00dce5] flex-shrink-0" />}
+      </div>
+      {error ? (
+        <p className="mt-1 text-xs font-semibold text-red-600 dark:text-red-400">{error}</p>
+      ) : (
+        <p className="mt-1 text-xs text-[#76849f] dark:text-[#b9c7e4]">
+          {user.primary_team?.name ?? 'Sem vínculo de equipe'}
+        </p>
+      )}
+    </div>
+  );
+}
+
 // ─── Main Table ───────────────────────────────────────────────────────────────
 
 type SortField = 'full_name' | 'role' | 'created_at';
@@ -494,9 +616,22 @@ type Modal = { type: 'invite' } | { type: 'edit'; user: User } | { type: 'activi
 interface UsersTableProps {
   refreshKey?: number;
   onRefresh?: () => void;
+  teams?: HospitalTeamListItem[];
+  teamsLoading?: boolean;
+  selectedTeamId?: string;
+  onSelectedTeamIdChange?: (teamId: string) => void;
+  onTeamAssignmentChanged?: () => void;
 }
 
-export function UsersTable({ refreshKey = 0, onRefresh }: UsersTableProps) {
+export function UsersTable({
+  refreshKey = 0,
+  onRefresh,
+  teams = [],
+  teamsLoading = false,
+  selectedTeamId = 'all',
+  onSelectedTeamIdChange,
+  onTeamAssignmentChanged,
+}: UsersTableProps) {
   const [users, setUsers] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -512,14 +647,16 @@ export function UsersTable({ refreshKey = 0, onRefresh }: UsersTableProps) {
     setLoading(true);
     setError('');
     try {
-      const data = await userApi.getAll();
+      const data = await userApi.getAll({
+        team_id: selectedTeamId !== 'all' ? selectedTeamId : null,
+      });
       setUsers(data);
-    } catch (err: any) {
-      setError(err?.message || 'Erro ao carregar utilizadores.');
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, 'Erro ao carregar utilizadores.'));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [selectedTeamId]);
 
   useEffect(() => { load(); }, [load, refreshKey]);
 
@@ -528,7 +665,7 @@ export function UsersTable({ refreshKey = 0, onRefresh }: UsersTableProps) {
     if (roleFilter !== 'all') list = list.filter(u => u.role === roleFilter);
     if (search) {
       const q = search.toLowerCase();
-      list = list.filter(u => u.full_name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q));
+      list = list.filter(u => u.full_name.toLowerCase().includes(q) || (u.email ?? '').toLowerCase().includes(q));
     }
     list.sort((a, b) => {
       const av = a[sortField] ?? '';
@@ -537,6 +674,8 @@ export function UsersTable({ refreshKey = 0, onRefresh }: UsersTableProps) {
     });
     return list;
   }, [users, roleFilter, search, sortField, sortAsc]);
+  const hasActiveFilters =
+    search.trim().length > 0 || roleFilter !== 'all' || selectedTeamId !== 'all';
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PER_PAGE));
   const paginated = filtered.slice((page - 1) * PER_PAGE, page * PER_PAGE);
@@ -557,6 +696,20 @@ export function UsersTable({ refreshKey = 0, onRefresh }: UsersTableProps) {
     onRefresh?.();
   };
 
+  const handleTeamAssignmentChanged = (userId: string, primaryTeam: PrimaryTeamRef | null) => {
+    setUsers(currentUsers => {
+      const updatedUsers = currentUsers.map(user =>
+        user.id === userId ? { ...user, primary_team: primaryTeam } : user
+      );
+
+      if (selectedTeamId === 'all') {
+        return updatedUsers;
+      }
+
+      return updatedUsers.filter(user => user.primary_team?.id === selectedTeamId);
+    });
+  };
+
   return (
     <>
       <motion.div
@@ -567,13 +720,13 @@ export function UsersTable({ refreshKey = 0, onRefresh }: UsersTableProps) {
       >
         {/* Header */}
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-7">
-          <h3 className="text-2xl font-black text-[#041329] dark:text-white tracking-tight">Lista de Utilizadores</h3>
+          <h3 className="text-2xl font-black text-[#041329] dark:text-white tracking-tight">Equipe Hospitalar</h3>
           <button
             onClick={() => setModal({ type: 'invite' })}
             className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#00dce5] text-[#041329] text-sm font-bold rounded-xl hover:bg-[#00c4cc] transition-colors"
           >
             <UserPlus size={16} />
-            Convidar Utilizador
+            Convidar profissional
           </button>
         </div>
 
@@ -598,17 +751,45 @@ export function UsersTable({ refreshKey = 0, onRefresh }: UsersTableProps) {
             <option value="doctor">Médicos</option>
             <option value="manager">Gestores</option>
           </select>
+          <select
+            value={selectedTeamId}
+            onChange={e => {
+              onSelectedTeamIdChange?.(e.target.value);
+              setPage(1);
+            }}
+            disabled={teamsLoading}
+            className="px-4 py-2.5 text-sm border border-gray-200 dark:border-[#1a3a4f] rounded-xl bg-[#f7f9fb] dark:bg-[#0a1622] text-[#041329] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#00dce5] transition-all disabled:opacity-60"
+            aria-label="Filtrar por equipe"
+          >
+            <option value="all">Todas as equipes</option>
+            {teams.map(team => (
+              <option key={team.id} value={team.id}>
+                {team.name}
+                {team.is_active ? '' : ' (inativa)'}
+              </option>
+            ))}
+          </select>
         </div>
 
         <p className="text-xs text-[#76849f] dark:text-[#b9c7e4] mb-5">
-          {filtered.length} utilizador{filtered.length !== 1 ? 'es' : ''} encontrado{filtered.length !== 1 ? 's' : ''}
+          {filtered.length} profissional{filtered.length !== 1 ? 'is' : ''} encontrado{filtered.length !== 1 ? 's' : ''}
         </p>
 
         {/* Error */}
         {error && (
-          <div className="flex items-center gap-2 p-4 mb-5 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-xl">
-            <AlertCircle size={16} className="text-red-500 flex-shrink-0" />
-            <p className="text-sm text-red-700 dark:text-red-400">{error}</p>
+          <div className="flex flex-col sm:flex-row sm:items-center gap-3 p-4 mb-5 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-xl">
+            <div className="flex items-center gap-2 flex-1">
+              <AlertCircle size={16} className="text-red-500 flex-shrink-0" />
+              <p className="text-sm text-red-700 dark:text-red-400">{error}</p>
+            </div>
+            <button
+              type="button"
+              onClick={load}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-white dark:bg-[#041329] border border-red-200 dark:border-red-800 text-xs font-bold text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-900/30 transition-colors"
+            >
+              <Loader2 size={14} className={loading ? 'animate-spin' : ''} />
+              Tentar novamente
+            </button>
           </div>
         )}
 
@@ -622,10 +803,29 @@ export function UsersTable({ refreshKey = 0, onRefresh }: UsersTableProps) {
         ) : paginated.length === 0 ? (
           <div className="py-20 text-center">
             <div className="w-14 h-14 rounded-full bg-[#f7f9fb] dark:bg-[#041329] flex items-center justify-center mx-auto mb-4">
-              <Search size={26} className="text-[#76849f]" />
+              {hasActiveFilters ? (
+                <Search size={26} className="text-[#76849f]" />
+              ) : (
+                <UserPlus size={26} className="text-[#76849f]" />
+              )}
             </div>
-            <p className="font-semibold text-[#041329] dark:text-white">Nenhum utilizador encontrado</p>
-            <p className="text-sm text-[#76849f] dark:text-[#b9c7e4] mt-1">Ajuste os filtros ou convide um novo utilizador</p>
+            <p className="font-semibold text-[#041329] dark:text-white">
+              {hasActiveFilters ? 'Nenhum profissional encontrado' : 'Nenhum profissional cadastrado'}
+            </p>
+            <p className="text-sm text-[#76849f] dark:text-[#b9c7e4] mt-1">
+              {hasActiveFilters
+                ? 'Ajuste os filtros para revisar a equipe hospitalar'
+                : 'Convide o primeiro profissional para iniciar a equipe'}
+            </p>
+            {!hasActiveFilters && (
+              <button
+                onClick={() => setModal({ type: 'invite' })}
+                className="mt-5 inline-flex items-center gap-2 px-5 py-2.5 bg-[#00dce5] text-[#041329] text-sm font-bold rounded-xl hover:bg-[#00c4cc] transition-colors"
+              >
+                <UserPlus size={16} />
+                Convidar profissional
+              </button>
+            )}
           </div>
         ) : (
           <div className="overflow-x-auto rounded-2xl border border-gray-100 dark:border-[#1a3a4f]">
@@ -636,7 +836,7 @@ export function UsersTable({ refreshKey = 0, onRefresh }: UsersTableProps) {
                     onClick={() => handleSort('full_name')}
                     className="px-3 sm:px-5 py-3.5 text-left text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide cursor-pointer hover:text-[#00dce5] transition-colors"
                   >
-                    Utilizador <SortIcon field="full_name" />
+                    Profissional <SortIcon field="full_name" />
                   </th>
                   <th className="hidden sm:table-cell px-5 py-3.5 text-left text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide">
                     Email
@@ -655,6 +855,9 @@ export function UsersTable({ refreshKey = 0, onRefresh }: UsersTableProps) {
                     className="hidden md:table-cell px-5 py-3.5 text-left text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide cursor-pointer hover:text-[#00dce5] transition-colors"
                   >
                     Membro desde <SortIcon field="created_at" />
+                  </th>
+                  <th className="px-5 py-3.5 text-left text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide">
+                    Equipe principal
                   </th>
                   <th className="px-5 py-3.5 text-right text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide">
                     Ações
@@ -676,11 +879,13 @@ export function UsersTable({ refreshKey = 0, onRefresh }: UsersTableProps) {
                         <div className="w-8 h-8 rounded-full bg-[#00dce5]/15 flex items-center justify-center text-[#00dce5] text-xs font-bold flex-shrink-0">
                           {initials(u.full_name)}
                         </div>
-                        <span className="font-semibold text-sm text-[#041329] dark:text-white">{u.full_name}</span>
+                        <div className="min-w-0">
+                          <span className="block truncate font-semibold text-sm text-[#041329] dark:text-white">{u.full_name}</span>
+                        </div>
                       </div>
                     </td>
                     {/* Email */}
-                    <td className="hidden sm:table-cell px-5 py-4 text-sm text-[#76849f] dark:text-[#b9c7e4]">{u.email}</td>
+                    <td className="hidden sm:table-cell px-5 py-4 text-sm text-[#76849f] dark:text-[#b9c7e4]">{u.email ?? '-'}</td>
                     {/* Role */}
                     <td className="px-3 sm:px-5 py-4">
                       <span className={`inline-block px-2.5 py-1 rounded-full text-xs font-semibold ${roleBadge(u.role)}`}>
@@ -695,6 +900,23 @@ export function UsersTable({ refreshKey = 0, onRefresh }: UsersTableProps) {
                     </td>
                     {/* Date */}
                     <td className="hidden md:table-cell px-5 py-4 text-sm text-[#76849f] dark:text-[#b9c7e4]">{fmtDate(u.created_at)}</td>
+                    {/* Team */}
+                    <td className="px-5 py-4">
+                      {u.role === 'doctor' ? (
+                        <DoctorTeamAssignmentControl
+                          user={u}
+                          teams={teams}
+                          loading={teamsLoading}
+                          onChanged={handleTeamAssignmentChanged}
+                          onTeamsChanged={onTeamAssignmentChanged ?? (() => undefined)}
+                        />
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-gray-100 px-2.5 py-1 text-xs font-semibold text-[#76849f] dark:bg-[#041329] dark:text-[#b9c7e4]">
+                          <UsersRound size={12} />
+                          Não aplicável
+                        </span>
+                      )}
+                    </td>
                     {/* Actions */}
                     <td className="px-2 sm:px-5 py-3 sm:py-4">
                       <div className="flex items-center justify-end gap-1.5">

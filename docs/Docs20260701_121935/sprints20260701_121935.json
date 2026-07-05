@@ -1,0 +1,450 @@
+{
+  "project": {
+    "id": "d8cc7a6d82f5a8e4e3ce9484171cc4a7",
+    "name": "Oslo - IA Gestor e Limpeza de Fluxos Ativos",
+    "description": "IA somente para gestor, remoção dos itens inativos da navegação/fluxos ativos, CDSS como infraestrutura gerencial futura e garantia de que Simulações Críticas e Dashboard de Qualidade não sejam promovidos nos fluxos ativos agora",
+    "path": "C:\\Users\\pablo\\dev\\Oslo",
+    "stack": [],
+    "config": {
+      "max_rounds_per_sprint": 3,
+      "use_playwright": false,
+      "evaluator_agent_id": "harness-evaluator",
+      "planner_agent_id": "harness-planner"
+    }
+  },
+  "sprints": [
+    {
+      "id": "sprint-001",
+      "index": 0,
+      "name": "Backend gerencial assíncrono e rotinas desativadas",
+      "description": "Alinhar os contratos backend de IA e CDSS para uso assíncrono restrito a gestores, preservando infraestrutura existente, e remover rotinas automáticas de Watcher e Occupational do deploy ativo.",
+      "coder_agent_id": "python-pro",
+      "stack": [
+        "FastAPI",
+        "Python 3.11",
+        "Pydantic v2",
+        "Celery",
+        "Redis",
+        "Supabase"
+      ],
+      "features": [
+        {
+          "id": "feat-001",
+          "name": "Assistente IA assíncrono manager-only",
+          "description": "Garantir que o Assistente IA global aceite apenas gestores, enfileire processamento assíncrono e exponha consulta de status por task_id.",
+          "acceptance_criteria": [
+            "POST /api/ai/assistant retorna HTTP 202 com body contendo task_id, status PENDING e message quando chamado por usuário manager autenticado.",
+            "POST /api/ai/assistant retorna HTTP 403 quando chamado por usuário doctor autenticado.",
+            "GET /api/ai/task/{task_id} retorna body com task_id, status, result e error para usuário manager autenticado.",
+            "GET /api/ai/task/{task_id} retorna HTTP 403 quando chamado por usuário doctor autenticado."
+          ]
+        },
+        {
+          "id": "feat-002",
+          "name": "CDSS preservado como infraestrutura gerencial assíncrona",
+          "description": "Garantir que endpoints CDSS permaneçam disponíveis apenas para gestores e retornem contratos assíncronos baseados em task_id.",
+          "acceptance_criteria": [
+            "POST /api/cdss/ask retorna HTTP 202 com task_id, status PENDING e message quando chamado por manager e mantém validação de question entre 10 e 1000 caracteres.",
+            "POST /api/cdss/ask preserva rate limit existente de 10 perguntas por minuto por usuário.",
+            "POST /api/cdss/embed/{lesson_id} e POST /api/cdss/embed-all retornam HTTP 202 com task_id, status PENDING e message para manager.",
+            "GET /api/cdss/tasks/{task_id} retorna task_id, status, result e error para manager.",
+            "GET /api/cdss/tasks/{task_id} retorna HTTP 404 para task_id inexistente.",
+            "POST /api/cdss/ask, POST /api/cdss/embed/{lesson_id}, POST /api/cdss/embed-all e GET /api/cdss/tasks/{task_id} retornam HTTP 403 para doctor autenticado."
+          ]
+        },
+        {
+          "id": "feat-003",
+          "name": "Rotinas automáticas inativas",
+          "description": "Remover execução automática de Watcher semanal e cron operacional de Occupational sem apagar services, tasks, migrations ou scripts preservados.",
+          "acceptance_criteria": [
+            "core/celery_app.py não contém entrada weekly-watcher em celery_app.conf.beat_schedule ou estrutura equivalente de agendamento ativo.",
+            "backend/tasks/watcher_tasks.py continua contendo a task weekly_watcher ou equivalente preservada como infraestrutura técnica.",
+            "backend/scripts/occupational_cron.py continua existindo no repositório.",
+            "railway.cron.json não existe mais no repositório após a sprint."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/api/routes/ai.py",
+          "backend/api/routes/cdss.py",
+          "backend/models/ai.py",
+          "backend/tasks/ai_tasks.py",
+          "backend/tasks/watcher_tasks.py",
+          "backend/core/celery_app.py",
+          "backend/core/database.py",
+          "backend/middleware/auth.py",
+          "backend/middleware/error_handler.py",
+          "backend/scripts/occupational_cron.py",
+          "railway.cron.json",
+          "SPEC_PROGRESS.md"
+        ],
+        "key_interfaces": [
+          "require_role(\"manager\")",
+          "get_current_user",
+          "get_db",
+          "AssistantRequest",
+          "assistant_chat_task",
+          "utils.celery_status.poll_task",
+          "celery_app.conf.beat_schedule"
+        ],
+        "architecture_notes": "Não criar migrations, tabelas, roles ou policies novas. Todas as rotas alteradas devem usar hospital_id da sessão autenticada, nunca de body ou query string. Não introduzir get_admin_db em rota pública ou consumível por usuário final. Manter Pydantic v2 com model_validate/model_dump quando houver serialização explícita. Antes de alterar erro de startup Railway, ler RAILWAY_ERRORS.md."
+      },
+      "dependencies": [],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    },
+    {
+      "id": "sprint-002",
+      "index": 1,
+      "name": "Backend Watcher e Occupational manager-only",
+      "description": "Restringir Watcher, Burnout e Micro-learning ao papel manager no backend, preservando consultas por hospital e adicionando cobertura mínima de regressão para bloqueio de doctors.",
+      "coder_agent_id": "python-pro",
+      "stack": [
+        "FastAPI",
+        "Python 3.11",
+        "Pydantic v2",
+        "Supabase",
+        "Pytest"
+      ],
+      "features": [
+        {
+          "id": "feat-004",
+          "name": "Watcher restrito a gestores",
+          "description": "Garantir que todos os endpoints de Watcher descritos na SPEC sejam acessíveis apenas por manager e continuem escopados ao hospital da sessão.",
+          "acceptance_criteria": [
+            "POST /api/watcher/check retorna HTTP 403 para doctor autenticado.",
+            "GET /api/watcher/alerts retorna HTTP 403 para doctor autenticado.",
+            "PATCH /api/watcher/alerts/{alert_id}/read retorna HTTP 403 para doctor autenticado.",
+            "DELETE /api/watcher/alerts/{alert_id} retorna HTTP 403 para doctor autenticado."
+          ]
+        },
+        {
+          "id": "feat-005",
+          "name": "Occupational e Burnout restritos a gestores",
+          "description": "Garantir que endpoints de Burnout e Micro-learning sejam acessíveis apenas por manager, sem alterar limites técnicos e sem transformar scans em rotinas automáticas.",
+          "acceptance_criteria": [
+            "GET /api/occupational/alerts retorna HTTP 403 para doctor autenticado e preserva limite técnico atual de até 50 alertas para manager.",
+            "PATCH /api/occupational/alerts/{alert_id}/acknowledge retorna HTTP 403 para doctor autenticado.",
+            "POST /api/occupational/scan/burnout e POST /api/occupational/scan/micro-learning retornam HTTP 403 para doctor autenticado.",
+            "GET /api/occupational/micro-learning retorna HTTP 403 para doctor autenticado e preserva comportamento atual de lista vazia para task_status sem registros correspondentes."
+          ]
+        },
+        {
+          "id": "feat-006",
+          "name": "Testes backend de restrição por papel",
+          "description": "Adicionar cobertura mínima de regressão para provar que doctor não acessa Watcher e Occupational.",
+          "acceptance_criteria": [
+            "Existe backend/tests/test_role_restrictions.py com teste test_doctor_cannot_list_watcher_alerts cobrindo GET /api/watcher/alerts com doctor e HTTP 403.",
+            "Existe backend/tests/test_role_restrictions.py com teste test_doctor_cannot_list_occupational_alerts cobrindo GET /api/occupational/alerts com doctor e HTTP 403.",
+            "Existe backend/tests/test_role_restrictions.py com teste test_doctor_cannot_list_micro_learning cobrindo GET /api/occupational/micro-learning com doctor e HTTP 403.",
+            "O comando cd backend && .venv311/Scripts/python.exe -m pytest tests/test_role_restrictions.py -v executa os testes adicionados sem falhas."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/api/routes/watcher.py",
+          "backend/api/routes/occupational.py",
+          "backend/middleware/auth.py",
+          "backend/core/database.py",
+          "backend/services/scrapling_watcher.py",
+          "backend/services/burnout_analyzer.py",
+          "backend/services/micro_learning_service.py",
+          "backend/tests/",
+          "SPEC_PROGRESS.md"
+        ],
+        "key_interfaces": [
+          "require_role(\"manager\")",
+          "get_current_user",
+          "get_db",
+          "current_user[\"hospital_id\"]",
+          "clinical_alerts",
+          "burnout_alerts",
+          "micro_learning_tasks"
+        ],
+        "architecture_notes": "Depende da sprint-001 para o padrão de autorização gerencial adotado em IA/CDSS. Não alterar migrations nem policies RLS nesta sprint. O bloqueio de doctor deve ser feito no backend por require_role(\"manager\"). Consultas devem continuar usando hospital_id da sessão autenticada e get_db quando acessarem dados protegidos por RLS. Não adicionar paginação nova em Watcher."
+      },
+      "dependencies": [
+        "sprint-001"
+      ],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    },
+    {
+      "id": "sprint-003",
+      "index": 2,
+      "name": "Frontend de contratos assíncronos e IA de gestor",
+      "description": "Alinhar tipos e clientes frontend aos contratos assíncronos de IA/CDSS e garantir que o Assistente IA apareça e funcione apenas para gestores.",
+      "coder_agent_id": "nextjs-developer",
+      "stack": [
+        "Next.js 14",
+        "React",
+        "TypeScript",
+        "SWR",
+        "Tailwind CSS"
+      ],
+      "features": [
+        {
+          "id": "feat-007",
+          "name": "Tipos e clientes API assíncronos",
+          "description": "Atualizar a camada de API frontend para refletir task_id, status, result e error nos fluxos de IA e CDSS.",
+          "acceptance_criteria": [
+            "aiApi.sendMessage consome POST /api/ai/assistant e retorna tipo compatível com AiTaskAccepted contendo task_id, status e message opcional.",
+            "aiApi.getTask consome GET /api/ai/task/{task_id} e retorna tipo compatível com AiTaskStatus contendo task_id, status, result e error.",
+            "cdssApi.ask retorna CdssTaskAccepted, não CdssResponse direto.",
+            "cdssApi.getTask retorna CdssTaskStatus e CdssTaskStatus.result aceita CdssResponse ou null.",
+            "O tipo frontend AlertSeverity reflete o contrato real de clinical_alerts com info, warning e critical, sem valores legados high, medium ou low para Watcher."
+          ]
+        },
+        {
+          "id": "feat-008",
+          "name": "Polling finito do Assistente IA",
+          "description": "Garantir que o componente AIAssistant use o contrato assíncrono e trate todos os estados definidos pela SPEC.",
+          "acceptance_criteria": [
+            "Após envio de mensagem, AIAssistant mantém texto visível Processando... enquanto status for PENDING, PROCESSING ou RETRY.",
+            "AIAssistant consulta aiApi.getTask por até 30 tentativas com intervalo de 1,5s entre chamadas.",
+            "Em SUCCESS com result.response, AIAssistant adiciona a resposta ao histórico local e encerra loading.",
+            "Em FAILURE ou timeout, AIAssistant encerra loading, devolve o texto enviado ao input e exibe respectivamente A IA não conseguiu processar a solicitação quando não houver erro backend ou A resposta da IA demorou mais que o esperado no timeout."
+          ]
+        },
+        {
+          "id": "feat-009",
+          "name": "Botão de IA somente para manager",
+          "description": "Garantir que o botão de abertura do Assistente IA não seja renderizado para usuários doctor.",
+          "acceptance_criteria": [
+            "DashboardLayout renderiza AIAssistantButton apenas quando user.role é exatamente manager.",
+            "DashboardLayout não renderiza AIAssistantButton para user.role doctor.",
+            "A ausência do botão para doctor não depende de frontend/middleware.ts conhecer o papel do usuário.",
+            "O comando cd frontend && npx tsc --noEmit conclui sem erros de tipo introduzidos pela sprint."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "frontend/components/DashboardLayout.tsx",
+          "frontend/components/AIAssistant.tsx",
+          "frontend/lib/api/client.ts",
+          "frontend/lib/api/ai.ts",
+          "frontend/lib/api/cdss.ts",
+          "frontend/types/",
+          "frontend/lib/hooks/",
+          "frontend/middleware.ts",
+          "SPEC_PROGRESS.md"
+        ],
+        "key_interfaces": [
+          "fetchApi",
+          "aiApi.sendMessage",
+          "aiApi.getTask",
+          "cdssApi.ask",
+          "cdssApi.getTask",
+          "AiTaskAccepted",
+          "AiTaskStatus",
+          "CdssResponse",
+          "CdssTaskAccepted",
+          "CdssTaskStatus",
+          "AIAssistantButton",
+          "useAuth"
+        ],
+        "architecture_notes": "Depende da sprint-001 para os contratos backend assíncronos. Não colocar chaves OpenAI/Groq no frontend. Manter sessão/cookies existentes via fetchApi. O bloqueio visual de doctor não substitui o 403 backend. Preservar design system e componentes existentes; esta sprint é de contrato e comportamento, não redesign."
+      },
+      "dependencies": [
+        "sprint-001"
+      ],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    },
+    {
+      "id": "sprint-004",
+      "index": 3,
+      "name": "Limpeza de navegação, dashboards, header e realtime",
+      "description": "Remover promoção visual de CDSS, Watcher, Saúde Ocupacional e Burnout dos fluxos ativos, mantendo apenas módulos ativos e notificações permitidas.",
+      "coder_agent_id": "nextjs-developer",
+      "stack": [
+        "Next.js 14",
+        "React",
+        "TypeScript",
+        "Tailwind CSS",
+        "SWR"
+      ],
+      "features": [
+        {
+          "id": "feat-010",
+          "name": "Navegação sem fluxos inativos",
+          "description": "Remover CDSS, Watcher, Saúde Ocupacional e Burnout das navegações de doctor e manager.",
+          "acceptance_criteria": [
+            "Sidebar não exibe item, link ou label de CDSS para doctor ou manager.",
+            "Sidebar não exibe item, link ou label de Watcher para doctor ou manager.",
+            "Sidebar não exibe item, link ou label de Saúde Ocupacional ou Burnout para doctor ou manager.",
+            "Rotas ativas de tracks, doubts, schedule, shift-swaps, manager/rostering e manager/users permanecem navegáveis quando já existirem no produto."
+          ]
+        },
+        {
+          "id": "feat-011",
+          "name": "Header sem notificações de fluxos inativos",
+          "description": "Garantir que o Header não busque nem apresente alertas de Watcher, Burnout ou Micro-learning.",
+          "acceptance_criteria": [
+            "Header não chama watcherApi, occupationalApi ou endpoints de clinical_alerts, burnout_alerts ou micro_learning_tasks.",
+            "Notificações do Header permanecem restritas a dúvidas pendentes de gestor quando esse comportamento já existir.",
+            "Header não contém copy visível promovendo CDSS, Watcher, Saúde Ocupacional ou Burnout.",
+            "Estados de loading e erro do Header continuam funcionando para dúvidas pendentes de gestor."
+          ]
+        },
+        {
+          "id": "feat-012",
+          "name": "Dashboards sem cards e KPIs inativos",
+          "description": "Remover cards, KPIs, quick actions e chamadas ativas de CDSS médico, Watcher, Saúde Ocupacional, Burnout, Simulações Críticas e Dashboard de Qualidade.",
+          "acceptance_criteria": [
+            "/dashboard não exibe cards, KPIs, quick actions ou textos de CDSS, Watcher, Saúde Ocupacional, Burnout, Simulações Críticas ou Dashboard de Qualidade.",
+            "/manager/dashboard não exibe cards, KPIs, quick actions ou textos de CDSS, Watcher, Saúde Ocupacional, Burnout, Simulações Críticas ou Dashboard de Qualidade.",
+            "Dashboards não chamam watcherApi ou occupationalApi.",
+            "Fluxos ativos de trilhas, dúvidas, agenda, trocas, rostering e usuários não são removidos quando já existirem."
+          ]
+        },
+        {
+          "id": "feat-013",
+          "name": "Realtime e banner de saúde alinhados",
+          "description": "Remover assinatura realtime de burnout e ajustar a mensagem do banner de saúde do sistema.",
+          "acceptance_criteria": [
+            "frontend/lib/hooks/useDashboardRealtime.ts não assina burnout_alerts.",
+            "SystemHealthBanner aparece apenas quando /api/healthz/worker falhar em produção, preservando o contrato existente de healthcheck.",
+            "SystemHealthBanner usa exatamente a copy: Alerta de sistema: Workers de processamento (Celery) estão inacessíveis. Processamentos assíncronos podem estar parados. Verifique o painel Railway.",
+            "SystemHealthBanner não contém a palavra burnout em texto visível."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "frontend/components/Sidebar.tsx",
+          "frontend/components/Header.tsx",
+          "frontend/components/DashboardLayout.tsx",
+          "frontend/components/SystemHealthBanner.tsx",
+          "frontend/lib/hooks/useDashboardRealtime.ts",
+          "frontend/lib/api/indicators.ts",
+          "frontend/app/dashboard/",
+          "frontend/app/manager/dashboard/",
+          "frontend/app/schedule/",
+          "frontend/app/manager/schedule/",
+          "frontend/app/manager/rostering/",
+          "frontend/app/manager/users/",
+          "SPEC_PROGRESS.md"
+        ],
+        "key_interfaces": [
+          "doctorNav",
+          "managerNav",
+          "watcherApi",
+          "occupationalApi",
+          "useDashboardRealtime",
+          "SystemHealthBanner",
+          "AIAssistantButton",
+          "user.role"
+        ],
+        "architecture_notes": "Depende da sprint-003 para o comportamento de IA somente manager e da sprint-002 para os endpoints gerenciais no backend. Clientes técnicos watcherApi e occupationalApi podem permanecer no código, mas não podem ser usados por navegação, header, dashboards, cards, KPIs ou notificações. Não criar redesign visual; preservar componentes e layout existentes."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003"
+      ],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    },
+    {
+      "id": "sprint-005",
+      "index": 4,
+      "name": "Rotas legadas neutralizadas e validação final",
+      "description": "Neutralizar páginas visuais legadas de CDSS, Watcher e Occupational, alinhar tipos finais e produzir evidências automatizadas de que fluxos inativos não são promovidos.",
+      "coder_agent_id": "nextjs-developer",
+      "stack": [
+        "Next.js 14",
+        "React",
+        "TypeScript",
+        "ESLint",
+        "FastAPI",
+        "Pytest"
+      ],
+      "features": [
+        {
+          "id": "feat-014",
+          "name": "Rota /cdss neutralizada para doctors",
+          "description": "Garantir que a rota visual legada /cdss não exponha chat clínico ativo e que doctor seja redirecionado ao dashboard pelo fluxo client-side após carregar o papel.",
+          "acceptance_criteria": [
+            "/cdss não renderiza input de CDSS, chat clínico, citações, perguntas sugeridas, loading de CDSS ou empty state de CDSS.",
+            "/cdss não importa nem chama cdssApi.ask.",
+            "Usuário doctor que acessa /cdss é redirecionado para /dashboard após o papel ser carregado pelo mecanismo client-side existente.",
+            "Se /cdss for renderizada por compatibilidade, a página contém apenas uma mensagem neutra e uma ação clara para voltar ao dashboard, sem prometer o módulo como produto ativo."
+          ]
+        },
+        {
+          "id": "feat-015",
+          "name": "Páginas técnicas legadas sem promoção global",
+          "description": "Garantir que /manager/watcher e /manager/occupational permaneçam apenas como manutenção manager-only, sem aparecerem como fluxos ativos globais.",
+          "acceptance_criteria": [
+            "/manager/watcher permanece protegida para manager e não é referenciada por Sidebar, Header, dashboards ou quick actions.",
+            "/manager/occupational permanece protegida para manager e não é referenciada por Sidebar, Header, dashboards ou quick actions.",
+            "As páginas /manager/watcher e /manager/occupational não exibem copy promocional de produto ativo para médicos.",
+            "Nenhuma página médica ativa importa componentes de manutenção de Watcher ou Occupational."
+          ]
+        },
+        {
+          "id": "feat-016",
+          "name": "Validação final de contratos e buscas negativas",
+          "description": "Executar e documentar validações mínimas de backend e frontend exigidas pela SPEC.",
+          "acceptance_criteria": [
+            "cd backend && .venv311/Scripts/python.exe -m pytest tests/test_role_restrictions.py -v conclui sem falhas.",
+            "cd frontend && npx tsc --noEmit conclui sem erros.",
+            "Busca rg -n \"CDSS|Watcher|Saude Ocupacional|Saúde Ocupacional|Burnout|AIAssistantButton\" frontend/app frontend/components frontend/lib é executada e as ocorrências restantes são classificadas como código técnico permitido, tela manager-only, teste, tipo ou cópia neutralizada.",
+            "A evidência final documenta especificamente que AIAssistantButton não aparece para usuário doctor.",
+            "Frontend não contém ocorrências restantes de CDSS, Watcher, Saúde Ocupacional ou Burnout em navegação médica, dashboard médico, Header ou notificações.",
+            "Backend lint dos arquivos Python alterados é executado com cd backend && .venv311/Scripts/python.exe -m flake8 <arquivos_alterados.py> --max-line-length=100 --ignore=E501,W503 sem erros introduzidos.",
+            "Frontend lint dos arquivos TS/TSX alterados é executado com cd frontend && npx eslint --fix <arquivos_alterados.tsx> sem erros restantes introduzidos."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "frontend/app/cdss/page.tsx",
+          "frontend/app/manager/watcher/page.tsx",
+          "frontend/app/manager/occupational/page.tsx",
+          "frontend/middleware.ts",
+          "frontend/components/ProtectedRoute.tsx",
+          "frontend/lib/hooks/useAuth.ts",
+          "frontend/lib/api/cdss.ts",
+          "frontend/types/",
+          "frontend/app/dashboard/",
+          "frontend/app/manager/dashboard/",
+          "frontend/components/Sidebar.tsx",
+          "frontend/components/Header.tsx",
+          "backend/tests/test_role_restrictions.py",
+          "SPEC_PROGRESS.md"
+        ],
+        "key_interfaces": [
+          "ProtectedRoute",
+          "useAuth",
+          "user.role",
+          "cdssApi.ask",
+          "CdssResponse",
+          "CdssTaskAccepted",
+          "CdssTaskStatus",
+          "AlertSeverity",
+          "AIAssistantButton"
+        ],
+        "architecture_notes": "Depende de todas as sprints anteriores. frontend/middleware.ts não deve ser usado como fonte de autorização por papel para /cdss porque só conhece presença de sessão. O bloqueio de doctor em /cdss deve ocorrer no cliente após carregar o usuário. AlertSeverity deve refletir clinical_alerts com info, warning e critical, sem valores legados high, medium ou low para Watcher. Esta sprint deve fechar evidências de validação em SPEC_PROGRESS.md."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003",
+        "sprint-004"
+      ],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    }
+  ],
+  "metadata": {
+    "version": 1,
+    "created_at": "2026-07-01T16:42:11.979Z",
+    "total_sprints": 5,
+    "total_features": 16
+  }
+}

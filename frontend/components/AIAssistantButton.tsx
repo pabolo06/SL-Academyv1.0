@@ -17,8 +17,8 @@ export default function AIAssistantButton() {
             ? 'bg-blue-600 hover:bg-blue-700 scale-110'
             : 'bg-blue-600 hover:bg-blue-700 scale-100'
         }`}
-        aria-label="Open AI Assistant"
-        title="AI Assistant"
+        aria-label="Abrir assistente IA do gestor"
+        title="Assistente IA do gestor"
       >
         <MessageCircle size={20} className="sm:hidden text-white" />
         <MessageCircle size={24} className="hidden sm:block text-white" />

@@ -1,0 +1,38 @@
+{
+  "inputHash": "a55f029cc2ee96c90ccb994e5ea102fdc3225f216ec5dcef4dbea486d805327b",
+  "validation": {
+    "ok": true,
+    "errors": [],
+    "warnings": [],
+    "knownStoryIds": [
+      "US-01",
+      "US-02",
+      "US-03",
+      "US-04",
+      "US-05",
+      "US-06",
+      "US-07",
+      "US-08",
+      "US-09",
+      "US-10",
+      "US-11",
+      "US-12",
+      "US-13",
+      "US-14",
+      "US-15",
+      "US-16",
+      "US-17",
+      "US-18",
+      "US-19",
+      "US-20",
+      "US-21",
+      "US-22",
+      "US-23",
+      "US-24",
+      "US-25"
+    ]
+  },
+  "validatorReport": null,
+  "fallback": false,
+  "source": "deterministic"
+}

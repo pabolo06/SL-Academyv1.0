@@ -1,5 +1,12 @@
-import { Doubt, DoubtCreate } from '@/types';
+import type {
+  Doubt,
+  DoubtCreate,
+  DoubtCriticalityUpdate,
+  ManagerialDoubtFilters,
+  ManagerialDoubtsResponse,
+} from '@/types';
 import { fetchApi } from './client';
+import { buildQueryString } from './query';
 
 export const doubtApi = {
   getAll: (status?: string, lessonId?: string) => {
@@ -15,4 +22,27 @@ export const doubtApi = {
     fetchApi<Doubt>(`/api/doubts/${id}`, { method: 'PATCH', body: JSON.stringify({ answer }) }),
   delete: (id: string) =>
     fetchApi<undefined>(`/api/doubts/${id}`, { method: 'DELETE' }),
+  getManager: (filters: ManagerialDoubtFilters = {}) =>
+    fetchApi<ManagerialDoubtsResponse>(
+      `/api/doubts/manager${buildQueryString({
+        status: filters.status,
+        track_id: filters.track_id,
+        lesson_id: filters.lesson_id,
+        team_id: filters.team_id,
+        criticality: filters.criticality,
+        operational_status: filters.operational_status,
+        theme: filters.theme,
+        search: filters.search,
+      })}`
+    ),
+  reviewCriticality: (
+    id: string,
+    payload: DoubtCriticalityUpdate,
+    idempotencyKey: string
+  ) =>
+    fetchApi<Doubt>(`/api/doubts/${id}/criticality`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+      headers: { 'Idempotency-Key': idempotencyKey },
+    }),
 };

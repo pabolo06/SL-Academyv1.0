@@ -1,31 +1,30 @@
-'use client';
+﻿'use client';
 
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import Link from 'next/link';
 import { DashboardLayout } from '@/components/DashboardLayout';
 import { useAuthContext } from '@/lib/contexts/AuthContext';
-import { indicatorApi, occupationalApi, trackApi, testAttemptApi, lessonApi } from '@/lib/api';
+import { indicatorApi, trackApi, testAttemptApi, lessonApi } from '@/lib/api';
 import { cacheGet, cacheSet, TTL } from '@/lib/cache';
 import { Indicator } from '@/types';
 import { useDashboardRealtime } from '@/lib/hooks/useDashboardRealtime';
 import {
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend,
-  ScatterChart, Scatter, PieChart, Pie, Cell,
+  ScatterChart, Scatter,
 } from 'recharts';
+import type { TooltipProps } from 'recharts';
 import { motion } from 'framer-motion';
 import {
-  TrendingUp, ShieldCheck, DollarSign, AlertTriangle,
+  TrendingUp, DollarSign, AlertTriangle,
   BookOpen, MessageSquare, ChevronRight, BarChart3,
+  Calendar, ArrowLeftRight, Users, ClipboardList,
 } from 'lucide-react';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
 interface KpiData {
   economiaTotal: number;
-  burnoutReduction: number;
   engagementScore: number;
-  totalAlerts: number;
-  ackedAlerts: number;
   attemptCount: number;
 }
 
@@ -75,44 +74,6 @@ function buildScatterData(indicators: Indicator[], avgScore: number): ScatterPoi
   }));
 }
 
-// ── Custom Gauge (RadialPie) ────────────────────────────────────────────────────
-
-function BurnoutGauge({ pct }: { pct: number }) {
-  const value = Math.max(0, Math.min(100, pct));
-  const data = [
-    { value, fill: '#00dce5' },
-    { value: 100 - value, fill: 'transparent' },
-  ];
-  return (
-    <div className="relative flex items-center justify-center">
-      <PieChart width={180} height={180}>
-        <Pie
-          data={[{ value: 100 }]}
-          cx={85} cy={85} innerRadius={60} outerRadius={80}
-          startAngle={210} endAngle={-30}
-          dataKey="value"
-          fill="#ffffff08"
-          stroke="none"
-        />
-        <Pie
-          data={data}
-          cx={85} cy={85} innerRadius={60} outerRadius={80}
-          startAngle={210} endAngle={-30}
-          dataKey="value"
-          stroke="none"
-        >
-          <Cell fill="#00dce5" />
-          <Cell fill="transparent" />
-        </Pie>
-      </PieChart>
-      <div className="absolute inset-0 flex flex-col items-center justify-center">
-        <span className="text-3xl font-black text-white">{value.toFixed(0)}%</span>
-        <span className="text-[10px] font-bold text-[#76849f] uppercase tracking-wider mt-1">Redução</span>
-      </div>
-    </div>
-  );
-}
-
 // ── Empty state ────────────────────────────────────────────────────────────────
 
 function EmptyChart({ message }: { message: string }) {
@@ -128,14 +89,14 @@ function EmptyChart({ message }: { message: string }) {
 
 // ── Custom tooltip ─────────────────────────────────────────────────────────────
 
-function CurrencyTooltip({ active, payload, label }: any) {
+function CurrencyTooltip({ active, payload, label }: TooltipProps<number, string>) {
   if (!active || !payload?.length) return null;
   return (
     <div className="bg-[#0d1c32] border border-white/10 rounded-xl px-4 py-3 text-xs">
       <p className="font-bold text-white mb-2">{label}</p>
-      {payload.map((p: any) => (
+      {payload.map((p) => (
         <p key={p.name} style={{ color: p.color }}>
-          {p.name === 'retencao' ? 'Retenção' : 'Glosas'}: R$ {p.value.toLocaleString('pt-BR')}
+          {p.name === 'retencao' ? 'Retenção' : 'Glosas'}: R$ {(p.value ?? 0).toLocaleString('pt-BR')}
         </p>
       ))}
     </div>
@@ -146,10 +107,7 @@ function CurrencyTooltip({ active, payload, label }: any) {
 
 const EMPTY_KPI: KpiData = {
   economiaTotal: 0,
-  burnoutReduction: 0,
   engagementScore: 0,
-  totalAlerts: 0,
-  ackedAlerts: 0,
   attemptCount: 0,
 };
 
@@ -177,18 +135,14 @@ export default function ManagerDashboardPage() {
       setIsLoading(true);
       setError(null);
 
-      const [indicatorsResult, alertsUnackedResult, alertsAckedResult, tracksResult] =
+      const [indicatorsResult, tracksResult] =
         await Promise.allSettled([
           indicatorApi.getAll(undefined, undefined, undefined, signal ? { signal } : {}),
-          occupationalApi.getAlerts(false, signal ? { signal } : {}),
-          occupationalApi.getAlerts(true, signal ? { signal } : {}),
           trackApi.getAll(signal ? { signal } : {}),
         ]);
       if (signal?.aborted) return;
 
       const indicators: Indicator[] = indicatorsResult.status === 'fulfilled' ? indicatorsResult.value : [];
-      const unackedAlerts = alertsUnackedResult.status === 'fulfilled' ? alertsUnackedResult.value.alerts : [];
-      const ackedAlerts = alertsAckedResult.status === 'fulfilled' ? alertsAckedResult.value.alerts : [];
       const tracks = tracksResult.status === 'fulfilled' ? tracksResult.value : [];
 
       // Compute avg test score — cap at 5 tracks × 20 lessons to avoid N+1
@@ -217,9 +171,6 @@ export default function ManagerDashboardPage() {
         avgScore = attempts.length > 0 ? attempts.reduce((s, a) => s + a.score, 0) / attempts.length : 0;
       }
 
-      const totalAlerts = unackedAlerts.length + ackedAlerts.length;
-      const burnoutReduction = totalAlerts > 0 ? (ackedAlerts.length / totalAlerts) * 100 : 0;
-
       const economiaTotal = indicators
         .filter((i) => {
           const cat = i.category?.toLowerCase() || '';
@@ -229,10 +180,7 @@ export default function ManagerDashboardPage() {
 
       const newKpi: KpiData = {
         economiaTotal,
-        burnoutReduction,
         engagementScore: avgScore,
-        totalAlerts,
-        ackedAlerts: ackedAlerts.length,
         attemptCount,
       };
       const newEcon = buildEconomyData(indicators);
@@ -263,7 +211,7 @@ export default function ManagerDashboardPage() {
     return () => controller.abort();
   }, [userId, load]);
 
-  // Realtime: re-fetch dashboard quando indicators/burnout_alerts/test_attempts mudarem
+  // Realtime: re-fetch dashboard quando indicators/test_attempts mudarem
   useDashboardRealtime({
     hospitalId: user?.hospital_id,
     enabled: !!user,
@@ -271,7 +219,6 @@ export default function ManagerDashboardPage() {
   });
 
   const hasEconomy = kpi.economiaTotal > 0;
-  const hasBurnout = kpi.totalAlerts > 0;
   const hasEngagement = kpi.attemptCount > 0;
 
   const kpiCards = useMemo(() => [
@@ -283,20 +230,13 @@ export default function ManagerDashboardPage() {
       color: '#00dce5',
     },
     {
-      label: 'Redução de Burnout',
-      value: hasBurnout ? `${kpi.burnoutReduction.toFixed(0)}%` : '—',
-      desc: hasBurnout ? 'Alertas resolvidos vs total' : 'Sem alertas registrados ainda',
-      icon: <ShieldCheck size={22} />,
-      color: '#22c55e',
-    },
-    {
       label: 'Score de Engajamento',
       value: hasEngagement ? `${kpi.engagementScore.toFixed(0)}pts` : '—',
       desc: hasEngagement ? `Média de ${kpi.attemptCount} avaliações` : 'Sem testes realizados ainda',
       icon: <TrendingUp size={22} />,
       color: '#E9C349',
     },
-  ], [kpi, hasEconomy, hasBurnout, hasEngagement]);
+  ], [kpi, hasEconomy, hasEngagement]);
 
   return (
     <DashboardLayout requiredRole="manager">
@@ -330,7 +270,7 @@ export default function ManagerDashboardPage() {
         </div>
 
         {/* KPI Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
           {kpiCards.map(({ label, value, desc, icon, color }, i) => (
             <motion.div
               key={label}
@@ -359,14 +299,14 @@ export default function ManagerDashboardPage() {
         </div>
 
         {/* Charts row */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div className="grid grid-cols-1 gap-6">
 
           {/* Chart 1: Line — Economia Projetada */}
           <motion.div
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.5, delay: 0.2 }}
-            className="lg:col-span-2 bg-white dark:bg-[#0d1c32] rounded-[2rem] p-8 border border-transparent dark:border-white/5 shadow-[0_20px_40px_-15px_rgba(4,19,41,0.06)] dark:shadow-none"
+            className="bg-white dark:bg-[#0d1c32] rounded-[2rem] p-8 border border-transparent dark:border-white/5 shadow-[0_20px_40px_-15px_rgba(4,19,41,0.06)] dark:shadow-none"
           >
             <div className="mb-6">
               <p className="text-[10px] font-black text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-widest mb-1">Economia Projetada</p>
@@ -390,43 +330,9 @@ export default function ManagerDashboardPage() {
               </ResponsiveContainer>
             )}
           </motion.div>
-
-          {/* Chart 2: Donut Gauge — Redução de Burnout */}
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.5, delay: 0.3 }}
-            className="bg-white dark:bg-[#0d1c32] rounded-[2rem] p-8 border border-transparent dark:border-white/5 shadow-[0_20px_40px_-15px_rgba(4,19,41,0.06)] dark:shadow-none flex flex-col"
-          >
-            <div className="mb-4">
-              <p className="text-[10px] font-black text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-widest mb-1">Saúde Ocupacional</p>
-              <h3 className="text-lg font-black text-[#041329] dark:text-white">Redução de Alertas de Burnout</h3>
-            </div>
-            {isLoading ? (
-              <div className="flex-1 flex items-center justify-center">
-                <div className="w-36 h-36 bg-[#f2f4f6] dark:bg-[#041329] rounded-full animate-pulse" />
-              </div>
-            ) : !hasBurnout ? (
-              <div className="flex-1 flex items-center justify-center">
-                <EmptyChart message="Nenhum alerta de burnout registrado ainda." />
-              </div>
-            ) : (
-              <div className="flex-1 flex flex-col items-center justify-center gap-4">
-                <BurnoutGauge pct={kpi.burnoutReduction} />
-                <div className="text-center">
-                  <p className="text-xs font-semibold text-[#76849f] dark:text-slate-400">
-                    {kpi.ackedAlerts} alertas resolvidos de {kpi.totalAlerts} total
-                  </p>
-                  <p className="text-[10px] text-[#76849f] dark:text-slate-500 mt-1">
-                    Módulo Occupational Health
-                  </p>
-                </div>
-              </div>
-            )}
-          </motion.div>
         </div>
 
-        {/* Chart 3: Scatter — Conclusão vs Redução de Custos */}
+        {/* Chart 2: Scatter — Conclusão vs Redução de Custos */}
         <motion.div
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
@@ -488,8 +394,14 @@ export default function ManagerDashboardPage() {
         {/* Quick actions row */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           {[
-            { href: '/manager/doubts', label: 'Dúvidas Médicas', desc: 'Responder casos abertos', icon: <MessageSquare size={20} /> },
-            { href: '/manager/tracks', label: 'Laboratório de Trilhas', desc: 'Criar novos protocolos', icon: <BookOpen size={20} /> },
+            { href: '/manager/cockpit', label: 'Cockpit Gerencial', desc: 'Priorizar equipes por risco educacional', icon: <BarChart3 size={20} /> },
+            { href: '/manager/interventions', label: 'Intervenções Educacionais', desc: 'Acompanhar ações, prazos e resultados', icon: <ClipboardList size={20} /> },
+            { href: '/manager/rostering', label: 'Painel de Escala IA', desc: 'Monitorar cobertura e orientação consultiva', icon: <ClipboardList size={20} /> },
+            { href: '/manager/schedule', label: 'Escala Operacional', desc: 'Montar e publicar plantões', icon: <Calendar size={20} /> },
+            { href: '/manager/shift-swaps', label: 'Trocas de Plantão', desc: 'Aprovar solicitações pendentes', icon: <ArrowLeftRight size={20} /> },
+            { href: '/manager/tracks', label: 'Trilhas', desc: 'Criar e organizar treinamentos', icon: <BookOpen size={20} /> },
+            { href: '/manager/users', label: 'Equipe Hospitalar', desc: 'Convidar e administrar equipe', icon: <Users size={20} /> },
+            { href: '/manager/doubts', label: 'Central de Dúvidas', desc: 'Responder casos abertos', icon: <MessageSquare size={20} /> },
           ].map((action, i) => (
             <motion.div
               key={action.href}

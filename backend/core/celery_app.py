@@ -49,12 +49,6 @@ celery_app.conf.update(
 celery_app.conf.include = ["tasks.ai_tasks", "tasks.watcher_tasks"]
 
 # ── Celery Beat: periodic task schedule ──────────────────────────────────────
-from celery.schedules import crontab
-
-celery_app.conf.beat_schedule = {
-    # Runs every Monday at 02:00 UTC — system-wide clinical guideline sweep
-    "weekly-watcher": {
-        "task": "tasks.watcher_tasks.weekly_watcher",
-        "schedule": crontab(hour=2, minute=0, day_of_week="monday"),
-    },
-}
+# Automatic Watcher/OH routines are intentionally disabled for the manager async sprint.
+# The task modules remain registered so trusted operators can still invoke them manually.
+celery_app.conf.beat_schedule = {}

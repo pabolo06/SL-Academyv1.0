@@ -1,9 +1,32 @@
-import { Track, Lesson, LessonDetail, Question, QuestionAdmin, QuestionCreate, TestAttemptCreate, TestAttempt } from '@/types';
+import {
+  Track,
+  Lesson,
+  LessonDetail,
+  Question,
+  QuestionAdmin,
+  QuestionCreate,
+  TestAttemptCreate,
+  TestAttempt,
+  TrackManagementIndicatorsFilters,
+  TrackManagementIndicatorsResponse,
+} from '@/types';
 import { fetchApi } from './client';
+import { buildQueryString } from './query';
 
 export const trackApi = {
   getAll: (options: RequestInit = {}) => fetchApi<Track[]>('/api/tracks', options),
   getById: (id: string) => fetchApi<Track>(`/api/tracks/${id}`),
+  getTrackIndicators: (
+    filters: TrackManagementIndicatorsFilters = {},
+    options: RequestInit = {}
+  ) =>
+    fetchApi<TrackManagementIndicatorsResponse>(
+      `/api/manager/tracks/indicators${buildQueryString({
+        track_id: filters.track_id,
+        team_id: filters.team_id,
+      })}`,
+      options
+    ),
   create: (data: Partial<Track>) =>
     fetchApi<Track>('/api/tracks', { method: 'POST', body: JSON.stringify(data) }),
   update: (id: string, data: Partial<Track>) =>

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useRef, useEffect } from 'react';
-import { Send, X, Loader2 } from 'lucide-react';
+import { Send, X, Loader2, MessageCircle } from 'lucide-react';
 import { aiApi } from '@/lib/api';
 
 interface Message {
@@ -14,6 +14,9 @@ interface AIAssistantProps {
   context?: string;
 }
 
+const ASSISTANT_FAILURE_MESSAGE = 'A IA não conseguiu processar a solicitação';
+const ASSISTANT_TIMEOUT_MESSAGE = 'A resposta da IA demorou mais que o esperado';
+
 export default function AIAssistant({ onClose, context }: AIAssistantProps) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
@@ -25,6 +28,18 @@ export default function AIAssistant({ onClose, context }: AIAssistantProps) {
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
+
+  const waitForAssistantResponse = async (taskId: string) => {
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      const task = await aiApi.getTask(taskId);
+      if (task.status === 'SUCCESS' && task.result?.response) return task.result.response;
+      if (task.status === 'FAILURE') {
+        throw new Error(task.error || ASSISTANT_FAILURE_MESSAGE);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+    }
+    throw new Error(ASSISTANT_TIMEOUT_MESSAGE);
+  };
 
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -43,15 +58,20 @@ export default function AIAssistant({ onClose, context }: AIAssistantProps) {
     setLoading(true);
 
     try {
-      // Call backend assistant endpoint
-      const response = await aiApi.sendMessage({
+      const queued = await aiApi.sendMessage({
         messages: [...messages, userMessage],
         context: context,
       });
 
+      if (!queued.task_id) {
+        throw new Error('A solicitação não retornou uma tarefa de IA');
+      }
+
+      const response = await waitForAssistantResponse(queued.task_id);
+
       const assistantMessage: Message = {
         role: 'assistant',
-        content: response.response,
+        content: response,
       };
 
       setMessages((prev) => [...prev, assistantMessage]);
@@ -59,7 +79,7 @@ export default function AIAssistant({ onClose, context }: AIAssistantProps) {
       setError(
         err instanceof Error
           ? err.message
-          : 'Failed to get response from assistant'
+          : 'Falha ao obter resposta do assistente'
       );
       // Remove last user message on error
       setMessages((prev) => prev.slice(0, -1));
@@ -73,7 +93,7 @@ export default function AIAssistant({ onClose, context }: AIAssistantProps) {
     <div className="flex flex-col h-full bg-[#0a0e1a] rounded-lg overflow-hidden">
       {/* Header */}
       <div className="bg-gradient-to-r from-blue-600 to-blue-700 px-4 py-3 flex items-center justify-between">
-        <h3 className="text-white font-semibold">AI Assistant</h3>
+        <h3 className="text-white font-semibold">Assistente IA do Gestor</h3>
         {onClose && (
           <button
             onClick={onClose}
@@ -90,8 +110,8 @@ export default function AIAssistant({ onClose, context }: AIAssistantProps) {
         {messages.length === 0 && (
           <div className="flex items-center justify-center h-full">
             <div className="text-center">
-              <div className="text-blue-400 text-4xl mb-3">💬</div>
-              <p className="text-gray-400 text-sm">Start a conversation</p>
+              <MessageCircle size={36} className="text-blue-400 mx-auto mb-3" />
+              <p className="text-gray-400 text-sm">Use a IA para estruturar simulações, equipes e indicadores</p>
             </div>
           </div>
         )}
@@ -119,7 +139,7 @@ export default function AIAssistant({ onClose, context }: AIAssistantProps) {
           <div className="flex justify-start">
             <div className="bg-gray-800 text-gray-100 px-4 py-2 rounded-lg rounded-bl-none flex items-center gap-2">
               <Loader2 size={16} className="animate-spin" />
-              <span className="text-sm">Thinking...</span>
+              <span className="text-sm">Processando...</span>
             </div>
           </div>
         )}
@@ -144,7 +164,7 @@ export default function AIAssistant({ onClose, context }: AIAssistantProps) {
           type="text"
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          placeholder="Type your question..."
+          placeholder="Digite sua solicitação de gestão..."
           disabled={loading}
           className="flex-1 bg-gray-800 text-white rounded px-3 py-2 text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
         />

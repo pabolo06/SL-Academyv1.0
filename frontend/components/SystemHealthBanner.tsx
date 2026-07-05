@@ -46,9 +46,8 @@ export function SystemHealthBanner() {
     >
       <AlertTriangle size={16} className="shrink-0" />
       <span className="flex-1">
-        <strong>Alerta de sistema:</strong> Workers de processamento (Celery) estão
-        inacessíveis. Tarefas automáticas (burnout, embeddings) podem estar paradas.
-        Verifique o painel Railway.
+        Alerta de sistema: Workers de processamento (Celery) estão inacessíveis.
+        Processamentos assíncronos podem estar parados. Verifique o painel Railway.
       </span>
       <button
         onClick={() => setDismissed(true)}

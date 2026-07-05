@@ -12,7 +12,6 @@ interface UseDashboardRealtimeOptions {
 /**
  * Subscribes to tables that feed the manager dashboard KPIs:
  * - indicators (financeiro, retenção, glosas)
- * - burnout_alerts (saúde ocupacional)
  * - test_attempts (engajamento / proficiência)
  *
  * Debounces multiple changes within 600ms into a single onChange call
@@ -43,16 +42,6 @@ export function useDashboardRealtime({
                     event: '*',
                     schema: 'public',
                     table: 'indicators',
-                    filter: `hospital_id=eq.${hospitalId}`,
-                },
-                trigger,
-            )
-            .on(
-                'postgres_changes',
-                {
-                    event: '*',
-                    schema: 'public',
-                    table: 'burnout_alerts',
                     filter: `hospital_id=eq.${hospitalId}`,
                 },
                 trigger,

@@ -1,0 +1,575 @@
+{
+  "project": {
+    "id": "229b61f3e7e5b4fa5b3f290c1117c952",
+    "name": "Integracao funcionalidades faltantes painel gestor",
+    "description": "Integrar as funcionalidades faltantes do painel do gestor no projeto Oslo/SL Academy. Mapear o que ja existe mas esta oculto, corrigir navegacao e dashboard do gestor, revisar rotas gerenciais como duvidas, usuarios, trilhas, escala/rostering e trocas, e garantir que o gestor veja e acesse apenas funcionalidades ativas e coerentes com a SPEC. Nao reativar fluxos legados ou inativos como CDSS, Watcher, Ocupacional ou Burnout fora da SPEC. Respeitar FastAPI + Next.js 14 + Supabase/RLS, isolamento por hospital_id, Iron Session e padroes do AGENTS.md.",
+    "path": "C:\\Users\\pablo\\dev\\Oslo",
+    "stack": [],
+    "config": {
+      "max_rounds_per_sprint": 3,
+      "use_playwright": false,
+      "evaluator_agent_id": "harness-evaluator",
+      "planner_agent_id": "harness-planner"
+    }
+  },
+  "sprints": [
+    {
+      "id": "sprint-001",
+      "index": 0,
+      "name": "Fundação frontend de contratos gerenciais",
+      "description": "Consolidar contratos TypeScript, camada de API e utilitários necessários para as telas gerenciais da SPEC, sem criar endpoints, migrations ou alterar backend.",
+      "coder_agent_id": "nextjs-developer",
+      "stack": [
+        "Next.js 14",
+        "TypeScript",
+        "React",
+        "SWR",
+        "Tailwind CSS"
+      ],
+      "features": [
+        {
+          "id": "feat-001",
+          "name": "Contratos TypeScript gerenciais",
+          "description": "Garantir tipos frontend consistentes para escala, slots, médicos, trocas, chat consultivo, trilhas, equipe e dúvidas conforme contratos existentes da SPEC.",
+          "acceptance_criteria": [
+            "Existem ou foram ajustados tipos TypeScript para `Schedule`, `ScheduleSlot`, `Doctor`, `ShiftSwapRequest`, `SwapConstraintsResult`, `RosteringChatMessage`, `RosteringChatResponse`, `Track`, `User` e `Doubt` com campos compatíveis com a SPEC.",
+            "Os tipos frontend usam nomenclatura camelCase quando consumidos por componentes e preservam compatibilidade com payloads JSON snake_case recebidos de `/api/*`.",
+            "`Schedule.status` aceita somente `draft` e `published`; `ScheduleSlot.shift` aceita somente `morning`, `afternoon` e `night`; `RosteringChatMessage.role` aceita somente `user` e `assistant`.",
+            "Não existe tipo ou wrapper novo chamado `PublishScheduleResponse` para esta feature; publicação retorna `Schedule` atualizado."
+          ]
+        },
+        {
+          "id": "feat-002",
+          "name": "Clientes API gerenciais",
+          "description": "Garantir que os wrappers frontend consumam apenas os endpoints existentes declarados na SPEC, com cookies de sessão e sem secrets no cliente.",
+          "acceptance_criteria": [
+            "`scheduleApi` expõe `getSchedule`, `getDoctors`, `addSlot`, `removeSlot` e `publishSchedule` com paths e payloads compatíveis com a SPEC.",
+            "`shiftSwapApi` expõe `getPending`, `batchConstraints`, `approve` e `reject`; `approve` e `reject` enviam `Idempotency-Key` gerado no cliente.",
+            "`rosteringApi.chat` chama `POST /api/rostering/chat` recebendo apenas array de mensagens `user|assistant` e não permite envio de role `system`.",
+            "Nenhum arquivo frontend alterado contém `SUPABASE_SERVICE_ROLE_KEY`, service role, chave OpenAI, chave Groq ou segredo hardcoded."
+          ]
+        },
+        {
+          "id": "feat-003",
+          "name": "Utilitários de semana e cobertura",
+          "description": "Disponibilizar base reutilizável para seleção semanal, cálculo de 21 pares dia/turno e agregados operacionais do Painel de Escala IA.",
+          "acceptance_criteria": [
+            "Há função ou lógica reutilizável que gera os 7 dias da semana a partir de `week_start` no formato `YYYY-MM-DD`.",
+            "Há função ou lógica reutilizável que calcula os 21 pares únicos de dia e turno usando os turnos `morning`, `afternoon` e `night`.",
+            "`uncovered_shifts_count` é calculado como `21 - quantidade de pares únicos cobertos`, tratando múltiplos slots no mesmo dia/turno como uma única célula coberta.",
+            "Os agregados permitidos para contexto de IA incluem somente `week_start`, `schedule_status`, `total_slots`, `uncovered_shifts_count` e `pending_swaps_count`."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "frontend/lib/api",
+          "frontend/types",
+          "frontend/app/manager/schedule/page.tsx",
+          "frontend/app/manager/rostering/page.tsx",
+          "frontend/app/manager/shift-swaps/page.tsx",
+          "frontend/app/manager/tracks/page.tsx",
+          "frontend/app/manager/users/page.tsx",
+          "frontend/app/manager/doubts/page.tsx",
+          "frontend/components",
+          "SPEC_PROGRESS.md"
+        ],
+        "key_interfaces": [
+          "scheduleApi.getSchedule",
+          "scheduleApi.getDoctors",
+          "scheduleApi.addSlot",
+          "scheduleApi.removeSlot",
+          "scheduleApi.publishSchedule",
+          "shiftSwapApi.getPending",
+          "shiftSwapApi.batchConstraints",
+          "shiftSwapApi.approve",
+          "shiftSwapApi.reject",
+          "rosteringApi.chat",
+          "DashboardLayout requiredRole=\"manager\""
+        ],
+        "architecture_notes": "Não criar backend, migrations, tabelas, policies ou services novos. A feature consome endpoints existentes via `/api/*` com Iron Session. Antes de implementar, consultar `SPEC_PROGRESS.md` se existir e registrar nele os contratos/tipos/utilitários criados ou confirmados para as próximas sprints."
+      },
+      "dependencies": [],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    },
+    {
+      "id": "sprint-002",
+      "index": 1,
+      "name": "Painel de Escala IA somente leitura",
+      "description": "Transformar `/manager/rostering` em visão operacional semanal consultiva, com métricas, alertas, prévia compacta da grade e chat de IA sem ações mutáveis.",
+      "coder_agent_id": "nextjs-developer",
+      "stack": [
+        "Next.js 14",
+        "TypeScript",
+        "React",
+        "SWR",
+        "Tailwind CSS"
+      ],
+      "features": [
+        {
+          "id": "feat-004",
+          "name": "Estrutura e identidade da página",
+          "description": "Renderizar `/manager/rostering` como Painel de Escala IA para gestor, removendo fluxo pessoal de médico dessa rota.",
+          "acceptance_criteria": [
+            "A página usa `DashboardLayout` com role gerencial e exibe o título principal exato `Painel de Escala IA`.",
+            "A rota `/manager/rostering` não renderiza `MyScheduleTable`, `SwapRequestForm`, `SwapHistoryTable` nem abas com textos `Meus Plantões`, `Solicitar Troca` ou `Histórico`.",
+            "A página contém CTA visível com texto `Abrir Escala Operacional` apontando para `/manager/schedule`.",
+            "A página contém CTA visível com texto `Revisar Trocas de Plantão` apontando para `/manager/shift-swaps` quando houver pendências ou área de alerta correspondente.",
+            "A implementação do Painel de Escala IA usa componentes, tokens, espaçamentos e paleta existentes do dashboard gerencial, sem criar nova paleta visual nem redesign profundo."
+          ]
+        },
+        {
+          "id": "feat-005",
+          "name": "Navegação semanal e estados parciais",
+          "description": "Permitir navegar entre semanas mantendo carregamentos e erros independentes para escala, trocas e IA.",
+          "acceptance_criteria": [
+            "O seletor de semana busca `GET /api/schedule?week_start=YYYY-MM-DD` para a semana selecionada.",
+            "Durante carregamento inicial da escala aparece o texto `Carregando escala da semana...`.",
+            "Ao trocar de semana, enquanto a nova resposta não chega, a interface indica `Atualizando semana selecionada...` sem apagar de forma definitiva os dados já carregados.",
+            "Se respostas de semanas antigas chegarem fora de ordem, elas não sobrescrevem métricas, alertas ou grade da semana atualmente selecionada.",
+            "Falha em escala exibe `Não foi possível carregar a escala desta semana. Tente novamente.` apenas nos blocos dependentes da escala; falha em trocas exibe `Não foi possível carregar as trocas pendentes.` apenas no indicador/lista de trocas.",
+            "O skeleton/loading do Painel de Escala IA preserva a hierarquia visual dos blocos reais, com placeholders para seletor de semana, cards executivos, lista de alertas, grade/lista semanal e bloco de chat, sem mudança brusca de dimensões entre loading e conteúdo."
+          ]
+        },
+        {
+          "id": "feat-006",
+          "name": "Resumo executivo e alertas acionáveis",
+          "description": "Exibir cards e alertas operacionais baseados em escala e trocas pendentes globais do hospital.",
+          "acceptance_criteria": [
+            "O resumo executivo exibe total de plantões, quantidade de médicos distintos, status da escala e total de trocas pendentes.",
+            "Quando a semana não tem slots, a página exibe `Esta semana ainda não possui plantões cadastrados.` e `Monte a escala operacional para acompanhar cobertura e pendências.`.",
+            "Quando há turnos descobertos em escala `draft`, a página exibe `Há turnos sem cobertura nesta escala em rascunho.`.",
+            "Quando há turnos descobertos em escala `published`, a página exibe `Há turnos sem cobertura em uma escala publicada.`.",
+            "O total de trocas pendentes vem de `GET /api/shift-swap/pending` e não filtra indevidamente por semana no cliente como se o endpoint fosse semanal."
+          ]
+        },
+        {
+          "id": "feat-007",
+          "name": "Prévia compacta da grade semanal",
+          "description": "Exibir grade 7x3 em desktop e lista agrupada por dia em mobile, com células cobertas e sem cobertura.",
+          "acceptance_criteria": [
+            "Em breakpoint `md` ou superior, a prévia renderiza matriz de 7 dias por 3 turnos fixos.",
+            "Abaixo de `md`, a prévia renderiza lista agrupada por dia sem exigir rolagem horizontal obrigatória.",
+            "Cada célula sem slot correspondente exibe exatamente `Sem cobertura`.",
+            "Quando há múltiplos slots no mesmo `slot_date + shift`, a célula continua única e mostra todos os profissionais disponíveis no payload ou um resumo com contador verificável.",
+            "A contagem de turnos descobertos usa os 21 pares únicos e não a contagem bruta de slots."
+          ]
+        },
+        {
+          "id": "feat-008",
+          "name": "Chat consultivo com contexto mínimo",
+          "description": "Adicionar bloco de IA consultiva que usa apenas agregados permitidos e não executa ações de escala ou trocas.",
+          "acceptance_criteria": [
+            "Antes da pergunta do gestor, o frontend envia uma primeira mensagem `user` com contexto no formato recomendado pela SPEC contendo apenas `week_start`, `schedule_status`, `total_slots`, `uncovered_shifts_count` e `pending_swaps_count`.",
+            "O frontend nunca envia IDs, nomes, e-mails, lista completa de profissionais, payload completo de slots ou mensagens `system` para `POST /api/rostering/chat`.",
+            "Com escala disponível, o bloco exibe `IA pronta com contexto da semana selecionada.`; sem escala ou sem contexto, exibe `IA disponível sem contexto de escala para esta semana.`.",
+            "Falha do chat exibe `Não foi possível obter resposta da IA. Os dados operacionais continuam disponíveis.` e mantém visíveis métricas, alertas, grade e CTAs operacionais.",
+            "A página não chama `scheduleApi.addSlot`, `scheduleApi.removeSlot`, `scheduleApi.publishSchedule`, `shiftSwapApi.approve` ou `shiftSwapApi.reject`.",
+            "Quando o chat estiver indisponível antes de uma resposta útil, o bloco exibe `Assistente de escala temporariamente indisponível.` sem afetar métricas, alertas, grade ou CTAs operacionais."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "SPEC_PROGRESS.md",
+          "frontend/app/manager/rostering/page.tsx",
+          "frontend/app/manager/schedule/page.tsx",
+          "frontend/app/manager/shift-swaps/page.tsx",
+          "frontend/lib/api",
+          "frontend/types",
+          "frontend/components",
+          "frontend/app/manager"
+        ],
+        "key_interfaces": [
+          "Tipos e utilitários registrados na sprint-001",
+          "scheduleApi.getSchedule",
+          "shiftSwapApi.getPending",
+          "rosteringApi.chat",
+          "DashboardLayout requiredRole=\"manager\"",
+          "Schedule.scheduleSlots",
+          "ScheduleSlot.slotDate",
+          "ScheduleSlot.shift"
+        ],
+        "architecture_notes": "Depende da sprint-001. Manter `/manager/rostering` somente leitura e consultivo. Não mover ações de edição/publicação para esta rota. Atualizar `SPEC_PROGRESS.md` com componentes, textos e garantias de não mutação implementados.5, 4.6, 4.7 e 4.8. Referências obrigatórias da SPEC para esta sprint: seções 4.5, 4.6, 4.7 e 4.8."
+      },
+      "dependencies": [
+        "sprint-001"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-003",
+      "index": 2,
+      "name": "Navegação, dashboard e títulos gerenciais",
+      "description": "Ajustar a descoberta das funcionalidades ativas do gestor na navegação, drawer mobile, dashboard e cabeçalhos contextuais, ocultando fluxos legados da experiência principal.",
+      "coder_agent_id": "nextjs-developer",
+      "stack": [
+        "Next.js 14",
+        "TypeScript",
+        "React",
+        "Tailwind CSS"
+      ],
+      "features": [
+        {
+          "id": "feat-009",
+          "name": "Navegação principal do gestor",
+          "description": "Garantir que a navegação principal do gestor exponha apenas fluxos ativos da SPEC com nomenclatura aprovada.",
+          "acceptance_criteria": [
+            "A navegação principal do gestor contém itens para `Painel de Escala IA`, `Escala Operacional`, `Trocas de Plantão`, `Trilhas`, `Equipe Hospitalar` ou `Equipe`, e `Central de Dúvidas` ou `Dúvidas`.",
+            "Os labels principais `Rostering IA`, `Usuários`, `Utilizadores`, `Dúvidas Médicas`, `Gerenciar Aulas` e `Protocolos de Treinamento` não aparecem como itens principais de navegação do gestor.",
+            "CDSS, Watcher, Occupational, Ocupacional e Burnout não aparecem como itens principais de navegação do gestor nesta entrega.",
+            "Rotas diretas existentes de CDSS, Watcher, Occupational, Ocupacional e Burnout não recebem bloqueios novos nem alterações funcionais por causa desta sprint."
+          ]
+        },
+        {
+          "id": "feat-010",
+          "name": "Drawer mobile gerencial",
+          "description": "Replicar no menu mobile os mesmos fluxos ativos e labels aprovados da navegação desktop.",
+          "acceptance_criteria": [
+            "O drawer mobile do gestor contém os mesmos fluxos ativos aprovados para desktop.",
+            "O drawer mobile não exibe CDSS, Watcher, Occupational, Ocupacional ou Burnout como fluxos principais.",
+            "O drawer mobile não exibe os labels proibidos como labels principais.",
+            "Todos os links do drawer mobile apontam para as rotas gerenciais corretas: `/manager/rostering`, `/manager/schedule`, `/manager/shift-swaps`, `/manager/tracks`, `/manager/users` e `/manager/doubts`."
+          ]
+        },
+        {
+          "id": "feat-011",
+          "name": "Dashboard gestor com cards separados",
+          "description": "Atualizar `/manager/dashboard` para diferenciar monitoramento consultivo, edição operacional e demais funções gerenciais ativas.",
+          "acceptance_criteria": [
+            "O dashboard gestor exibe card separado para `Painel de Escala IA` apontando para `/manager/rostering`.",
+            "O dashboard gestor exibe card separado para `Escala Operacional` apontando para `/manager/schedule`.",
+            "O dashboard gestor exibe cards para `Trocas de Plantão`, `Trilhas`, `Equipe Hospitalar` e `Central de Dúvidas` apontando para suas respectivas rotas.",
+            "O dashboard gestor não exibe cards principais de CDSS, Watcher, Occupational, Ocupacional ou Burnout nesta entrega."
+          ]
+        },
+        {
+          "id": "feat-012",
+          "name": "Títulos contextuais do cabeçalho",
+          "description": "Padronizar títulos e breadcrumbs visíveis nas páginas gerenciais afetadas pela SPEC.",
+          "acceptance_criteria": [
+            "Em `/manager/rostering`, título contextual visível usa `Painel de Escala IA`.",
+            "Em `/manager/schedule`, título contextual visível usa `Escala Operacional`.",
+            "Em `/manager/shift-swaps`, título contextual visível usa `Trocas de Plantão`.",
+            "Em `/manager/tracks`, `/manager/users` e `/manager/doubts`, títulos contextuais usam respectivamente `Trilhas de Treinamento` ou `Trilhas`, `Equipe Hospitalar` ou `Equipe`, e `Central de Dúvidas` ou `Dúvidas`.",
+            "Nenhum cabeçalho principal das páginas afetadas usa os labels proibidos da SPEC.",
+            "As páginas gerenciais afetadas por esta sprint preservam `DashboardLayout requiredRole=\"manager\"`, `ProtectedRoute` ou proteção visual equivalente já existente, sem enfraquecer o fluxo de autenticação e autorização da SPEC."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "SPEC_PROGRESS.md",
+          "frontend/app/manager/dashboard/page.tsx",
+          "frontend/app/manager/rostering/page.tsx",
+          "frontend/app/manager/schedule/page.tsx",
+          "frontend/app/manager/shift-swaps/page.tsx",
+          "frontend/app/manager/tracks/page.tsx",
+          "frontend/app/manager/users/page.tsx",
+          "frontend/app/manager/doubts/page.tsx",
+          "frontend/components",
+          "frontend/components/layout",
+          "frontend/app/manager/layout.tsx"
+        ],
+        "key_interfaces": [
+          "DashboardLayout requiredRole=\"manager\"",
+          "ProtectedRoute",
+          "Itens de navegação gerencial existentes",
+          "ManagerShortcutCard ou componente equivalente de cards do dashboard",
+          "Labels registrados nas sprints anteriores"
+        ],
+        "architecture_notes": "Depende da sprint-001 e deve respeitar o resultado da sprint-002 para `/manager/rostering`. Esta sprint não deve remover arquivos ou rotas legadas; apenas ocultar fluxos inativos da navegação principal, drawer e cards do dashboard. Registrar em `SPEC_PROGRESS.md` os arquivos de navegação/dashboard alterados.1, 4.4 e 4.5. Referências obrigatórias da SPEC para esta sprint: seções 4.1, 4.4 e 4.5."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002"
+      ],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    },
+    {
+      "id": "sprint-004",
+      "index": 3,
+      "name": "Escala Operacional e Trocas de Plantão",
+      "description": "Preservar `/manager/schedule` como fluxo de edição/publicação e consolidar `/manager/shift-swaps` como fluxo próprio de revisão de trocas pendentes.",
+      "coder_agent_id": "nextjs-developer",
+      "stack": [
+        "Next.js 14",
+        "TypeScript",
+        "React",
+        "SWR",
+        "Tailwind CSS"
+      ],
+      "features": [
+        {
+          "id": "feat-013",
+          "name": "Escala Operacional como fluxo de edição",
+          "description": "Garantir que `/manager/schedule` mantenha montagem, organização e publicação de plantões separadas do Painel de Escala IA.",
+          "acceptance_criteria": [
+            "`/manager/schedule` exibe título ou cabeçalho principal `Escala Operacional`.",
+            "`/manager/schedule` continua permitindo adicionar slot via `scheduleApi.addSlot`, remover slot via `scheduleApi.removeSlot` e publicar via `scheduleApi.publishSchedule`, se essas ações já existiam no fluxo.",
+            "Controles de publicação aparecem somente em `/manager/schedule` entre as rotas de escala afetadas pela SPEC, não em `/manager/rostering`.",
+            "Estado de escala sem slots orienta montar a escala e não usa copy de fluxo pessoal de médico.",
+            "`/manager/schedule` preserva `DashboardLayout requiredRole=\"manager\"`, `ProtectedRoute` ou proteção visual equivalente já existente, sem enfraquecer o fluxo de autenticação e autorização da SPEC."
+          ]
+        },
+        {
+          "id": "feat-014",
+          "name": "Estados mínimos da Escala Operacional",
+          "description": "Revisar loading, empty, data e success da página de edição de escala sem redesenho profundo.",
+          "acceptance_criteria": [
+            "A página mantém estado de carregamento existente ou equivalente durante busca da escala semanal.",
+            "Quando a escala não possui slots, existe mensagem visível orientando a montagem da escala operacional.",
+            "Quando há slots, o board/listagem operacional exibe os plantões por dia/turno com profissional associado conforme payload disponível.",
+            "Após publicação bem-sucedida, há feedback visual de sucesso e o status exibido passa a refletir `published`.",
+            "Os ajustes de `/manager/schedule` usam componentes, tokens, espaçamentos e paleta existentes do dashboard gerencial, sem criar nova paleta visual nem redesign profundo."
+          ]
+        },
+        {
+          "id": "feat-015",
+          "name": "Trocas pendentes como fluxo próprio",
+          "description": "Garantir que `/manager/shift-swaps` concentre aprovação e rejeição de solicitações pendentes do hospital.",
+          "acceptance_criteria": [
+            "`/manager/shift-swaps` exibe título ou cabeçalho principal `Trocas de Plantão`.",
+            "A página lista dados de `GET /api/shift-swap/pending` com solicitante, alvo, data/turno quando disponíveis, motivo e status pendente.",
+            "Aprovação chama `shiftSwapApi.approve` com `Idempotency-Key`.",
+            "Rejeição exige motivo obrigatório antes de chamar `shiftSwapApi.reject` com `Idempotency-Key` e payload `{ reason }`.",
+            "Nenhuma ação de aprovar ou rejeitar troca é exposta em `/manager/rostering`.",
+            "`/manager/shift-swaps` preserva `DashboardLayout requiredRole=\"manager\"`, `ProtectedRoute` ou proteção visual equivalente já existente, sem enfraquecer o fluxo de autenticação e autorização da SPEC."
+          ]
+        },
+        {
+          "id": "feat-016",
+          "name": "Estados mínimos de Trocas de Plantão",
+          "description": "Melhorar loading, erro, constraints best-effort e empty state da rota de trocas.",
+          "acceptance_criteria": [
+            "Durante carregamento, a página exibe estado de loading para a lista de trocas.",
+            "Erro de listagem de trocas é visível e não quebra o restante do layout gerencial.",
+            "Falha em `batchConstraints` não bloqueia a lista nem as ações principais; a UI indica ausência/indisponibilidade da avaliação de constraints de forma não fatal.",
+            "Quando não há solicitações pendentes, a página exibe estado positivo de ausência de pendências.",
+            "Após aprovar ou rejeitar, a solicitação afetada deixa de aparecer como pendente ou a lista é recarregada refletindo o backend.",
+            "Os ajustes de `/manager/shift-swaps` usam componentes, tokens, espaçamentos e paleta existentes do dashboard gerencial, sem criar nova paleta visual nem redesign profundo."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "SPEC_PROGRESS.md",
+          "frontend/app/manager/schedule/page.tsx",
+          "frontend/app/manager/shift-swaps/page.tsx",
+          "frontend/lib/api",
+          "frontend/types",
+          "frontend/components",
+          "frontend/app/manager/rostering/page.tsx"
+        ],
+        "key_interfaces": [
+          "scheduleApi.getSchedule",
+          "scheduleApi.getDoctors",
+          "scheduleApi.addSlot",
+          "scheduleApi.removeSlot",
+          "scheduleApi.publishSchedule",
+          "shiftSwapApi.getPending",
+          "shiftSwapApi.batchConstraints",
+          "shiftSwapApi.approve",
+          "shiftSwapApi.reject",
+          "SwapConstraintsResult",
+          "Schedule",
+          "ShiftSwapRequest"
+        ],
+        "architecture_notes": "Depende das sprints 001, 002 e 003. Separação obrigatória: `/manager/schedule` edita/publica, `/manager/shift-swaps` aprova/rejeita, `/manager/rostering` apenas monitora e consulta IA. Atualizar `SPEC_PROGRESS.md` com estados e garantias de separação entre rotas.1, 4.4, 4.5 e 4.6. Referências obrigatórias da SPEC para esta sprint: seções 4.1, 4.4, 4.5 e 4.6."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003"
+      ],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    },
+    {
+      "id": "sprint-005",
+      "index": 4,
+      "name": "Trilhas, Equipe Hospitalar e Central de Dúvidas",
+      "description": "Padronizar nomenclatura e estados mínimos das rotas gerenciais de conteúdo, equipe e dúvidas, preservando ações existentes.",
+      "coder_agent_id": "nextjs-developer",
+      "stack": [
+        "Next.js 14",
+        "TypeScript",
+        "React",
+        "SWR",
+        "Tailwind CSS"
+      ],
+      "features": [
+        {
+          "id": "feat-017",
+          "name": "Trilhas de Treinamento padronizadas",
+          "description": "Revisar `/manager/tracks` para usar nomenclatura aprovada e estados mínimos sem remover ações existentes de trilhas.",
+          "acceptance_criteria": [
+            "A página usa título principal `Trilhas de Treinamento` ou `Trilhas`.",
+            "A página não usa `Gerenciar Aulas` nem `Protocolos de Treinamento` como label principal.",
+            "Loading exibe skeleton ou indicador equivalente antes da lista carregar.",
+            "Erro exibe mensagem visível e ação para tentar novamente `fetchTracks` ou ação equivalente.",
+            "Empty state exibe CTA `Criar trilha` ou `Nova trilha`; estado com dados preserva ações existentes de conteúdo, edição e exclusão.",
+            "`/manager/tracks` preserva `DashboardLayout requiredRole=\"manager\"`, `ProtectedRoute` ou proteção visual equivalente já existente, sem enfraquecer o fluxo de autenticação e autorização da SPEC.",
+            "Os ajustes de `/manager/tracks` usam componentes, tokens, espaçamentos e paleta existentes do dashboard gerencial, sem criar nova paleta visual nem redesign profundo."
+          ]
+        },
+        {
+          "id": "feat-018",
+          "name": "Equipe Hospitalar padronizada",
+          "description": "Revisar `/manager/users` para representar equipe hospitalar, com convite e estados mínimos adequados ao contrato atual.",
+          "acceptance_criteria": [
+            "A página usa título principal `Equipe Hospitalar` ou `Equipe`, não `Usuários` nem `Utilizadores` como label principal.",
+            "A lista consome `GET /api/admin/users` e não depende de campo `email` para renderização obrigatória da tabela/lista.",
+            "Loading de `UsersTable` ou componente equivalente permanece visível durante busca.",
+            "Erro exibe mensagem visível e ação de refresh/retry.",
+            "Empty total exibe CTA para convidar/adicionar profissional; empty filtrado informa que nenhum profissional foi encontrado.",
+            "`/manager/users` preserva `DashboardLayout requiredRole=\"manager\"`, `ProtectedRoute` ou proteção visual equivalente já existente, sem enfraquecer o fluxo de autenticação e autorização da SPEC.",
+            "Os ajustes de `/manager/users` usam componentes, tokens, espaçamentos e paleta existentes do dashboard gerencial, sem criar nova paleta visual nem redesign profundo."
+          ]
+        },
+        {
+          "id": "feat-019",
+          "name": "Central de Dúvidas padronizada",
+          "description": "Revisar `/manager/doubts` para usar nomenclatura aprovada e separar dúvidas pendentes e resolvidas com estados mínimos.",
+          "acceptance_criteria": [
+            "A página usa título principal `Central de Dúvidas` ou `Dúvidas`, não `Dúvidas Médicas` como label principal.",
+            "A página consome `GET /api/doubts` e renderiza dúvidas pendentes e resolvidas em colunas ou seções distintas.",
+            "Loading exibe skeleton ou indicador equivalente.",
+            "Erro exibe mensagem visível e ação de tentar novamente ou sincronizar.",
+            "Empty de pendentes informa que não há dúvidas pendentes; empty de resolvidas informa que não há dúvidas resolvidas.",
+            "`/manager/doubts` preserva `DashboardLayout requiredRole=\"manager\"`, `ProtectedRoute` ou proteção visual equivalente já existente, sem enfraquecer o fluxo de autenticação e autorização da SPEC.",
+            "Os ajustes de `/manager/doubts` usam componentes, tokens, espaçamentos e paleta existentes do dashboard gerencial, sem criar nova paleta visual nem redesign profundo."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "SPEC_PROGRESS.md",
+          "frontend/app/manager/tracks/page.tsx",
+          "frontend/app/manager/users/page.tsx",
+          "frontend/app/manager/doubts/page.tsx",
+          "frontend/lib/api",
+          "frontend/types",
+          "frontend/components",
+          "frontend/components/users",
+          "frontend/components/tracks"
+        ],
+        "key_interfaces": [
+          "trackApi.getAll",
+          "trackApi.create",
+          "trackApi.update",
+          "trackApi.delete",
+          "userApi.getAll",
+          "userApi.invite",
+          "doubtApi.getAll",
+          "UsersTable",
+          "InviteProfessionalModal",
+          "TrackCard"
+        ],
+        "architecture_notes": "Depende das sprints 001 e 003. Preservar funcionalidades existentes; a sprint é de padronização, visibilidade e estados mínimos. Não alterar backend nem exigir `email` em `/api/admin/users`. Registrar em `SPEC_PROGRESS.md` os labels e estados finais de cada rota.1, 4.4, 4.5 e 4.6. Referências obrigatórias da SPEC para esta sprint: seções 4.1, 4.4, 4.5 e 4.6."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-003"
+      ],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    },
+    {
+      "id": "sprint-006",
+      "index": 5,
+      "name": "Cobertura de testes e verificação final frontend",
+      "description": "Adicionar ou ajustar testes focados na SPEC e executar verificação estática obrigatória do frontend.",
+      "coder_agent_id": "qa-engineer",
+      "stack": [
+        "Next.js 14",
+        "TypeScript",
+        "React Testing Library",
+        "Jest ou Vitest",
+        "ESLint"
+      ],
+      "features": [
+        {
+          "id": "feat-020",
+          "name": "Testes do Painel de Escala IA",
+          "description": "Cobrir comportamento crítico de `/manager/rostering`: ausência de fluxo médico, read-only, erro parcial do chat e cálculo de cobertura.",
+          "acceptance_criteria": [
+            "Há teste automatizado verificando que `/manager/rostering` não renderiza `MyScheduleTable`, `SwapRequestForm`, `SwapHistoryTable` nem abas `Meus Plantões`, `Solicitar Troca` e `Histórico`.",
+            "Há teste automatizado verificando que o Painel de Escala IA não chama `scheduleApi.addSlot`, `scheduleApi.removeSlot`, `scheduleApi.publishSchedule`, `shiftSwapApi.approve` ou `shiftSwapApi.reject`.",
+            "Há teste automatizado verificando que falha em `rosteringApi.chat` afeta apenas o bloco de IA e mantém métricas, alertas, grade semanal e CTAs operacionais visíveis.",
+            "Há teste automatizado verificando que a grade calcula turnos descobertos pelos 21 pares únicos dia/turno e trata múltiplos slots no mesmo par como uma célula coberta única."
+          ]
+        },
+        {
+          "id": "feat-021",
+          "name": "Testes de navegação e labels gerenciais",
+          "description": "Cobrir labels aprovados e ausência de fluxos inativos na navegação, drawer, header e dashboard.",
+          "acceptance_criteria": [
+            "Há teste automatizado ou verificação equivalente cobrindo presença dos labels `Painel de Escala IA`, `Escala Operacional`, `Trocas de Plantão`, `Trilhas`, `Equipe Hospitalar` e `Central de Dúvidas` onde aplicável.",
+            "Há teste automatizado ou verificação equivalente cobrindo ausência de CDSS, Watcher, Occupational, Ocupacional e Burnout como cards ou itens principais do gestor.",
+            "Há teste automatizado ou verificação equivalente cobrindo ausência dos labels principais proibidos `Rostering IA`, `Usuários`, `Utilizadores`, `Dúvidas Médicas`, `Gerenciar Aulas` e `Protocolos de Treinamento` nas áreas afetadas.",
+            "Os testes não exigem Playwright, pois `use_playwright` está configurado como `false`."
+          ]
+        },
+        {
+          "id": "feat-022",
+          "name": "Verificação estática e documentação de progresso",
+          "description": "Executar os comandos obrigatórios da SPEC e deixar rastreável o estado final da implementação.",
+          "acceptance_criteria": [
+            "Todos os arquivos frontend alterados nesta sprint passam por `cd frontend && npx eslint --fix <arquivo>`.",
+            "A execução de `cd frontend && npx tsc --noEmit` foi realizada e seu resultado foi registrado na entrega da sprint.",
+            "Quando houver suíte unitária configurada, a execução do comando de testes aplicável foi realizada e o resultado foi registrado na entrega da sprint.",
+            "`SPEC_PROGRESS.md` contém resumo final das sprints concluídas, arquivos principais alterados, comandos executados e qualquer limitação residual encontrada.",
+            "Nenhum teste ou mock introduz dependência em secrets, service role, dados reais de pacientes ou dados reais de profissionais.",
+            "A verificação final confirma que a entrega não alterou nem bypassou `check_chat_rate_limit` de `/api/rostering/chat` e não introduziu secrets hardcoded, service role ou chaves de provedores de IA no frontend."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "SPEC_PROGRESS.md",
+          "frontend/app/manager/rostering/page.tsx",
+          "frontend/app/manager/dashboard/page.tsx",
+          "frontend/app/manager/schedule/page.tsx",
+          "frontend/app/manager/shift-swaps/page.tsx",
+          "frontend/app/manager/tracks/page.tsx",
+          "frontend/app/manager/users/page.tsx",
+          "frontend/app/manager/doubts/page.tsx",
+          "frontend/e2e",
+          "frontend/components",
+          "frontend/lib/api",
+          "frontend/package.json",
+          "frontend/tsconfig.json"
+        ],
+        "key_interfaces": [
+          "Resultados registrados pelas sprints 001 a 005 em SPEC_PROGRESS.md",
+          "scheduleApi",
+          "shiftSwapApi",
+          "rosteringApi",
+          "DashboardLayout",
+          "Componentes de navegação gerencial",
+          "Utilitários de cálculo de cobertura"
+        ],
+        "architecture_notes": "Depende de todas as sprints anteriores. Esta sprint deve priorizar testes e verificação; o agente QA não deve alterar código de produção exceto se for indispensável para corrigir testabilidade trivial já prevista pela SPEC. Playwright não é obrigatório. Registrar comandos e resultados em `SPEC_PROGRESS.md`.3, 5.2 e 6. Referências obrigatórias da SPEC para esta sprint: seções 3.3, 5.2 e 6."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003",
+        "sprint-004",
+        "sprint-005"
+      ],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    }
+  ],
+  "metadata": {
+    "version": 1,
+    "created_at": "2026-07-02T17:02:46.612Z",
+    "total_sprints": 6,
+    "total_features": 22
+  }
+}

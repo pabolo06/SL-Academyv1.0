@@ -1,4 +1,4 @@
-"""
+﻿"""
 SL Academy Platform - AI Routes
 Handles AI-powered recommendations
 """
@@ -7,15 +7,21 @@ import logging
 from typing import Any, List, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from supabase import Client
 
 from core.database import get_db
-from models.ai import AssistantRequest, AssistantResponse, ChatMessage
-from services.ai_service import ai_service
+from middleware.auth import require_role
+from models.ai import (
+    AssistantRequest,
+    ManagerAIInterventionSuggestionRequest,
+    ManagerAIQueuedResponse,
+    ManagerAIPatternSummaryRequest,
+)
+from services.manager_ai_service import ManagerAIService
+from utils.celery_status import register_task
 from utils.rate_limiter import check_ai_request_rate_limit
-from utils.session import get_current_user
 
 logger = logging.getLogger(__name__)
 
@@ -53,11 +59,38 @@ class TaskStatusResponse(BaseModel):
     error: Optional[str] = None
 
 
+def _require_source_identifier(request_data: ManagerAIInterventionSuggestionRequest) -> None:
+    requirements = {
+        "team_dossier": request_data.team_id,
+        "doctor_dossier": request_data.doctor_id,
+        "doubt": request_data.doubt_id,
+        "track": request_data.track_id,
+    }
+    required_value = requirements.get(request_data.source_type.value)
+    if request_data.source_type.value in requirements and not required_value:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"{request_data.source_type.value} source requires its matching id",
+        )
+
+
+def _register_manager_ai_task(task_id: str, current_user: dict, task_type: str) -> None:
+    register_task(
+        task_id,
+        current_user["user_id"],
+        metadata={
+            "task_scope": "manager_ai",
+            "task_type": task_type,
+            "hospital_id": str(current_user["hospital_id"]),
+        },
+    )
+
+
 @router.post("/generate-recommendations", status_code=status.HTTP_202_ACCEPTED)
 async def generate_recommendations(
     request_data: RecommendationRequest,
     _rate_limit: None = Depends(check_ai_request_rate_limit),
-    current_user: dict = Depends(get_current_user),
+    current_user: dict = Depends(require_role("manager")),
     db: Client = Depends(get_db),
 ):
     """
@@ -130,6 +163,7 @@ async def generate_recommendations(
             lesson["title"],
             available_lessons,
         )
+        register_task(task.id, current_user["user_id"])
 
         logger.info(
             f"Queued recommendation task {task.id} for lesson {request_data.lesson_id} "
@@ -154,7 +188,7 @@ async def generate_recommendations(
 
 @router.post("/assistant", status_code=status.HTTP_202_ACCEPTED)
 async def chat_with_assistant(
-    request_data: AssistantRequest, current_user: dict = Depends(get_current_user)
+    request_data: AssistantRequest, current_user: dict = Depends(require_role("manager"))
 ):
     """
     Queue AI assistant chat for background processing (async, 202 Accepted).
@@ -162,22 +196,14 @@ async def chat_with_assistant(
     - **messages**: Chat history with user messages
     - **context**: Optional hospital/domain context
 
-    Available for: doctor and manager roles
+    Available for: manager role.
 
-    Doctor assistant: Medical education, lessons, clinical concepts
-    Manager assistant: Team organization, performance analysis, training management
+    Manager assistant: team organization, performance analysis, training management
 
     Returns task_id for polling via GET /api/ai/task/{task_id}.
     """
     try:
-        # Get user role from session
         user_role = current_user.get("role")
-
-        if user_role not in ["doctor", "manager"]:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Only doctors and managers can use the assistant",
-            )
 
         # Validate at least one message
         if not request_data.messages:
@@ -198,6 +224,7 @@ async def chat_with_assistant(
             user_role,
             request_data.context,
         )
+        register_task(task.id, current_user["user_id"])
 
         logger.info(
             f"Queued assistant chat task {task.id} for {user_role} ({current_user['email']})"
@@ -219,10 +246,124 @@ async def chat_with_assistant(
         )
 
 
+@router.post(
+    "/manager/intervention-suggestions",
+    response_model=ManagerAIQueuedResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def queue_manager_intervention_suggestion(
+    request_data: ManagerAIInterventionSuggestionRequest,
+    _rate_limit: None = Depends(check_ai_request_rate_limit),
+    current_user: dict = Depends(require_role("manager")),
+):
+    """
+    Queue a reviewable managerial AI intervention draft.
+
+    The task only returns a suggestion. It does not create educational_interventions
+    and does not mutate doubts, tracks, schedules, or users.
+    """
+    try:
+        _require_source_identifier(request_data)
+        ManagerAIService().validate_intervention_request(
+            hospital_id=current_user["hospital_id"],
+            payload=request_data,
+        )
+
+        from tasks.ai_tasks import manager_intervention_suggestion_task
+
+        task = manager_intervention_suggestion_task.delay(
+            str(current_user["hospital_id"]),
+            request_data.model_dump(mode="json"),
+        )
+        _register_manager_ai_task(
+            task.id,
+            current_user=current_user,
+            task_type="manager_intervention_suggestion",
+        )
+
+        logger.info(
+            "Queued manager AI intervention suggestion task",
+            extra={
+                "task_id": task.id,
+                "hospital_id": current_user["hospital_id"],
+                "source_type": request_data.source_type.value,
+            },
+        )
+        return ManagerAIQueuedResponse(task_id=task.id, status="queued")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error(
+            "Error queueing manager AI intervention suggestion",
+            extra={"error_type": type(exc).__name__},
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to queue manager AI intervention suggestion",
+        )
+
+
+@router.post(
+    "/manager/pattern-summary",
+    response_model=ManagerAIQueuedResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def queue_manager_pattern_summary(
+    request_data: ManagerAIPatternSummaryRequest,
+    _rate_limit: None = Depends(check_ai_request_rate_limit),
+    current_user: dict = Depends(require_role("manager")),
+):
+    """Queue a managerial summary of recurring doubts and educational patterns."""
+    try:
+        if request_data.period_start and request_data.period_end:
+            if request_data.period_start > request_data.period_end:
+                raise HTTPException(
+                    status_code=422,
+                    detail="period_start must be before period_end",
+                )
+
+        ManagerAIService().validate_pattern_summary_request(
+            hospital_id=current_user["hospital_id"],
+            payload=request_data,
+        )
+
+        from tasks.ai_tasks import manager_pattern_summary_task
+
+        task = manager_pattern_summary_task.delay(
+            str(current_user["hospital_id"]),
+            request_data.model_dump(mode="json"),
+        )
+        _register_manager_ai_task(
+            task.id,
+            current_user=current_user,
+            task_type="manager_pattern_summary",
+        )
+
+        logger.info(
+            "Queued manager AI pattern summary task",
+            extra={
+                "task_id": task.id,
+                "hospital_id": current_user["hospital_id"],
+            },
+        )
+        return ManagerAIQueuedResponse(task_id=task.id, status="queued")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error(
+            "Error queueing manager AI pattern summary",
+            extra={"error_type": type(exc).__name__},
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to queue manager AI pattern summary",
+        )
+
+
 @router.get("/task/{task_id}", response_model=TaskStatusResponse)
 async def get_task_status(
     task_id: str,
-    current_user: dict = Depends(get_current_user),
+    current_user: dict = Depends(require_role("manager")),
 ):
     """
     Poll the status of a background AI task (recommendations, assistant, etc).
@@ -230,12 +371,16 @@ async def get_task_status(
     Possible statuses:
     - PENDING:    Task is waiting in the queue
     - PROCESSING: Task is actively running
-    - SUCCESS:    Task completed — result in 'result' field
-    - FAILURE:    Task failed — error message in 'error' field
+    - SUCCESS:    Task completed â€” result in 'result' field
+    - FAILURE:    Task failed â€” error message in 'error' field
     - RETRY:      Task is being retried after transient error
     """
     from utils.celery_status import poll_task
 
-    data = poll_task(task_id, owner_user_id=current_user["user_id"])
-    logger.info(f"Task status polled: {task_id} → {data['status']} (user: {current_user['email']})")
+    data = poll_task(
+        task_id,
+        owner_user_id=current_user["user_id"],
+        owner_hospital_id=current_user["hospital_id"],
+    )
+    logger.info(f"Task status polled: {task_id} â†’ {data['status']} (user: {current_user['email']})")
     return TaskStatusResponse(**data)

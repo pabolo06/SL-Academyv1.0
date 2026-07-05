@@ -1,14 +1,43 @@
-import { RecommendationRequest, RecommendationResponse, AssistantRequest, AssistantResponse, RosteringChatMessage, RosteringChatResponse, CdssResponse } from '@/types';
+﻿import {
+  RecommendationRequest,
+  RecommendationResponse,
+  AssistantRequest,
+  AiTaskAccepted,
+  AiTaskStatus,
+  RosteringChatMessage,
+  RosteringChatResponse,
+  CdssResponse,
+  CdssTaskAccepted,
+  CdssTaskStatus,
+  ManagerAIInterventionSuggestionRequest,
+  ManagerAIPatternSummaryRequest,
+  ManagerAIQueuedResponse,
+  ManagerAITaskStatus,
+} from '@/types';
 import { fetchApi } from './client';
 
 export const aiApi = {
   getRecommendations: (data: RecommendationRequest) =>
-    fetchApi<RecommendationResponse>('/api/generate-recommendations', {
+    fetchApi<RecommendationResponse>('/api/ai/generate-recommendations', {
       method: 'POST',
       body: JSON.stringify(data),
     }),
   sendMessage: (data: AssistantRequest) =>
-    fetchApi<AssistantResponse>('/api/ai/assistant', { method: 'POST', body: JSON.stringify(data) }),
+    fetchApi<AiTaskAccepted>('/api/ai/assistant', { method: 'POST', body: JSON.stringify(data) }),
+  getTask: (taskId: string) =>
+    fetchApi<AiTaskStatus>(`/api/ai/task/${taskId}`),
+  suggestManagerIntervention: (data: ManagerAIInterventionSuggestionRequest) =>
+    fetchApi<ManagerAIQueuedResponse>('/api/ai/manager/intervention-suggestions', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  summarizeManagerPatterns: (data: ManagerAIPatternSummaryRequest) =>
+    fetchApi<ManagerAIQueuedResponse>('/api/ai/manager/pattern-summary', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  getManagerTask: <T = unknown>(taskId: string) =>
+    fetchApi<ManagerAITaskStatus<T>>(`/api/ai/task/${taskId}`),
 };
 
 export const cdssApi = {
@@ -17,14 +46,18 @@ export const cdssApi = {
       method: 'POST',
       body: JSON.stringify({ question, top_k: 5, chat_history: chatHistory }),
     }),
+  getTask: (taskId: string) =>
+    fetchApi<CdssTaskStatus>(`/api/cdss/tasks/${taskId}`),
   embedAll: () =>
-    fetchApi<{ embedded: number; errors: number }>('/api/cdss/embed-all', { method: 'POST' }),
+    fetchApi<CdssTaskAccepted>('/api/cdss/embed-all', { method: 'POST' }),
 };
 
 export const rosteringApi = {
   chat: (messages: RosteringChatMessage[]) =>
     fetchApi<RosteringChatResponse>('/api/rostering/chat', {
       method: 'POST',
-      body: JSON.stringify({ messages }),
+      body: JSON.stringify({
+        messages: messages.map(({ role, content }) => ({ role, content })),
+      }),
     }),
 };

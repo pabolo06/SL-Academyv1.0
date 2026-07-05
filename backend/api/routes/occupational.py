@@ -9,9 +9,9 @@ from fastapi import APIRouter, Depends, HTTPException
 from supabase import Client
 
 from core.database import get_db
+from middleware.auth import require_role
 from services.burnout_analyzer import burnout_analyzer
 from services.micro_learning_service import micro_learning_service
-from utils.session import get_current_user
 
 router = APIRouter(prefix="/api/occupational", tags=["Occupational Health"])
 
@@ -22,7 +22,7 @@ router = APIRouter(prefix="/api/occupational", tags=["Occupational Health"])
 @router.get("/alerts")
 async def list_burnout_alerts(
     acknowledged: bool = False,
-    current_user: dict = Depends(get_current_user),
+    current_user: dict = Depends(require_role("manager")),
     db: Client = Depends(get_db),
 ):
     """
@@ -55,7 +55,7 @@ async def list_burnout_alerts(
 @router.patch("/alerts/{alert_id}/acknowledge")
 async def acknowledge_alert(
     alert_id: str,
-    current_user: dict = Depends(get_current_user),
+    current_user: dict = Depends(require_role("manager")),
     db: Client = Depends(get_db),
 ):
     """
@@ -63,10 +63,6 @@ async def acknowledge_alert(
     Does NOT modify any schedule data — purely informational state change.
     """
     hospital_id = current_user["hospital_id"]
-    role = current_user["role"]
-
-    if role != "manager":
-        raise HTTPException(status_code=403, detail="Apenas gestores podem reconhecer alertas.")
 
     alert_resp = (
         db.table("burnout_alerts")
@@ -89,17 +85,13 @@ async def acknowledge_alert(
 
 @router.post("/scan/burnout")
 async def run_burnout_scan(
-    current_user: dict = Depends(get_current_user),
+    current_user: dict = Depends(require_role("manager")),
 ):
     """
     Trigger a hospital-wide burnout scan.
     Manager-only — analyses all doctors and creates alerts as needed.
     """
     hospital_id = current_user["hospital_id"]
-    role = current_user["role"]
-
-    if role != "manager":
-        raise HTTPException(status_code=403, detail="Apenas gestores podem executar análises.")
 
     results = await burnout_analyzer.analyze_hospital(hospital_id)
 
@@ -117,7 +109,7 @@ async def run_burnout_scan(
 @router.get("/micro-learning")
 async def list_micro_learning_tasks(
     task_status: str = "pending",
-    current_user: dict = Depends(get_current_user),
+    current_user: dict = Depends(require_role("manager")),
     db: Client = Depends(get_db),
 ):
     """
@@ -148,17 +140,13 @@ async def list_micro_learning_tasks(
 
 @router.post("/scan/micro-learning")
 async def run_micro_learning_scan(
-    current_user: dict = Depends(get_current_user),
+    current_user: dict = Depends(require_role("manager")),
 ):
     """
     Trigger micro-learning task generation for expired certifications.
     Manager-only.
     """
     hospital_id = current_user["hospital_id"]
-    role = current_user["role"]
-
-    if role != "manager":
-        raise HTTPException(status_code=403, detail="Apenas gestores podem executar análises.")
 
     result = await micro_learning_service.generate_tasks(hospital_id)
 

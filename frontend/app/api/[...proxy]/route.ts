@@ -9,10 +9,17 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 
-const BACKEND =
+// Server-side target for the API proxy. In production we prefer an explicit
+// internal URL when provided, but fall back to NEXT_PUBLIC_API_URL — which is
+// required at build time and points at the backend origin — so the proxy never
+// silently degrades to localhost (which yields 502 "Backend unreachable").
+const BACKEND = (
   process.env.NODE_ENV === 'development'
     ? 'http://localhost:8000'
-    : process.env.NEXT_PUBLIC_BACKEND_INTERNAL_URL || 'http://localhost:8000';
+    : process.env.NEXT_PUBLIC_BACKEND_INTERNAL_URL ||
+      process.env.NEXT_PUBLIC_API_URL ||
+      'http://localhost:8000'
+).replace(/\/+$/, '');
 
 const HOP_BY_HOP = new Set([
   'connection',

@@ -105,6 +105,12 @@ class Settings(BaseSettings):
     doctor_frontend_url: str = Field(default="http://localhost:3000")
     manager_frontend_url: str = Field(default="http://localhost:3001")
 
+    # Primary frontend URL used for invite/recovery link construction.
+    # SITE_URL is the fallback.  At least one MUST be set — the backend will
+    # refuse to start if both are empty (see validate_invite_url_config below).
+    frontend_url: str = Field(default="")
+    site_url: str = Field(default="")
+
     # Redis / Cache
     redis_url: str = Field(default="")
     redis_host: str = Field(default="")
@@ -135,6 +141,23 @@ class Settings(BaseSettings):
         if not self.redis_url and self.redis_host:
             auth = f":{quote(self.redis_password)}@" if self.redis_password else ""
             self.redis_url = f"redis://{auth}{self.redis_host}:{self.redis_port}/{self.redis_db}"
+        return self
+
+    @model_validator(mode="after")
+    def validate_invite_url_config(self) -> "Settings":
+        """Ensure at least one frontend URL is configured for invite link construction.
+
+        Raises:
+            ValueError: If neither ``FRONTEND_URL`` nor ``SITE_URL`` is set in the
+                environment.  The backend must not start without a valid base URL
+                for constructing invite and recovery links.
+        """
+        if not (self.frontend_url or self.site_url):
+            raise ValueError(
+                "At least one of FRONTEND_URL or SITE_URL must be configured. "
+                "These fields are required for constructing invite and recovery links. "
+                "Set FRONTEND_URL (e.g. https://sl-academy.vercel.app) in your environment."
+            )
         return self
 
 

@@ -117,7 +117,7 @@ export function DossieCard() {
           </div>
           <ProgressBar
             value={status.completion_pct}
-            color={status.completion_pct >= 80 ? 'bg-green-500' : 'bg-yellow-400'}
+            color={status.completion_pct >= 100 ? 'bg-green-500' : 'bg-yellow-400'}
           />
         </div>
       </div>
@@ -125,7 +125,7 @@ export function DossieCard() {
       {/* Elite hint */}
       {!status.auto_approval_active && (
         <p className="text-xs text-gray-500 dark:text-gray-400">
-          Alcance <strong>nota ≥ 70</strong> e <strong>80% de conclusão</strong> para
+          Complete <strong>100% dos treinamentos</strong> e alcance <strong>nota &gt;= 70</strong> para
           desbloquear autoaprovação de trocas.
         </p>
       )}

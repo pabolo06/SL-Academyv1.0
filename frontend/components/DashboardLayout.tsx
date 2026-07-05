@@ -1,4 +1,4 @@
-/**
+﻿/**
  * SL Academy Platform - Dashboard Layout
  * Main layout with sidebar and header
  */
@@ -14,9 +14,9 @@ import MobileDrawer from './MobileDrawer';
 import { SystemHealthBanner } from './SystemHealthBanner';
 import { useAuth } from '@/lib/hooks/useAuth';
 import {
-  LayoutDashboard, BookOpen, Calendar, HelpCircle, Stethoscope,
-  Settings, MessageSquare, ArrowLeftRight, Activity,
-  Rss, Users, LogOut,
+  LayoutDashboard, BookOpen, Calendar, HelpCircle,
+  Settings, MessageSquare, ArrowLeftRight,
+  Users, LogOut, Gauge, ClipboardList,
 } from 'lucide-react';
 
 interface DashboardLayoutProps {
@@ -34,21 +34,20 @@ export function DashboardLayout({ children, requiredRole }: DashboardLayoutProps
     { icon: <Calendar size={18} />, label: 'Meus Plantões', href: '/shifts' },
     { icon: <ArrowLeftRight size={18} />, label: 'Troca de Plantão', href: '/shifts/swap' },
     { icon: <HelpCircle size={18} />, label: 'Minhas Dúvidas', href: '/doubts' },
-    { icon: <Stethoscope size={18} />, label: 'Suporte Clínico', href: '/cdss' },
     { divider: true },
     { icon: <LogOut size={18} />, label: 'Sair', onClick: logout },
   ];
 
   const managerItems = [
     { icon: <LayoutDashboard size={18} />, label: 'Dashboard', href: '/manager/dashboard' },
-    { icon: <Settings size={18} />, label: 'Gerenciar Trilhas', href: '/manager/tracks' },
-    { icon: <MessageSquare size={18} />, label: 'Gerenciar Dúvidas', href: '/manager/doubts' },
-    { icon: <Calendar size={18} />, label: 'Escala de Plantões', href: '/manager/schedule' },
+    { icon: <Gauge size={18} />, label: 'Cockpit Gerencial', href: '/manager/cockpit' },
+    { icon: <ClipboardList size={18} />, label: 'Intervenções Educacionais', href: '/manager/interventions' },
+    { icon: <ArrowLeftRight size={18} />, label: 'Painel de Escala IA', href: '/manager/rostering' },
+    { icon: <Calendar size={18} />, label: 'Escala Operacional', href: '/manager/schedule' },
     { icon: <ArrowLeftRight size={18} />, label: 'Trocas de Plantão', href: '/manager/shift-swaps' },
-    { icon: <ArrowLeftRight size={18} />, label: 'Rostering IA', href: '/manager/rostering' },
-    { icon: <Activity size={18} />, label: 'Saúde Ocupacional', href: '/manager/occupational' },
-    { icon: <Rss size={18} />, label: 'Monitor de Diretrizes', href: '/manager/watcher' },
-    { icon: <Users size={18} />, label: 'Utilizadores', href: '/manager/users' },
+    { icon: <Settings size={18} />, label: 'Trilhas', href: '/manager/tracks' },
+    { icon: <Users size={18} />, label: 'Equipe Hospitalar', href: '/manager/users' },
+    { icon: <MessageSquare size={18} />, label: 'Central de Dúvidas', href: '/manager/doubts' },
     { divider: true },
     { icon: <LogOut size={18} />, label: 'Sair', onClick: logout },
   ];
@@ -74,8 +73,7 @@ export function DashboardLayout({ children, requiredRole }: DashboardLayoutProps
         </div>
       </div>
 
-      {/* AI Assistant Button */}
-      <AIAssistantButton />
+      {user?.role === 'manager' && <AIAssistantButton />}
 
       {/* Mobile Navigation Drawer */}
       <MobileDrawer

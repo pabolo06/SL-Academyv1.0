@@ -6,6 +6,8 @@ Handles administrative operations like purging deleted records and user manageme
 import logging
 from datetime import datetime, timezone
 from typing import Optional
+from urllib.parse import parse_qs, urlencode, urlparse
+from uuid import UUID
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -37,22 +39,163 @@ class UpdateUserRequest(BaseModel):
 router = APIRouter()
 
 
+# ─── Invite-link helpers ───────────────────────────────────────────────────────
+
+
+def _get_invite_base_url() -> str:
+    """Resolve the frontend base URL for invite/recovery links.
+
+    Returns:
+        ``settings.frontend_url`` if non-empty, otherwise ``settings.site_url``,
+        with any trailing slash stripped via ``.rstrip('/')``.
+    """
+    return (settings.frontend_url or settings.site_url).rstrip("/")
+
+
+def _sanitize_supabase_invite_link(raw_url: str) -> str:
+    """Parse a Supabase ``generate_link`` URL and return a clean frontend invite URL.
+
+    Extracts the ``token`` and ``type`` query parameters from the raw Supabase
+    URL and rebuilds the URL using the configured frontend domain.  This ensures
+    Supabase-internal URLs are never exposed to API clients.
+
+    Args:
+        raw_url: Raw ``action_link`` returned by the Supabase Admin API
+            ``/auth/v1/admin/generate_link`` endpoint.
+
+    Returns:
+        Sanitized URL in the form
+        ``{frontend_url}/auth/accept-invite?token=...&type=...``
+        where the query string is constructed with :func:`urllib.parse.urlencode`
+        to handle special characters in tokens correctly.
+
+    Raises:
+        HTTPException: HTTP 500 if ``token`` is missing from *raw_url* (logged
+            with a message identifying the missing parameter).
+        HTTPException: HTTP 500 if ``type`` is missing from *raw_url* (logged
+            with a **distinct** message to differentiate from the token-missing
+            case).  Both cases return the same generic user-facing detail.
+    """
+    parsed = urlparse(raw_url)
+    qs = parse_qs(parsed.query)
+
+    token_list = qs.get("token")
+    if not token_list or not token_list[0]:
+        logger.error(
+            "Supabase invite link is missing required 'token' parameter — "
+            "cannot construct sanitized invite URL"
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Erro ao processar o convite. Tente novamente ou contate o suporte.",
+        )
+
+    type_list = qs.get("type")
+    if not type_list or not type_list[0]:
+        logger.error(
+            "Supabase invite link is missing required 'type' parameter — "
+            "link type could not be determined for invite URL reconstruction"
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Erro ao processar o convite. Tente novamente ou contate o suporte.",
+        )
+
+    base = _get_invite_base_url()
+    return f"{base}/auth/accept-invite?{urlencode({'token': token_list[0], 'type': type_list[0]})}"
+
+
 @router.get("/users", status_code=status.HTTP_200_OK)
 async def list_users(
+    team_id: Optional[UUID] = Query(default=None),
     current_user: dict = Depends(require_role("manager")),
 ):
-    """List all users in the same hospital (manager only)"""
+    """List active users in the same hospital, optionally filtered by primary team."""
     # Use service client to bypass RLS for admin listing
     svc = get_admin_db()
-    response = (
+    hospital_id = current_user["hospital_id"]
+
+    primary_teams_by_doctor = _load_primary_teams_by_doctor(
+        db=svc,
+        hospital_id=hospital_id,
+        team_id=str(team_id) if team_id else None,
+    )
+
+    if team_id and not primary_teams_by_doctor:
+        return []
+
+    query = (
         svc.from_("profiles")
         .select("id, full_name, role, is_focal_point, created_at, hospital_id")
-        .eq("hospital_id", current_user["hospital_id"])
+        .eq("hospital_id", hospital_id)
         .is_("deleted_at", "null")
-        .order("created_at", desc=False)
+    )
+    if team_id:
+        query = query.eq("role", "doctor").in_("id", sorted(primary_teams_by_doctor.keys()))
+
+    response = query.order("created_at", desc=False).execute()
+    users = response.data or []
+
+    return [
+        {
+            **user,
+            "primary_team": primary_teams_by_doctor.get(user["id"])
+            if user.get("role") == "doctor"
+            else None,
+        }
+        for user in users
+    ]
+
+
+def _load_primary_teams_by_doctor(
+    db: Client,
+    hospital_id: str,
+    team_id: Optional[str] = None,
+) -> dict[str, dict]:
+    """Return active primary team data keyed by doctor id for one hospital."""
+    if team_id:
+        team_check = (
+            db.table("hospital_teams")
+            .select("id")
+            .eq("id", team_id)
+            .eq("hospital_id", hospital_id)
+            .is_("deleted_at", "null")
+            .limit(1)
+            .execute()
+        )
+        if not team_check.data:
+            return {}
+
+    query = (
+        db.table("doctor_team_assignments")
+        .select("doctor_id, team_id")
+        .eq("hospital_id", hospital_id)
+        .eq("is_primary", True)
+        .is_("ended_at", "null")
+    )
+    if team_id:
+        query = query.eq("team_id", team_id)
+
+    assignments = query.execute().data or []
+    if not assignments:
+        return {}
+
+    team_ids = sorted({row["team_id"] for row in assignments})
+    teams = (
+        db.table("hospital_teams")
+        .select("id, name, description, is_active")
+        .eq("hospital_id", hospital_id)
+        .is_("deleted_at", "null")
+        .in_("id", team_ids)
         .execute()
     )
-    return response.data or []
+    teams_by_id = {row["id"]: row for row in teams.data or []}
+
+    return {
+        row["doctor_id"]: teams_by_id[row["team_id"]]
+        for row in assignments
+        if row["team_id"] in teams_by_id
+    }
 
 
 @router.post("/purge", status_code=status.HTTP_200_OK)
@@ -154,11 +297,6 @@ async def invite_user(
         # invitation action_link without depending on SMTP delivery.
         _admin_svc = get_admin_supabase()
         _svc_key = _admin_svc.supabase_key
-        frontend_url = (
-            getattr(settings, "frontend_url", None)
-            or getattr(settings, "site_url", None)
-            or "http://localhost:3000"
-        )
         async with httpx.AsyncClient(timeout=30.0) as client:
             resp = await client.post(
                 f"{settings.supabase_url}/auth/v1/admin/generate_link",
@@ -176,7 +314,7 @@ async def invite_user(
                             "role": request.role,
                             "hospital_id": hospital_id,
                         },
-                        "redirect_to": f"{frontend_url}/auth/accept-invite",
+                        "redirect_to": f"{_get_invite_base_url()}/auth/accept-invite",
                     },
                 },
             )
@@ -264,26 +402,50 @@ async def invite_user(
                                 }
                             ).execute()
                         # Generate a recovery link so the manager can share
-                        # access with the (re-)attached user
+                        # access with the (re-)attached user; sanitize to prevent
+                        # Supabase-internal URLs from leaking to clients.
                         recovery_link = ""
-                        async with httpx.AsyncClient(timeout=30.0) as client:
-                            rec = await client.post(
-                                f"{settings.supabase_url}/auth/v1/admin/generate_link",
-                                headers={
-                                    "apikey": _svc_key,
-                                    "Authorization": f"Bearer {_svc_key}",
-                                    "Content-Type": "application/json",
-                                },
-                                json={
-                                    "type": "recovery",
-                                    "email": request.email,
-                                    "options": {
-                                        "redirect_to": f"{frontend_url}/auth/accept-invite",
+                        try:
+                            async with httpx.AsyncClient(timeout=30.0) as client:
+                                rec = await client.post(
+                                    f"{settings.supabase_url}/auth/v1/admin/generate_link",
+                                    headers={
+                                        "apikey": _svc_key,
+                                        "Authorization": f"Bearer {_svc_key}",
+                                        "Content-Type": "application/json",
                                     },
-                                },
-                            )
+                                    json={
+                                        "type": "recovery",
+                                        "email": request.email,
+                                        "options": {
+                                            "redirect_to": f"{_get_invite_base_url()}/auth/accept-invite",
+                                        },
+                                    },
+                                )
                             if rec.status_code in (200, 201):
-                                recovery_link = rec.json().get("action_link") or ""
+                                raw_recovery = rec.json().get("action_link") or ""
+                                if raw_recovery:
+                                    recovery_link = _sanitize_supabase_invite_link(raw_recovery)
+                            else:
+                                logger.warning(
+                                    "Supabase recovery link generation returned "
+                                    f"HTTP {rec.status_code} for user {request.email} "
+                                    "— invite_link will be empty"
+                                )
+                        except HTTPException:
+                            # Sanitization failed (missing token or type) — degrade gracefully.
+                            logger.warning(
+                                f"Could not sanitize recovery link for re-attached "
+                                f"user {request.email} — invite_link will be empty"
+                            )
+                            recovery_link = ""
+                        except Exception as _exc:
+                            logger.warning(
+                                f"Failed to generate recovery link for re-attached user "
+                                f"{request.email} ({type(_exc).__name__}) "
+                                "— invite_link will be empty"
+                            )
+                            recovery_link = ""
 
                         logger.info(
                             f"User {request.email} re-attached to hospital by {current_user['email']}"
@@ -301,12 +463,16 @@ async def invite_user(
             )
 
         body = resp.json()
-        action_link = body.get("action_link") or ""
+        action_link_raw = body.get("action_link") or ""
         # generate_link nests the user object; older invite endpoints return id at root
         user_obj = body.get("user") or body
         user_id = user_obj.get("id")
         if not user_id:
             raise HTTPException(status_code=500, detail="Supabase não retornou ID do usuário")
+
+        # Sanitize: extract token/type from the Supabase URL and reconstruct as
+        # a clean frontend URL — prevents internal Supabase URLs from leaking.
+        invite_link = _sanitize_supabase_invite_link(action_link_raw)
 
         # Create profile using service client (bypasses RLS — manager cannot
         # insert a profile row for another user's id via anon/user JWT)
@@ -356,13 +522,14 @@ async def invite_user(
             "status": "invited",
             "user_id": user_id,
             "email": request.email,
-            "invite_link": action_link,
+            "invite_link": invite_link,
         }
 
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error inviting user: {e}")
+        # Log only type to avoid exposing tokens or sensitive URLs in logs.
+        logger.error(f"Unexpected error inviting user {request.email}: {type(e).__name__}")
         raise HTTPException(status_code=500, detail="Error inviting user")
 
 

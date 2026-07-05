@@ -11,7 +11,8 @@
 import { useEffect, useRef } from 'react';
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
 import { useToast } from '@/components/Toast';
-import { ShiftSwapRequest } from '@/types';
+import { normalizeShiftSwapRequest } from '@/lib/api/shift_swap';
+import { ShiftSwapRequest, ShiftSwapRequestApi } from '@/types';
 
 interface UseShiftSwapRealtimeOptions {
     hospitalId: string | undefined;
@@ -44,11 +45,11 @@ export function useShiftSwapRealtime({
                     filter: `hospital_id=eq.${hospitalId}`,
                 },
                 (payload) => {
-                    const record = payload.new as ShiftSwapRequest;
+                    const record = normalizeShiftSwapRequest(payload.new as ShiftSwapRequestApi);
                     showToastRef.current(
                         'info',
                         'Nova solicitação de troca de plantão',
-                        `Médico solicitou troca para ${record.slot_id ?? '—'}.`,
+                        `Médico solicitou troca para ${record.slotId}.`,
                     );
                 },
             )
@@ -61,7 +62,7 @@ export function useShiftSwapRealtime({
                     filter: `hospital_id=eq.${hospitalId}`,
                 },
                 (payload) => {
-                    const updated = payload.new as ShiftSwapRequest;
+                    const updated = normalizeShiftSwapRequest(payload.new as ShiftSwapRequestApi);
 
                     // Notify consumers so they can remove/update the row without F5
                     onStatusChangeRef.current?.(updated);

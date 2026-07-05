@@ -1,11 +1,11 @@
-'use client';
+﻿'use client';
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
   LayoutDashboard, BookOpen, Calendar, HelpCircle,
   Settings, MessageSquare, ArrowLeftRight,
-  Activity, Rss, Users, Stethoscope
+  Users, Stethoscope, Gauge, ClipboardList
 } from 'lucide-react';
 import { useAuth } from '@/lib/hooks/useAuth';
 
@@ -21,19 +21,18 @@ export function Sidebar() {
     { name: 'Escala Cirúrgica', href: '/shifts', icon: Calendar },
     { name: 'Troca de Plantão', href: '/shifts/swap', icon: ArrowLeftRight },
     { name: 'Minhas Dúvidas', href: '/doubts', icon: HelpCircle },
-    { name: 'Decisão CDSS', href: '/cdss', icon: Stethoscope },
   ];
 
   const managerNav = [
     { name: 'Centro de Controle', href: '/manager/dashboard', icon: LayoutDashboard },
-    { name: 'Gestão de Trilhas', href: '/manager/tracks', icon: Settings },
-    { name: 'Painel de Dúvidas', href: '/manager/doubts', icon: MessageSquare },
+    { name: 'Cockpit Gerencial', href: '/manager/cockpit', icon: Gauge },
+    { name: 'Intervenções Educacionais', href: '/manager/interventions', icon: ClipboardList },
+    { name: 'Painel de Escala IA', href: '/manager/rostering', icon: ArrowLeftRight },
     { name: 'Escala Operacional', href: '/manager/schedule', icon: Calendar },
     { name: 'Trocas de Plantão', href: '/manager/shift-swaps', icon: ArrowLeftRight },
-    { name: 'Rostering IA', href: '/manager/rostering', icon: ArrowLeftRight },
-    { name: 'Saúde Ocupacional', href: '/manager/occupational', icon: Activity },
-    { name: 'Monitor Clínico', href: '/manager/watcher', icon: Rss },
-    { name: 'Usuários', href: '/manager/users', icon: Users },
+    { name: 'Trilhas', href: '/manager/tracks', icon: Settings },
+    { name: 'Equipe Hospitalar', href: '/manager/users', icon: Users },
+    { name: 'Central de Dúvidas', href: '/manager/doubts', icon: MessageSquare },
   ];
 
   const navItems = isManager ? managerNav : doctorNav;

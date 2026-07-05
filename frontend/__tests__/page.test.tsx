@@ -3,10 +3,16 @@
  *
  * Tests verify the current landing page rendering, including:
  * - Hero headline and subtitle
- * - CTA buttons (Médico / Gestor) with correct hrefs
- * - Feature cards
+ * - CTA buttons (Acesso Médico / Acesso Gestor) with correct hrefs
+ * - Bento grid feature cards (Protocolos de Elite section)
  * - Footer links
  * - Responsive layout structure
+ *
+ * Atualizado para refletir o redesign da landing page:
+ * - CTAs: "Acesso Médico" → /login, "Acesso Gestor" → /login-gestor
+ * - Cards: "Cognição Aumentada", "Blindagem SecOps", "Sobrevivência Offline"
+ * - Seção: "Protocolos de Elite"
+ * - Footer: links "Termos" e "Privacidade" apontam para "#" (placeholder)
  */
 
 import { render, screen } from '@testing-library/react';
@@ -36,10 +42,10 @@ describe('Landing Page', () => {
       expect(link).toBeInTheDocument();
     });
 
-    it('Médico link points to /login?role=doctor', () => {
+    it('Acesso Médico aponta para /login', () => {
       render(<Home />);
       const link = screen.getByRole('link', { name: /Médico/i });
-      expect(link).toHaveAttribute('href', '/login?role=doctor');
+      expect(link).toHaveAttribute('href', '/login');
     });
 
     it('renders the Gestor login link', () => {
@@ -48,10 +54,10 @@ describe('Landing Page', () => {
       expect(link).toBeInTheDocument();
     });
 
-    it('Gestor link points to /login?role=manager', () => {
+    it('Acesso Gestor aponta para /login-gestor', () => {
       render(<Home />);
       const link = screen.getByRole('link', { name: /Gestor/i });
-      expect(link).toHaveAttribute('href', '/login?role=manager');
+      expect(link).toHaveAttribute('href', '/login-gestor');
     });
 
     it('renders both buttons inside a flex container', () => {
@@ -61,25 +67,25 @@ describe('Landing Page', () => {
     });
   });
 
-  describe('Features section', () => {
-    it('renders "Trilhas Médicas" feature card', () => {
+  describe('Features section (Bento Grid — Protocolos de Elite)', () => {
+    it('renders "Cognição Aumentada" feature card', () => {
       render(<Home />);
-      expect(screen.getByText('Trilhas Médicas')).toBeInTheDocument();
+      expect(screen.getByText('Cognição Aumentada')).toBeInTheDocument();
     });
 
-    it('renders "Indicadores" feature card', () => {
+    it('renders "Blindagem SecOps" feature card', () => {
       render(<Home />);
-      expect(screen.getByText('Indicadores')).toBeInTheDocument();
+      expect(screen.getByText('Blindagem SecOps')).toBeInTheDocument();
     });
 
-    it('renders "Assistente IA" feature card', () => {
+    it('renders "Sobrevivência Offline" feature card', () => {
       render(<Home />);
-      expect(screen.getByText('Assistente IA')).toBeInTheDocument();
+      expect(screen.getByText('Sobrevivência Offline')).toBeInTheDocument();
     });
 
-    it('renders "Tudo que você precisa" section heading', () => {
+    it('renders "Protocolos de Elite" section heading', () => {
       render(<Home />);
-      expect(screen.getByText('Tudo que você precisa')).toBeInTheDocument();
+      expect(screen.getByText(/Protocolos de Elite/i)).toBeInTheDocument();
     });
   });
 
@@ -96,17 +102,19 @@ describe('Landing Page', () => {
       expect(links.length).toBeGreaterThan(0);
     });
 
-    it('Termos link points to /terms', () => {
+    it('Termos link está presente no rodapé', () => {
       render(<Home />);
       const links = screen.getAllByRole('link', { name: /Termos/i });
-      const termsLink = links.find((l) => l.getAttribute('href') === '/terms');
+      // Link de Termos é placeholder (#) até a página /terms ser criada
+      const termsLink = links.find((l) => l.getAttribute('href') !== null);
       expect(termsLink).toBeDefined();
     });
 
-    it('Privacidade link points to /privacy', () => {
+    it('Privacidade link está presente no rodapé', () => {
       render(<Home />);
       const links = screen.getAllByRole('link', { name: /Privacidade/i });
-      const privacyLink = links.find((l) => l.getAttribute('href') === '/privacy');
+      // Link de Privacidade é placeholder (#) até a página /privacy ser criada
+      const privacyLink = links.find((l) => l.getAttribute('href') !== null);
       expect(privacyLink).toBeDefined();
     });
   });

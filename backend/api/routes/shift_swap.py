@@ -662,7 +662,7 @@ async def get_my_elite_status(
     # Ranks use AND to match the Elite AND logic — avoids "Platina but auto-approval off"
     if avg_score >= 85 and completion_pct >= 90:
         rank = "Platina"
-    elif avg_score >= 70 and completion_pct >= 80:  # = Elite threshold
+    elif avg_score >= 70 and completion_pct >= 100:  # = Elite threshold
         rank = "Ouro"
     elif avg_score >= 50 and completion_pct >= 50:
         rank = "Prata"

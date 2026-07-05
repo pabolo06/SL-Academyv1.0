@@ -36,8 +36,30 @@ const HARD_BLOCK_CODES = new Set([
   'SLOT_NOT_FOUND',
 ]);
 
+const SHIFT_LABELS: Record<string, string> = {
+  morning: 'Manhã',
+  afternoon: 'Tarde',
+  night: 'Noite',
+};
+
 function shortId(id: string) {
   return `Médico ...${id.slice(-6)}`;
+}
+
+function getPersonLabel(name: string | null | undefined, id: string) {
+  return name?.trim() || shortId(id);
+}
+
+function formatSlot(req: ShiftSwapRequest) {
+  const date = req.slotDate
+    ? new Date(`${req.slotDate}T00:00:00`).toLocaleDateString('pt-BR')
+    : null;
+  const shift = req.slotShift ? SHIFT_LABELS[req.slotShift] ?? req.slotShift : null;
+
+  if (date && shift) return `${date} · ${shift}`;
+  if (date) return date;
+  if (shift) return shift;
+  return `Plantão ...${req.slotId.slice(-8)}`;
 }
 
 interface RejectState {
@@ -57,6 +79,7 @@ export default function ManagerShiftSwapsPage() {
   const [rejectingId, setRejectingId] = useState<string | null>(null);
   const [rejectState, setRejectState] = useState<RejectState | null>(null);
   const [constraintsMap, setConstraintsMap] = useState<Record<string, SwapConstraintWarning[]>>({});
+  const [constraintsUnavailable, setConstraintsUnavailable] = useState(false);
 
   useShiftSwapRealtime({ hospitalId: user?.hospital_id, enabled: true });
 
@@ -67,6 +90,8 @@ export default function ManagerShiftSwapsPage() {
     try {
       const data = await shiftSwapApi.getPending();
       setRequests(data);
+      setConstraintsMap({});
+      setConstraintsUnavailable(false);
       if (data.length > 0) {
         // Constraint badges are best-effort — failure must not block the main list.
         // The backend re-validates on approve, so an infra error here is non-fatal.
@@ -74,11 +99,11 @@ export default function ManagerShiftSwapsPage() {
           const results = await shiftSwapApi.batchConstraints(data.map((r) => r.id));
           const map: Record<string, SwapConstraintWarning[]> = {};
           for (const [id, result] of Object.entries(results)) {
-            map[id] = (result as { warnings: SwapConstraintWarning[] }).warnings ?? [];
+            map[id] = result.warnings ?? [];
           }
           setConstraintsMap(map);
         } catch {
-          // Silently ignore — badges simply won't show; approval still works
+          setConstraintsUnavailable(true);
         }
       }
     } catch (e: unknown) {
@@ -236,7 +261,14 @@ export default function ManagerShiftSwapsPage() {
                 className="bg-white dark:bg-[#0d1c32] rounded-[2rem] md:rounded-[2.5rem] p-6 md:p-8 shadow-[0_20px_40px_-15px_rgba(4,19,41,0.04)] dark:shadow-none border border-transparent dark:border-white/5 flex flex-col gap-5"
               >
                 {/* Constraint violations */}
-                {constraintsMap[req.id] && constraintsMap[req.id].length > 0 && (
+                {constraintsUnavailable ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    <span className="inline-flex items-center gap-1 text-[10px] px-2 py-1 rounded-full font-black uppercase tracking-widest bg-white/5 text-[#76849f] dark:text-slate-400 border border-white/10">
+                      <AlertTriangle size={9} />
+                      Avaliação de regras indisponível
+                    </span>
+                  </div>
+                ) : constraintsMap[req.id] && constraintsMap[req.id].length > 0 ? (
                   <div className="flex flex-wrap gap-1.5">
                     {constraintsMap[req.id].map((w) => (
                       <span
@@ -252,7 +284,7 @@ export default function ManagerShiftSwapsPage() {
                       </span>
                     ))}
                   </div>
-                )}
+                ) : null}
                 {/* Status badge */}
                 <div className="flex items-center justify-between">
                   <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400 text-[11px] font-black uppercase tracking-widest rounded-full">
@@ -260,7 +292,7 @@ export default function ManagerShiftSwapsPage() {
                     Pendente
                   </span>
                   <span className="text-[11px] font-bold text-[#76849f] dark:text-slate-400">
-                    {new Date(req.created_at).toLocaleDateString('pt-BR')}
+                    {new Date(req.createdAt).toLocaleDateString('pt-BR')}
                   </span>
                 </div>
 
@@ -270,21 +302,27 @@ export default function ManagerShiftSwapsPage() {
                     <User size={14} className="text-[#E9C349] flex-shrink-0" />
                     <div className="min-w-0">
                       <p className="text-[10px] font-bold text-[#76849f] dark:text-slate-400 uppercase tracking-widest">Solicitante</p>
-                      <p className="text-sm font-black text-[#041329] dark:text-white font-mono truncate">{shortId(req.requester_id)}</p>
+                      <p className="text-sm font-black text-[#041329] dark:text-white truncate">
+                        {getPersonLabel(req.requesterName, req.requesterId)}
+                      </p>
                     </div>
                   </div>
                   <div className="flex items-center gap-3">
                     <User size={14} className="text-[#00dce5] flex-shrink-0" />
                     <div className="min-w-0">
                       <p className="text-[10px] font-bold text-[#76849f] dark:text-slate-400 uppercase tracking-widest">Médico alvo</p>
-                      <p className="text-sm font-black text-[#041329] dark:text-white font-mono truncate">{shortId(req.target_id)}</p>
+                      <p className="text-sm font-black text-[#041329] dark:text-white truncate">
+                        {getPersonLabel(req.targetName, req.targetId)}
+                      </p>
                     </div>
                   </div>
                   <div className="flex items-center gap-3">
                     <Calendar size={14} className="text-[#76849f] flex-shrink-0" />
                     <div className="min-w-0">
                       <p className="text-[10px] font-bold text-[#76849f] dark:text-slate-400 uppercase tracking-widest">Plantão</p>
-                      <p className="text-xs font-black text-[#041329] dark:text-white font-mono truncate">...{req.slot_id.slice(-8)}</p>
+                      <p className="text-xs font-black text-[#041329] dark:text-white truncate">
+                        {formatSlot(req)}
+                      </p>
                     </div>
                   </div>
                   {req.reason && (

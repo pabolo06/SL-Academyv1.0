@@ -25,6 +25,7 @@ class AuditLogger:
         "INDICATOR_IMPORT": "Indicator - Import",
         "CROSS_HOSPITAL_ACCESS": "Security - Cross-Hospital Access Attempt",
         "ACCOUNT_DELETION": "Account - Permanent Deletion (GDPR)",
+        "DOUBT_CRITICALITY_REVIEW": "Doubt - Criticality Review",
     }
 
     @staticmethod

@@ -1,0 +1,1079 @@
+{
+  "project": {
+    "id": "bce9036955e78ccc7bede0b15c0bd22e",
+    "name": "Gestor - Painel operacional e funcionalidades gerenciais",
+    "description": "Implementar uma feature unificada para o painel do gestor no projeto Oslo/SL Academy. Escopo consolidado: reorganização de UX/frontend das telas do gestor, fila operacional acionável no dashboard, risco educacional por equipe, vínculo médico-equipe na área de equipe hospitalar, central de dúvidas com SLA/criticidade/recorrência, trilhas com indicadores de pré/pós, atrasos e impacto esperado, dossiê gerencial individual por médico/equipe, intervenções educacionais registráveis e acompanháveis, escala conectada com educação, quick wins de UI/copy/encoding/empty states, e IA apenas para gestor/admin apoiando resumo de dúvidas, sugestão de conteúdos, padrões de falha, intervenções educacionais e trilhas por gaps. Restrição crítica: a IA não deve auxiliar médicos durante simulações, decisões clínicas ou condutas. O repositório já existe e a feature deve respeitar a arquitetura atual, evitando conflitos com funcionalidades existentes.",
+    "path": "C:\\Users\\pablo\\dev\\Oslo",
+    "stack": [],
+    "config": {
+      "max_rounds_per_sprint": 3,
+      "use_playwright": false,
+      "evaluator_agent_id": "harness-evaluator",
+      "planner_agent_id": "harness-planner"
+    }
+  },
+  "sprints": [
+    {
+      "id": "sprint-001",
+      "index": 0,
+      "name": "Fundação de Banco Gerencial",
+      "description": "Criar a base persistente multi-tenant para equipes hospitalares, vínculos médico-equipe, intervenções educacionais e campos gerenciais de dúvidas, com RLS, índices e triggers exigidos pela SPEC.",
+      "coder_agent_id": "postgres-pro",
+      "stack": [
+        "PostgreSQL",
+        "Supabase",
+        "RLS"
+      ],
+      "features": [
+        {
+          "id": "feat-001",
+          "name": "Tabelas de equipes e vínculos",
+          "description": "Adicionar as tabelas `hospital_teams` e `doctor_team_assignments` conforme a SPEC, sem criar coluna de equipe em `profiles`.",
+          "acceptance_criteria": [
+            "Existe migration em `supabase/` criando `hospital_teams` com todos os campos, constraints, índices e unicidade case-insensitive por hospital descritos na SPEC.",
+            "Existe migration em `supabase/` criando `doctor_team_assignments` com histórico por `ended_at`, vínculo primário único ativo por médico/hospital e índices descritos na SPEC.",
+            "A migration não adiciona `team_id` ou outro campo de equipe na tabela `profiles`."
+          ]
+        },
+        {
+          "id": "feat-002",
+          "name": "Tabela de intervenções educacionais",
+          "description": "Adicionar a tabela `educational_interventions` com status persistidos, relacionamentos opcionais e estado de atraso derivado fora do banco.",
+          "acceptance_criteria": [
+            "Existe migration criando `educational_interventions` com todos os campos, constraints, FKs, índices e `deleted_at` descritos na SPEC.",
+            "A constraint de status permite somente `open`, `in_progress`, `completed` e `cancelled`.",
+            "Não existe coluna persistida para `Atrasada` ou `is_overdue` em `educational_interventions`."
+          ]
+        },
+        {
+          "id": "feat-003",
+          "name": "Campos gerenciais de dúvidas",
+          "description": "Evoluir a tabela `doubts` com criticidade, origem da criticidade, revisores e tema, preservando os status legados.",
+          "acceptance_criteria": [
+            "Existe migration adicionando `criticality`, `criticality_source`, `criticality_reviewed_by`, `criticality_reviewed_at`, `theme`, `theme_reviewed_by` e `theme_reviewed_at` em `doubts`.",
+            "A constraint de `criticality` permite somente `Critica`, `Alta`, `Media` e `Baixa` quando o campo não for nulo.",
+            "A migration não adiciona `team_id`, `track_id`, `due_date` ou `operational_status` em `doubts`."
+          ]
+        },
+        {
+          "id": "feat-004",
+          "name": "RLS e triggers gerenciais",
+          "description": "Ativar políticas de isolamento por hospital e triggers de atualização temporal para as novas tabelas.",
+          "acceptance_criteria": [
+            "As tabelas `hospital_teams`, `doctor_team_assignments` e `educational_interventions` têm RLS habilitado com SELECT por `public.user_hospital_id()` e mutações restritas a `public.is_manager()` do mesmo hospital.",
+            "A revisão gerencial dos novos campos de `doubts` só é permitida para manager do mesmo hospital derivado por `lessons.track_id -> tracks.hospital_id`.",
+            "Existem triggers que atualizam `updated_at` em `hospital_teams` e `educational_interventions` antes de UPDATE.",
+            "As migrations são aplicáveis por Supabase CLI sem depender de execução manual no banco."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "supabase/",
+          "backend/core/database.py",
+          "backend/services/audit_logger.py",
+          "backend/services/idempotency_service.py"
+        ],
+        "key_interfaces": [
+          "public.user_hospital_id()",
+          "public.is_manager()",
+          "audit_logs_immutable",
+          "idempotency_logs"
+        ],
+        "architecture_notes": "Seguir o padrão existente de migrations Supabase. A feature é multi-tenant: `hospital_id` sempre vem do usuário/sessão e RLS é a última linha de defesa. Não criar seeds de equipes."
+      },
+      "dependencies": [],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    },
+    {
+      "id": "sprint-002",
+      "index": 1,
+      "name": "Backend de Equipes e Vínculos",
+      "description": "Implementar modelos, serviços e endpoints gerenciais para equipes hospitalares, vínculo principal de médico e evolução da listagem administrativa de usuários.",
+      "coder_agent_id": "backend-developer",
+      "stack": [
+        "FastAPI",
+        "Python 3.11",
+        "Pydantic v2",
+        "Supabase"
+      ],
+      "features": [
+        {
+          "id": "feat-005",
+          "name": "Contratos Pydantic de equipes",
+          "description": "Criar os schemas backend para equipes hospitalares e vínculo principal de médico.",
+          "acceptance_criteria": [
+            "`backend/models/teams.py` existe e define schemas para criação, atualização, resposta de equipe, listagem com `active_doctors_count` e resposta de vínculo.",
+            "Os schemas usam Pydantic v2 com `model_validate`, `model_dump` e `ConfigDict(from_attributes=True)` quando aplicável.",
+            "Nenhum schema de criação ou atualização aceita `hospital_id` vindo do corpo para equipes ou vínculos."
+          ]
+        },
+        {
+          "id": "feat-006",
+          "name": "CRUD gerencial de equipes",
+          "description": "Disponibilizar endpoints para listar, criar, editar, ativar, inativar e reativar equipes do hospital do manager logado.",
+          "acceptance_criteria": [
+            "`GET /api/manager/teams` retorna equipes do hospital do usuário com filtros `is_active`, `include_inactive` e `search`, incluindo `active_doctors_count`.",
+            "`POST /api/manager/teams` cria equipe com `hospital_id` derivado da sessão e retorna 201 com o contrato da SPEC.",
+            "`PATCH /api/manager/teams/{team_id}` altera nome e/ou `is_active` somente para equipe do mesmo hospital.",
+            "Nome duplicado por hospital retorna 409 e equipe inexistente ou de outro hospital retorna 404 ou 403 sem vazar dados."
+          ]
+        },
+        {
+          "id": "feat-007",
+          "name": "Vínculo principal médico-equipe",
+          "description": "Permitir vincular, trocar e remover a equipe principal de um médico preservando histórico.",
+          "acceptance_criteria": [
+            "`POST /api/manager/teams/{team_id}/doctors/{doctor_id}` encerra vínculo ativo anterior do médico e cria novo vínculo primário ativo.",
+            "`DELETE /api/manager/teams/{team_id}/doctors/{doctor_id}` preenche `ended_at` do vínculo ativo sem apagar histórico.",
+            "Os endpoints validam que equipe e médico pertencem ao mesmo hospital e que o usuário alvo tem `role = 'doctor'` e `deleted_at IS NULL`.",
+            "Os endpoints de mutação aceitam `Idempotency-Key` e registram auditoria com ator, hospital, recurso e valores relevantes."
+          ]
+        },
+        {
+          "id": "feat-008",
+          "name": "Usuários administrativos com equipe",
+          "description": "Evoluir o contrato existente de `/api/admin/users` para retornar e filtrar por equipe principal.",
+          "acceptance_criteria": [
+            "`GET /api/admin/users` aceita `team_id` como query param sem quebrar os filtros existentes.",
+            "Cada usuário médico listado inclui `primary_team` quando houver vínculo ativo e `primary_team` ausente ou nulo quando não houver vínculo.",
+            "O filtro `team_id` retorna somente médicos com vínculo ativo naquela equipe do mesmo hospital.",
+            "Usuários de outro hospital nunca aparecem na listagem nem por filtro direto de `team_id`."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/api/routes/manager.py",
+          "backend/api/routes/admin.py",
+          "backend/models/",
+          "backend/services/",
+          "backend/middleware/auth.py",
+          "backend/middleware/error_handler.py",
+          "backend/core/database.py",
+          "backend/services/audit_logger.py",
+          "backend/services/idempotency_service.py",
+          "SPEC_PROGRESS.md"
+        ],
+        "key_interfaces": [
+          "get_current_user",
+          "require_role(\"manager\")",
+          "current_user[\"hospital_id\"]",
+          "current_user[\"id\"]",
+          "HospitalTeam",
+          "DoctorTeamAssignment"
+        ],
+        "architecture_notes": "Depende da Sprint 1. Ler `SPEC_PROGRESS.md` para confirmar nomes reais de migrations e qualquer ajuste feito. Todas as rotas novas exigem manager e nunca aceitam `hospital_id` do corpo."
+      },
+      "dependencies": [
+        "sprint-001"
+      ],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    },
+    {
+      "id": "sprint-003",
+      "index": 2,
+      "name": "Backend de Dúvidas Gerenciais",
+      "description": "Implementar a central gerencial de dúvidas com SLA derivado por criticidade, recorrência, agrupamentos e revisão auditável de criticidade/tema.",
+      "coder_agent_id": "backend-developer",
+      "stack": [
+        "FastAPI",
+        "Python 3.11",
+        "Pydantic v2",
+        "Supabase"
+      ],
+      "features": [
+        {
+          "id": "feat-009",
+          "name": "Contratos gerenciais de dúvidas",
+          "description": "Criar ou evoluir schemas para dúvidas gerenciais, status operacional, SLA, criticidade e agrupamentos.",
+          "acceptance_criteria": [
+            "`backend/models/doubts.py` contém tipos/contratos para `Criticality`, `OperationalStatus`, item de dúvida gerencial e grupos `team`, `track` e `theme`.",
+            "Os contratos preservam `status` legado somente como `pending` ou `answered`.",
+            "Os contratos expõem `sla_due_at`, `is_sla_breached` e `is_recurring` como campos derivados."
+          ]
+        },
+        {
+          "id": "feat-010",
+          "name": "Lista gerencial de dúvidas",
+          "description": "Disponibilizar `GET /api/doubts/manager` com filtros gerenciais e agregações.",
+          "acceptance_criteria": [
+            "`GET /api/doubts/manager` aceita filtros `status`, `track_id`, `lesson_id`, `team_id`, `criticality`, `operational_status`, `theme` e `search`.",
+            "Cada item retornado inclui médico, equipe principal quando houver, aula, trilha, criticidade, tema, SLA derivado, status operacional derivado e recorrência.",
+            "A resposta inclui `groups` por equipe, trilha e tema com `count`, `critical_count` e `sla_breached_count`.",
+            "A consulta filtra por hospital do manager e não faz uma query por dúvida, médico, equipe ou trilha."
+          ]
+        },
+        {
+          "id": "feat-011",
+          "name": "SLA e recorrência derivados",
+          "description": "Implementar a regra operacional de SLA variável por criticidade e identificação de dúvidas recorrentes.",
+          "acceptance_criteria": [
+            "Criticidade nula é tratada como `Media` para cálculo de SLA.",
+            "`Critica` vence em 24 horas, `Alta` em 48 horas, `Media` em 72 horas e `Baixa` em 7 dias a partir de `created_at`.",
+            "Dúvida pendente com `sla_due_at` anterior ao momento atual retorna `operational_status = \"SLA estourado\"` e `is_sla_breached = true`.",
+            "Dúvida identificada como recorrente retorna `operational_status = \"Recorrente\"` quando o filtro ou a regra de agrupamento indicar recorrência, sem persistir esse status no banco."
+          ]
+        },
+        {
+          "id": "feat-012",
+          "name": "Revisão de criticidade e tema",
+          "description": "Permitir ao manager revisar criticidade e tema de dúvida do mesmo hospital.",
+          "acceptance_criteria": [
+            "`PATCH /api/doubts/{doubt_id}/criticality` aceita `criticality` obrigatório e `theme` opcional.",
+            "A mutação define `criticality_source = \"manager\"`, `criticality_reviewed_by`, `criticality_reviewed_at` e, quando tema for enviado, `theme_reviewed_by` e `theme_reviewed_at`.",
+            "A mutação não altera `text`, `answer`, `status`, `profile_id` ou `lesson_id`.",
+            "A mutação aceita `Idempotency-Key`, registra auditoria e invalida caches gerenciais relacionados quando o projeto já possuir cache."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/api/routes/doubts.py",
+          "backend/models/doubts.py",
+          "backend/services/",
+          "backend/middleware/auth.py",
+          "backend/core/cache.py",
+          "backend/services/audit_logger.py",
+          "backend/services/idempotency_service.py",
+          "SPEC_PROGRESS.md"
+        ],
+        "key_interfaces": [
+          "DoubtStatus",
+          "Criticality",
+          "OperationalStatus",
+          "require_role(\"manager\")",
+          "lessons.track_id",
+          "tracks.hospital_id",
+          "doctor_team_assignments"
+        ],
+        "architecture_notes": "Depende das Sprints 1 e 2. Derivar hospital da dúvida por `doubts.lesson_id -> lessons.track_id -> tracks.hospital_id`. Não persistir `operational_status`, `sla_due_at` ou recorrência em `doubts`."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002"
+      ],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    },
+    {
+      "id": "sprint-004",
+      "index": 3,
+      "name": "Backend de Intervenções Educacionais",
+      "description": "Implementar contratos, serviços e endpoints para criação, listagem e acompanhamento de intervenções educacionais gerenciais.",
+      "coder_agent_id": "backend-developer",
+      "stack": [
+        "FastAPI",
+        "Python 3.11",
+        "Pydantic v2",
+        "Supabase"
+      ],
+      "features": [
+        {
+          "id": "feat-013",
+          "name": "Contratos de intervenções",
+          "description": "Criar schemas Pydantic para filtros, criação, atualização e resposta de intervenções.",
+          "acceptance_criteria": [
+            "`backend/models/educational_interventions.py` existe com tipos para status, payload de criação, payload de atualização, filtros e resposta.",
+            "A resposta inclui `is_overdue` como derivado por `due_date < current_date` e status `open` ou `in_progress`.",
+            "Os schemas não permitem status persistido `Atrasada`."
+          ]
+        },
+        {
+          "id": "feat-014",
+          "name": "Listagem de intervenções",
+          "description": "Disponibilizar listagem filtrável de intervenções do hospital.",
+          "acceptance_criteria": [
+            "`GET /api/manager/interventions` aceita filtros `team_id`, `doctor_id`, `track_id`, `doubt_id`, `status` e `is_overdue`.",
+            "Cada item inclui nomes de equipe e médico quando disponíveis, IDs de origem, status, responsável, prazo, resultado, `is_overdue`, `created_at` e `updated_at`.",
+            "A listagem retorna somente intervenções com `deleted_at IS NULL` e `hospital_id` igual ao hospital do manager.",
+            "O filtro `is_overdue=true` retorna apenas intervenções abertas ou em andamento com prazo vencido."
+          ]
+        },
+        {
+          "id": "feat-015",
+          "name": "Criação idempotente de intervenção",
+          "description": "Permitir criar intervenção educacional a partir de cockpit, dossiês, dúvida, trilha ou sugestão de IA.",
+          "acceptance_criteria": [
+            "`POST /api/manager/interventions` exige `Idempotency-Key` e retorna 201 na primeira criação.",
+            "A criação exige `team_id` e usa `hospital_id` da sessão, nunca do corpo.",
+            "Quando `doctor_id`, `track_id`, `doubt_id` ou `responsible_id` forem enviados, todos são validados como pertencentes ao mesmo hospital da equipe.",
+            "Reexecução com a mesma chave idempotente e endpoint retorna a mesma resposta sem criar intervenção duplicada."
+          ]
+        },
+        {
+          "id": "feat-016",
+          "name": "Atualização e fechamento de intervenção",
+          "description": "Permitir editar campos permitidos, transicionar status e registrar resultado.",
+          "acceptance_criteria": [
+            "`PATCH /api/manager/interventions/{intervention_id}` permite alterar somente `title`, `description`, `status`, `responsible_id`, `due_date` e `result_note`.",
+            "Status aceitos são somente `open`, `in_progress`, `completed` e `cancelled`.",
+            "Ao concluir com `status = \"completed\"`, a resposta inclui `result_note` quando enviado.",
+            "Atualizações aceitam `Idempotency-Key`, registram auditoria e não permitem modificar intervenção de outro hospital."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/api/routes/manager.py",
+          "backend/models/educational_interventions.py",
+          "backend/services/",
+          "backend/middleware/auth.py",
+          "backend/services/audit_logger.py",
+          "backend/services/idempotency_service.py",
+          "SPEC_PROGRESS.md"
+        ],
+        "key_interfaces": [
+          "EducationalIntervention",
+          "InterventionStatus",
+          "hospital_teams",
+          "doctor_team_assignments",
+          "tracks",
+          "doubts",
+          "require_role(\"manager\")"
+        ],
+        "architecture_notes": "Depende das Sprints 1, 2 e 3. Intervenção é sempre gerencial, não envia mensagem ao médico e não altera escala, dúvida ou trilha. `Atrasada` é label derivado no backend/frontend."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003"
+      ],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    },
+    {
+      "id": "sprint-005",
+      "index": 4,
+      "name": "Backend de Risco, Cockpit, Dossiês e Trilhas",
+      "description": "Implementar agregações gerenciais por equipe, dossiês de equipe e médico, indicadores de trilhas e sinais de escala conectados à educação.",
+      "coder_agent_id": "backend-developer",
+      "stack": [
+        "FastAPI",
+        "Python 3.11",
+        "Pydantic v2",
+        "Supabase"
+      ],
+      "features": [
+        {
+          "id": "feat-017",
+          "name": "Contratos gerenciais de risco e dossiês",
+          "description": "Criar modelos Pydantic para cockpit, fatores de risco, evidências, dossiês e indicadores de trilha.",
+          "acceptance_criteria": [
+            "`backend/models/manager.py` existe com contratos para cockpit, filtros, risco, fatores, evidências, dossiê de equipe, dossiê de médico e indicadores de trilha.",
+            "Os níveis de risco aceitos são somente `Alto`, `Medio` e `Baixo`.",
+            "Os fatores de risco aceitos incluem `doubt`, `track`, `test`, `engagement`, `inactivity`, `schedule` e `intervention`."
+          ]
+        },
+        {
+          "id": "feat-018",
+          "name": "Cockpit operacional por equipe",
+          "description": "Disponibilizar `GET /api/manager/cockpit` com fila operacional, filtros, risco explicável, contadores e ações.",
+          "acceptance_criteria": [
+            "`GET /api/manager/cockpit` aceita filtros `risk_level`, `team_id`, `track_id`, `doubt_status` e `has_schedule_exposure`.",
+            "Cada item inclui equipe, `risk_level`, `risk_factors`, `counters`, `actions` e `partial_data` conforme contrato da SPEC.",
+            "A resposta inclui `filters`, `available_filters.teams` e `generated_at`.",
+            "Para até 50 equipes, 500 médicos, 100 trilhas e 10.000 dúvidas recentes, o serviço usa consultas em lote e não executa uma query por equipe, médico, trilha ou dúvida."
+          ]
+        },
+        {
+          "id": "feat-019",
+          "name": "Dossiês gerenciais",
+          "description": "Disponibilizar dossiê completo de equipe e dossiê individual de médico.",
+          "acceptance_criteria": [
+            "`GET /api/manager/teams/{team_id}/dossier` retorna equipe, risco, médicos, trilhas críticas, dúvidas críticas, intervenções e sinais de escala.",
+            "`GET /api/manager/doctors/{doctor_id}/dossier` retorna médico, equipe principal, fatores de risco, trilhas, dúvidas, engajamento, intervenções e sinais de escala.",
+            "Ambos os endpoints retornam 404 para recurso inexistente ou pertencente a outro hospital.",
+            "Os dossiês não incluem conduta clínica, diagnóstico, tratamento ou decisão de plantão."
+          ]
+        },
+        {
+          "id": "feat-020",
+          "name": "Indicadores gerenciais de trilhas",
+          "description": "Disponibilizar indicadores de trilha com conclusão, atrasos, testes, questões com erro e equipes/médicos em risco.",
+          "acceptance_criteria": [
+            "`GET /api/manager/tracks/indicators` aceita filtros `track_id` e `team_id`.",
+            "Cada item inclui `completion_rate`, `delayed_count`, `pre_test_avg`, `post_test_avg`, `top_wrong_questions`, `risk_teams` e `risk_doctors`.",
+            "O endpoint não substitui nem quebra o CRUD existente de trilhas.",
+            "Indicadores são calculados apenas com dados do hospital do manager."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/api/routes/manager.py",
+          "backend/api/routes/schedule.py",
+          "backend/api/routes/shift_swap.py",
+          "backend/models/manager.py",
+          "backend/services/manager_cockpit_service.py",
+          "backend/services/educational_risk_service.py",
+          "backend/services/dossier_service.py",
+          "backend/services/manager_doubt_service.py",
+          "SPEC_PROGRESS.md"
+        ],
+        "key_interfaces": [
+          "ManagerCockpitResponse",
+          "RiskFactor",
+          "RiskEvidence",
+          "TeamDossier",
+          "DoctorDossier",
+          "TrackManagementIndicator",
+          "schedule_slots",
+          "schedules.required_track_id",
+          "educational_interventions"
+        ],
+        "architecture_notes": "Depende das Sprints 1, 2, 3 e 4. Os serviços de agregação devem buscar coleções em lote por hospital e montar mapas em memória quando necessário. Falhas parciais devem aparecer como `partial_data` quando a página puder continuar."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003",
+        "sprint-004"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-006",
+      "index": 5,
+      "name": "Backend de IA Gerencial Assíncrona",
+      "description": "Implementar endpoints e tarefas assíncronas de IA para sugestão revisável de intervenção e resumo gerencial de padrões, sem mutações automáticas.",
+      "coder_agent_id": "ai-engineer",
+      "stack": [
+        "FastAPI",
+        "Python 3.11",
+        "Celery",
+        "OpenAI",
+        "Groq"
+      ],
+      "features": [
+        {
+          "id": "feat-021",
+          "name": "Contratos de IA gerencial",
+          "description": "Criar os payloads e respostas para solicitação de sugestão de intervenção, resumo de padrões e polling de tarefa.",
+          "acceptance_criteria": [
+            "Existem schemas para `source_type`, IDs opcionais, fatores de risco, resposta `task_id/status` e resultado de IA gerencial.",
+            "`source_type` aceita somente `cockpit`, `doubt`, `track`, `team_dossier` e `doctor_dossier` nas solicitações.",
+            "Resultado de sugestão de intervenção inclui `title`, `description`, `team_id`, `doctor_id` opcional, `due_date` opcional, `origin_type = \"ai_suggestion\"` e `factors_used`."
+          ]
+        },
+        {
+          "id": "feat-022",
+          "name": "Sugestão assíncrona de intervenção",
+          "description": "Disponibilizar endpoint para enfileirar rascunho revisável de intervenção gerencial.",
+          "acceptance_criteria": [
+            "`POST /api/ai/manager/intervention-suggestions` exige manager e retorna 202 com `task_id` e `status = \"queued\"`.",
+            "O endpoint valida que todos os IDs enviados pertencem ao hospital do manager antes de enfileirar.",
+            "A tarefa de IA não cria registro em `educational_interventions` nem altera dúvidas, trilhas, escalas ou usuários.",
+            "A saída não contém conduta clínica, diagnóstico, tratamento, decisão de plantão ou orientação para médicos em simulação."
+          ]
+        },
+        {
+          "id": "feat-023",
+          "name": "Resumo assíncrono de padrões",
+          "description": "Disponibilizar endpoint para resumo gerencial de dúvidas recorrentes e padrões educacionais.",
+          "acceptance_criteria": [
+            "`POST /api/ai/manager/pattern-summary` exige manager e retorna 202 com `task_id` e `status = \"queued\"`.",
+            "O endpoint aceita `team_id`, `track_id`, `theme`, `period_start` e `period_end` conforme SPEC.",
+            "A tarefa lê somente dúvidas, trilhas, equipes e indicadores do hospital do manager.",
+            "O resultado é texto operacional gerencial e não recomenda conduta clínica."
+          ]
+        },
+        {
+          "id": "feat-024",
+          "name": "Polling de tarefa de IA",
+          "description": "Evoluir polling existente para retornar resultados de IA gerencial.",
+          "acceptance_criteria": [
+            "`GET /api/ai/task/{task_id}` retorna `queued`, `running`, `completed` ou `failed` para tarefas gerenciais.",
+            "Manager só consegue consultar tarefa criada no mesmo hospital ou tarefa permitida pelo contrato existente.",
+            "Quando concluída, a tarefa de sugestão retorna rascunho revisável; quando resumo, retorna `summary`.",
+            "Falhas retornam `error` sem expor secrets, tokens ou payload sensível integral."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/api/routes/ai.py",
+          "backend/services/ai_service.py",
+          "backend/tasks/",
+          "backend/core/celery_app.py",
+          "backend/services/manager_cockpit_service.py",
+          "backend/services/dossier_service.py",
+          "SPEC_PROGRESS.md"
+        ],
+        "key_interfaces": [
+          "get_current_user",
+          "require_role(\"manager\")",
+          "manager_intervention_suggestion",
+          "manager_pattern_summary",
+          "GET /api/ai/task/{task_id}",
+          "OpenAI",
+          "Groq"
+        ],
+        "architecture_notes": "Depende das Sprints 1, 4 e 5. IA é somente apoio gerencial e sempre gera rascunho/resumo. Nenhuma tarefa de IA pode criar intervenção real ou alterar estado operacional."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-004",
+        "sprint-005"
+      ],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    },
+    {
+      "id": "sprint-007",
+      "index": 6,
+      "name": "Frontend Base Gerencial e Camada de API",
+      "description": "Criar contratos TypeScript, wrappers de API, hooks SWR e navegação gerencial necessários para as telas do cockpit.",
+      "coder_agent_id": "nextjs-developer",
+      "stack": [
+        "Next.js 14",
+        "React 18",
+        "TypeScript",
+        "SWR",
+        "Tailwind CSS"
+      ],
+      "features": [
+        {
+          "id": "feat-025",
+          "name": "Tipos TypeScript gerenciais",
+          "description": "Adicionar tipos compartilhados para risco, criticidade, dúvidas, equipes, dossiês, intervenções, indicadores e IA.",
+          "acceptance_criteria": [
+            "Existem tipos TypeScript para `RiskLevel`, `Criticality`, `DoubtStatus`, `OperationalStatus` e `InterventionStatus` com os literais da SPEC.",
+            "Existem interfaces para respostas de cockpit, equipes, vínculos, dossiês, dúvidas gerenciais, intervenções, indicadores de trilha e tarefas de IA.",
+            "Os tipos não incluem `hospital_id` em payloads frontend de criação de equipe, vínculo ou intervenção."
+          ]
+        },
+        {
+          "id": "feat-026",
+          "name": "Wrappers de API gerencial",
+          "description": "Adicionar funções de chamada para todos os endpoints gerenciais backend definidos nas sprints anteriores.",
+          "acceptance_criteria": [
+            "`frontend/lib/api/manager.ts`, `teams.ts` e `interventions.ts` existem ou foram evoluídos com as funções previstas na SPEC.",
+            "A API de dúvidas, hospital/admin e trilhas foi evoluída para expor funções gerenciais sem remover contratos existentes.",
+            "Mutações de vínculo, criticidade e intervenção enviam `Idempotency-Key`.",
+            "O client reaproveita o wrapper existente de sessão/cookies e mantém tratamento consistente de 401 e 403."
+          ]
+        },
+        {
+          "id": "feat-027",
+          "name": "Hooks SWR gerenciais",
+          "description": "Criar hooks para leituras e polling da área gerencial.",
+          "acceptance_criteria": [
+            "Existem hooks `useManagerCockpit`, `useTeams`, `useTeamDossier`, `useDoctorDossier`, `useInterventions`, `useManagerDoubts`, `useTrackIndicators` e `useAiTask`.",
+            "Hooks de cockpit, dúvidas pendentes/SLA e intervenções abertas usam janela de revalidação máxima de 60 segundos.",
+            "Mutações invalidam as chaves SWR relacionadas a cockpit, equipes, dossiês, dúvidas, trilhas e intervenções.",
+            "`useAiTask` faz polling até `completed` ou `failed`."
+          ]
+        },
+        {
+          "id": "feat-028",
+          "name": "Navegação gerencial",
+          "description": "Adicionar entrada do cockpit e rotas gerenciais preservando dashboard existente.",
+          "acceptance_criteria": [
+            "A navegação gerencial inclui `/manager/cockpit` como primeira entrada operacional sem remover `/manager/dashboard`.",
+            "As novas rotas usam `DashboardLayout` com `requiredRole=\"manager\"`.",
+            "Usuário sem papel manager continua bloqueado pelo fluxo existente de rota protegida.",
+            "Não há landing page ou hero page nas novas rotas gerenciais."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "frontend/lib/api/client.ts",
+          "frontend/lib/api/",
+          "frontend/types/",
+          "frontend/app/manager/",
+          "frontend/components/",
+          "frontend/components/layout/",
+          "SPEC_PROGRESS.md"
+        ],
+        "key_interfaces": [
+          "DashboardLayout",
+          "ProtectedRoute",
+          "useSWR",
+          "mutate",
+          "ManagerCockpitResponse",
+          "EducationalIntervention",
+          "ManagerDoubtsResponse"
+        ],
+        "architecture_notes": "Depende dos contratos backend das Sprints 2, 3, 4, 5 e 6. Manter cookies de sessão automaticamente; frontend nunca envia `hospital_id` para mutações gerenciais."
+      },
+      "dependencies": [
+        "sprint-002",
+        "sprint-003",
+        "sprint-004",
+        "sprint-005",
+        "sprint-006"
+      ],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    },
+    {
+      "id": "sprint-008",
+      "index": 7,
+      "name": "Frontend do Cockpit Operacional",
+      "description": "Implementar a tela `/manager/cockpit` com fila operacional por equipe, filtros, risco explicável, ações rápidas e drawer de intervenção.",
+      "coder_agent_id": "frontend-developer",
+      "stack": [
+        "Next.js 14",
+        "React 18",
+        "TypeScript",
+        "Tailwind CSS",
+        "SWR"
+      ],
+      "features": [
+        {
+          "id": "feat-029",
+          "name": "Página do cockpit",
+          "description": "Criar a tela principal do cockpit operacional para managers.",
+          "acceptance_criteria": [
+            "`/manager/cockpit` renderiza dentro de `DashboardLayout` com `requiredRole=\"manager\"`.",
+            "A página consome `useManagerCockpit` e lista todos os itens retornados pelo endpoint.",
+            "Cada equipe mostra nome, status ativo, nível de risco, contadores de médicos, dúvidas pendentes, dúvidas com SLA estourado, trilhas críticas e intervenções abertas.",
+            "A página exibe `generated_at` quando disponível."
+          ]
+        },
+        {
+          "id": "feat-030",
+          "name": "Filtros operacionais",
+          "description": "Adicionar filtros por risco, equipe, trilha, status de dúvida e exposição em escala.",
+          "acceptance_criteria": [
+            "A UI contém controles para `risk_level`, `team_id`, `track_id`, `doubt_status` e `has_schedule_exposure`.",
+            "Alterar filtros atualiza a query usada por `useManagerCockpit`.",
+            "Filtros aplicados são refletidos no estado visual da tela.",
+            "Estado vazio informa que nenhum item foi encontrado para os filtros aplicados."
+          ]
+        },
+        {
+          "id": "feat-031",
+          "name": "Risco explicável e ações rápidas",
+          "description": "Exibir fatores de risco, evidências e destinos acionáveis da fila.",
+          "acceptance_criteria": [
+            "Cada card de equipe mostra todos os `risk_factors` com severidade, label e evidências retornadas.",
+            "Badges de risco usam cores semânticas: `Alto` vermelho, `Medio` âmbar e `Baixo` verde.",
+            "Ações rápidas levam para dossiê da equipe, usuários filtrados por equipe, dúvidas filtradas por equipe, trilhas filtradas por equipe e escala quando os paths existirem.",
+            "Ação de criar intervenção fica desabilitada quando `create_intervention` for falso ou quando faltar equipe de destino."
+          ]
+        },
+        {
+          "id": "feat-032",
+          "name": "Drawer de intervenção no cockpit",
+          "description": "Permitir criar intervenção a partir de uma equipe ou fator de risco do cockpit.",
+          "acceptance_criteria": [
+            "O drawer exige equipe e título antes de enviar criação.",
+            "O payload enviado para criação inclui `origin_type = \"cockpit\"` e `origin_factor` quando a ação vier de um fator de risco.",
+            "Após criação com sucesso, a tela invalida cockpit e intervenções.",
+            "Erros 400, 403, 404, 409 e 422 aparecem como mensagens recuperáveis sem quebrar a página."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "frontend/app/manager/cockpit/page.tsx",
+          "frontend/components/",
+          "frontend/lib/api/manager.ts",
+          "frontend/lib/api/interventions.ts",
+          "frontend/types/",
+          "SPEC_PROGRESS.md"
+        ],
+        "key_interfaces": [
+          "useManagerCockpit",
+          "createIntervention",
+          "CockpitFilters",
+          "CockpitPriorityQueue",
+          "TeamRiskCard",
+          "RiskBadge",
+          "RiskFactorList",
+          "QuickActionBar",
+          "InterventionDrawer"
+        ],
+        "architecture_notes": "Depende das Sprints 5 e 7. Usar padrões visuais existentes em `/manager/*`, com cards densos, botões com ícones `lucide-react` quando houver ação clara e estados de loading, erro, vazio e dados parciais."
+      },
+      "dependencies": [
+        "sprint-005",
+        "sprint-007"
+      ],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    },
+    {
+      "id": "sprint-009",
+      "index": 8,
+      "name": "Frontend de Equipes na Área de Usuários",
+      "description": "Evoluir `/manager/users` para gerenciar equipes, filtrar médicos por equipe e controlar vínculo principal médico-equipe.",
+      "coder_agent_id": "frontend-developer",
+      "stack": [
+        "Next.js 14",
+        "React 18",
+        "TypeScript",
+        "Tailwind CSS",
+        "SWR"
+      ],
+      "features": [
+        {
+          "id": "feat-033",
+          "name": "Listagem de usuários com equipe principal",
+          "description": "Mostrar equipe principal de cada médico na área de equipe hospitalar.",
+          "acceptance_criteria": [
+            "`/manager/users` continua listando usuários conforme contrato anterior.",
+            "Médicos exibem coluna, badge ou campo equivalente com `primary_team.name` quando existir.",
+            "Médicos sem equipe exibem estado textual explícito de ausência de vínculo.",
+            "O filtro por `team_id` mostra somente médicos vinculados à equipe selecionada."
+          ]
+        },
+        {
+          "id": "feat-034",
+          "name": "Painel de equipes",
+          "description": "Adicionar gerenciamento manual de equipes dentro da área de usuários.",
+          "acceptance_criteria": [
+            "A página exibe lista de equipes com nome, status ativo/inativo e contagem de médicos ativos.",
+            "Manager consegue criar equipe informando somente nome.",
+            "Manager consegue editar nome, inativar e reativar equipe.",
+            "Conflito de nome duplicado exibe mensagem específica e não duplica item na UI."
+          ]
+        },
+        {
+          "id": "feat-035",
+          "name": "Controle de vínculo médico-equipe",
+          "description": "Permitir associar, trocar e remover equipe principal de médicos.",
+          "acceptance_criteria": [
+            "Para cada médico, existe controle para selecionar equipe ativa como equipe principal.",
+            "Trocar equipe chama o endpoint de vínculo e atualiza a equipe principal exibida sem reload completo da página.",
+            "Remover vínculo chama o endpoint de remoção e deixa o médico sem equipe principal.",
+            "Equipes inativas aparecem para histórico quando retornadas pela API, mas não são opção padrão para novo vínculo."
+          ]
+        },
+        {
+          "id": "feat-036",
+          "name": "Estados de UI de equipes",
+          "description": "Cobrir loading, vazio, erro e permissões no fluxo de equipes.",
+          "acceptance_criteria": [
+            "A tabela de usuários e o painel de equipes têm estado de loading visível.",
+            "Quando não houver equipes, a página exibe estado vazio operacional.",
+            "Erros de vínculo por recurso de outro hospital ou inexistente são exibidos como erro recuperável.",
+            "Usuário sem permissão continua recebendo o comportamento 403 padrão do app."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "frontend/app/manager/users/page.tsx",
+          "frontend/lib/api/hospital.ts",
+          "frontend/lib/api/teams.ts",
+          "frontend/components/",
+          "frontend/types/",
+          "SPEC_PROGRESS.md"
+        ],
+        "key_interfaces": [
+          "useTeams",
+          "createTeam",
+          "updateTeam",
+          "assignDoctorToTeam",
+          "removeDoctorFromTeam",
+          "UsersFilters",
+          "UsersTable",
+          "TeamsPanel",
+          "DoctorTeamAssignmentControl"
+        ],
+        "architecture_notes": "Depende das Sprints 2 e 7. Preservar busca e filtro por papel existentes em `/manager/users`; a feature adiciona equipe principal sem quebrar contratos atuais."
+      },
+      "dependencies": [
+        "sprint-002",
+        "sprint-007"
+      ],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    },
+    {
+      "id": "sprint-010",
+      "index": 9,
+      "name": "Frontend de Dúvidas e Trilhas Gerenciais",
+      "description": "Evoluir a central de dúvidas e a tela de trilhas com SLA, criticidade revisável, recorrência, agrupamentos e indicadores gerenciais.",
+      "coder_agent_id": "frontend-developer",
+      "stack": [
+        "Next.js 14",
+        "React 18",
+        "TypeScript",
+        "Tailwind CSS",
+        "SWR"
+      ],
+      "features": [
+        {
+          "id": "feat-037",
+          "name": "Central gerencial de dúvidas",
+          "description": "Atualizar `/manager/doubts` para consumir a listagem gerencial de dúvidas.",
+          "acceptance_criteria": [
+            "`/manager/doubts` consome `useManagerDoubts` para exibir dúvidas pendentes e respondidas.",
+            "Cada dúvida mostra médico, equipe, trilha, texto, status legado, criticidade, tema, SLA, status operacional e recorrência.",
+            "Badges exibem `Dentro do SLA`, `SLA estourado` e `Recorrente` conforme retorno da API.",
+            "Links de dossiê de equipe e médico aparecem quando os IDs correspondentes existirem."
+          ]
+        },
+        {
+          "id": "feat-038",
+          "name": "Filtros e agrupamentos de dúvidas",
+          "description": "Adicionar filtros operacionais e resumo agrupado de dúvidas.",
+          "acceptance_criteria": [
+            "A UI permite filtrar por status legado, trilha, aula, equipe, criticidade, status operacional, tema e busca textual.",
+            "Alterar filtros atualiza os params enviados para `useManagerDoubts`.",
+            "A tela exibe grupos por equipe, trilha e tema com contagem total, críticas e SLA estourado.",
+            "Estados de loading, vazio e erro recuperável estão presentes."
+          ]
+        },
+        {
+          "id": "feat-039",
+          "name": "Revisão de criticidade e tema",
+          "description": "Permitir revisão gerencial da criticidade e tema de uma dúvida.",
+          "acceptance_criteria": [
+            "Cada dúvida permite alterar criticidade para `Critica`, `Alta`, `Media` ou `Baixa`.",
+            "A revisão pode enviar tema opcional.",
+            "Após salvar, a UI atualiza criticidade, origem, revisores temporais quando retornados e invalida cockpit/dossiês/dúvidas.",
+            "A revisão não altera resposta nem status legado exibido da dúvida."
+          ]
+        },
+        {
+          "id": "feat-040",
+          "name": "Indicadores gerenciais em trilhas",
+          "description": "Adicionar indicadores gerenciais à área `/manager/tracks` sem substituir o CRUD existente.",
+          "acceptance_criteria": [
+            "`/manager/tracks` preserva o CRUD/listagem existente de trilhas.",
+            "A página exibe indicadores por trilha com conclusão, atrasos, média pré-teste, média pós-teste e questões com mais erros.",
+            "A página mostra equipes e médicos em risco por trilha quando retornados pela API.",
+            "Existe ação para iniciar criação de intervenção a partir de trilha crítica com `origin_type = \"track\"`."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "frontend/app/manager/doubts/page.tsx",
+          "frontend/app/manager/tracks/page.tsx",
+          "frontend/lib/api/doubt.ts",
+          "frontend/lib/api/tracks.ts",
+          "frontend/lib/api/interventions.ts",
+          "frontend/components/",
+          "SPEC_PROGRESS.md"
+        ],
+        "key_interfaces": [
+          "useManagerDoubts",
+          "updateDoubtCriticality",
+          "useTrackIndicators",
+          "createIntervention",
+          "CriticalitySelect",
+          "SlaBadge",
+          "OperationalStatusBadge",
+          "TrackManagementIndicators"
+        ],
+        "architecture_notes": "Depende das Sprints 3, 4, 5 e 7. Preservar pendentes/respondidas como status principais de dúvida; SLA e recorrência são derivados e visuais."
+      },
+      "dependencies": [
+        "sprint-003",
+        "sprint-004",
+        "sprint-005",
+        "sprint-007"
+      ],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    },
+    {
+      "id": "sprint-011",
+      "index": 10,
+      "name": "Frontend de Dossiês, Intervenções e IA",
+      "description": "Implementar dossiês gerenciais de equipe e médico, histórico consolidado de intervenções e fluxos de IA como rascunho revisável.",
+      "coder_agent_id": "nextjs-developer",
+      "stack": [
+        "Next.js 14",
+        "React 18",
+        "TypeScript",
+        "Tailwind CSS",
+        "SWR"
+      ],
+      "features": [
+        {
+          "id": "feat-041",
+          "name": "Dossiê gerencial de equipe",
+          "description": "Criar `/manager/teams/[teamId]` com visão de risco, médicos, trilhas, dúvidas, intervenções e escala.",
+          "acceptance_criteria": [
+            "A página consome `useTeamDossier(teamId)` e renderiza cabeçalho da equipe com status ativo.",
+            "A página exibe risco, fatores, médicos, trilhas críticas, dúvidas críticas, intervenções e sinais de escala em seções separadas.",
+            "Seções sem dados exibem estado vazio próprio.",
+            "A página permite abrir drawer para criar intervenção com `origin_type = \"team_dossier\"`."
+          ]
+        },
+        {
+          "id": "feat-042",
+          "name": "Dossiê individual de médico",
+          "description": "Criar `/manager/doctors/[doctorId]` com visão educacional individual sem conduta clínica.",
+          "acceptance_criteria": [
+            "A página consome `useDoctorDossier(doctorId)` e renderiza médico, hospital e equipe principal.",
+            "A página exibe fatores de risco, trilhas, dúvidas, engajamento, intervenções e sinais de escala.",
+            "Nenhum texto da página sugere diagnóstico, tratamento, conduta clínica ou decisão de plantão.",
+            "A página permite criar intervenção com `origin_type = \"doctor_dossier\"` quando houver equipe principal."
+          ]
+        },
+        {
+          "id": "feat-043",
+          "name": "Página consolidada de intervenções",
+          "description": "Criar `/manager/interventions` para acompanhamento e atualização de intervenções educacionais.",
+          "acceptance_criteria": [
+            "A página consome `useInterventions` e exibe tabela com equipe, médico, trilha, dúvida, origem, título, status, responsável, prazo, atraso derivado e datas.",
+            "A UI possui filtros por equipe, médico, trilha, dúvida, status e atraso.",
+            "Tabs ou controle equivalente permitem alternar status `open`, `in_progress`, `completed` e `cancelled`.",
+            "Manager consegue criar, editar status e registrar `result_note` ao concluir intervenção."
+          ]
+        },
+        {
+          "id": "feat-044",
+          "name": "Fluxos de IA revisáveis",
+          "description": "Adicionar ações de IA para sugestão de intervenção e resumo de padrões em telas gerenciais.",
+          "acceptance_criteria": [
+            "A UI consegue solicitar sugestão de intervenção por IA a partir de cockpit, dossiê, dúvida ou trilha quando houver contexto suficiente.",
+            "A UI consegue solicitar resumo de padrões por equipe, trilha ou tema.",
+            "O polling mostra estados `queued`, `running`, `completed` e `failed`.",
+            "Resultado de sugestão abre como rascunho editável e só cria intervenção após confirmação explícita do manager."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "frontend/app/manager/teams/[teamId]/page.tsx",
+          "frontend/app/manager/doctors/[doctorId]/page.tsx",
+          "frontend/app/manager/interventions/page.tsx",
+          "frontend/lib/api/manager.ts",
+          "frontend/lib/api/interventions.ts",
+          "frontend/components/",
+          "SPEC_PROGRESS.md"
+        ],
+        "key_interfaces": [
+          "useTeamDossier",
+          "useDoctorDossier",
+          "useInterventions",
+          "createIntervention",
+          "updateIntervention",
+          "requestAiInterventionSuggestion",
+          "requestAiPatternSummary",
+          "useAiTask",
+          "InterventionDrawer"
+        ],
+        "architecture_notes": "Depende das Sprints 4, 5, 6, 7 e 8. IA sempre gera rascunho revisável; criação real de intervenção só ocorre após confirmação do usuário manager."
+      },
+      "dependencies": [
+        "sprint-004",
+        "sprint-005",
+        "sprint-006",
+        "sprint-007",
+        "sprint-008"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-012",
+      "index": 11,
+      "name": "Cobertura, Segurança e Hardening Final",
+      "description": "Adicionar cobertura obrigatória de testes, validar autorização/tenancy/performance, corrigir regressões e garantir que os contratos gerenciais estejam consistentes de ponta a ponta.",
+      "coder_agent_id": "fullstack-developer",
+      "stack": [
+        "FastAPI",
+        "Python 3.11",
+        "Pytest",
+        "Next.js 14",
+        "TypeScript",
+        "SWR"
+      ],
+      "features": [
+        {
+          "id": "feat-045",
+          "name": "Testes backend de autorização e tenancy",
+          "description": "Cobrir endpoints gerenciais novos contra acesso não autorizado e vazamento cross-tenant.",
+          "acceptance_criteria": [
+            "Todos os endpoints novos de manager têm teste que bloqueia usuário sem `role = \"manager\"`.",
+            "Todos os endpoints que recebem ID de equipe, médico, trilha, dúvida ou intervenção têm teste impedindo acesso a recurso de outro `hospital_id`.",
+            "Testes validam que criação de equipe, vínculo e intervenção ignoram qualquer tentativa de enviar `hospital_id` pelo corpo.",
+            "A suíte backend relevante roda com `cd backend && .venv311/Scripts/python.exe -m pytest tests/ -v` ou com subconjunto documentado quando a suíte completa depender de serviços externos."
+          ]
+        },
+        {
+          "id": "feat-046",
+          "name": "Testes backend de risco e regras derivadas",
+          "description": "Cobrir cálculos gerenciais críticos de SLA, recorrência, risco, trilhas, escala e intervenções.",
+          "acceptance_criteria": [
+            "Existem testes para SLA de `Critica`, `Alta`, `Media`, `Baixa` e criticidade nula tratada como `Media`.",
+            "Existem testes para dúvida recorrente, dúvida com SLA estourado e status operacional derivado sem persistência.",
+            "Existem testes para risco explicável com evidências de trilha crítica, exposição em escala e intervenção aberta/atrasada.",
+            "Existem testes que falham se serviços de cockpit, dossiês ou indicadores executarem padrão N+1 evidente em coleções de equipes, médicos, trilhas ou dúvidas."
+          ]
+        },
+        {
+          "id": "feat-047",
+          "name": "Testes frontend gerenciais",
+          "description": "Cobrir os fluxos principais da UI do cockpit e contratos críticos das telas gerenciais.",
+          "acceptance_criteria": [
+            "Existem testes frontend para cockpit cobrindo fila, filtros, loading, erro recuperável, vazio, dados parciais, badges de risco/SLA e ações rápidas.",
+            "Existem testes ou verificações para revisão de criticidade, criação de intervenção e rascunho de IA antes de confirmação.",
+            "O type check frontend roda com `cd frontend && npx tsc --noEmit` sem erros introduzidos pela feature.",
+            "Os testes unitários frontend rodam com `cd frontend && npm run test:ci` ou com subconjunto documentado quando houver limitação existente."
+          ]
+        },
+        {
+          "id": "feat-048",
+          "name": "Hardening de segurança, cache e documentação de progresso",
+          "description": "Fechar gaps de segurança e manter rastreabilidade para o Harness.",
+          "acceptance_criteria": [
+            "Não há uso de `SUPABASE_SERVICE_ROLE_KEY` em código frontend ou rota pública.",
+            "Todas as mutações gerenciais auditáveis registram ator, hospital, recurso e mudança relevante.",
+            "Caches de cockpit, dúvidas pendentes/SLA e intervenções abertas têm janela máxima de 60 segundos e são invalidados após mutações relacionadas.",
+            "`SPEC_PROGRESS.md` lista endpoints, telas, migrations, testes executados, comandos com resultado e limitações conhecidas da entrega final."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/tests/",
+          "frontend/e2e/",
+          "frontend/app/manager/",
+          "frontend/lib/api/",
+          "backend/api/routes/",
+          "backend/services/",
+          "backend/middleware/error_handler.py",
+          "backend/core/config.py",
+          "SPEC_PROGRESS.md"
+        ],
+        "key_interfaces": [
+          "require_role(\"manager\")",
+          "current_user[\"hospital_id\"]",
+          "ManagerCockpitResponse",
+          "ManagerDoubtsResponse",
+          "EducationalIntervention",
+          "useManagerCockpit",
+          "useManagerDoubts",
+          "useInterventions"
+        ],
+        "architecture_notes": "Depende de todas as sprints anteriores. Não usar `ruff`. Em Windows PowerShell 5.1, ler arquivos UTF-8 com `node -e \"process.stdout.write(require('fs').readFileSync('arquivo','utf8'))\"` ou `Get-Content -Raw -Encoding UTF8` para evitar mojibake."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003",
+        "sprint-004",
+        "sprint-005",
+        "sprint-006",
+        "sprint-007",
+        "sprint-008",
+        "sprint-009",
+        "sprint-010",
+        "sprint-011"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    }
+  ],
+  "metadata": {
+    "version": 1,
+    "created_at": "2026-07-03T23:06:32.975Z",
+    "total_sprints": 12,
+    "total_features": 48
+  }
+}
