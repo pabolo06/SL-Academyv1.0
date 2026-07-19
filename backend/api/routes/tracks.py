@@ -8,10 +8,11 @@ from typing import List
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from postgrest.types import ReturnMethod
 from supabase import Client
 
 from core.cache import cached, invalidate_cache
-from core.database import get_db
+from core.database import get_admin_db, get_db
 from middleware.auth import require_role
 from models.tracks import Track, TrackCreate, TrackUpdate, TrackWithLessons
 from utils.session import get_current_user
@@ -218,6 +219,7 @@ async def delete_track(
     track_id: UUID,
     current_user: dict = Depends(require_role("manager")),
     db: Client = Depends(get_db),
+    admin_db: Client = Depends(get_admin_db),
 ):
     """
     Soft delete track (manager only)
@@ -228,16 +230,28 @@ async def delete_track(
     try:
         from datetime import datetime
 
-        response = (
+        existing = (
             db.table("tracks")
-            .update({"deleted_at": datetime.utcnow().isoformat()})
+            .select("id")
             .eq("id", str(track_id))
+            .is_("deleted_at", "null")
+            .limit(1)
+            .execute()
+        )
+        if not existing.data:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Track not found")
+
+        (
+            admin_db.table("tracks")
+            .update(
+                {"deleted_at": datetime.utcnow().isoformat()},
+                returning=ReturnMethod.minimal,
+            )
+            .eq("id", str(track_id))
+            .eq("hospital_id", current_user["hospital_id"])
             .is_("deleted_at", "null")
             .execute()
         )
-
-        if not response.data:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Track not found")
 
         # Invalidate tracks and lessons cache
         await invalidate_cache("tracks:get_tracks:*")

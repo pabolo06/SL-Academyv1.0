@@ -8,11 +8,12 @@ from typing import List, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from postgrest.types import ReturnMethod
 from pydantic import BaseModel, Field
 from supabase import Client
 
 from core.cache import cached, invalidate_cache
-from core.database import Database, get_db
+from core.database import Database, get_admin_db, get_db
 from middleware.auth import require_role
 from models.tracks import Lesson, LessonCreate, LessonDetail, LessonUpdate
 from utils.session import get_current_user
@@ -332,6 +333,7 @@ async def delete_lesson(
     lesson_id: UUID,
     current_user: dict = Depends(require_role("manager")),
     db: Client = Depends(get_db),
+    admin_db: Client = Depends(get_admin_db),
 ):
     """
     Soft delete lesson (manager only)
@@ -342,7 +344,8 @@ async def delete_lesson(
     try:
         from datetime import datetime
 
-        # Get lesson to find track_id for cache invalidation
+        # Existence + tenant check via RLS client (lessons are scoped to the
+        # user's hospital through their track). Also gives us track_id for cache.
         lesson_response = (
             db.table("lessons")
             .select("track_id")
@@ -357,16 +360,20 @@ async def delete_lesson(
 
         track_id = lesson_response.data["track_id"]
 
-        response = (
-            db.table("lessons")
-            .update({"deleted_at": datetime.utcnow().isoformat()})
+        # Perform the soft delete with the service-role client using a minimal
+        # return: an RLS-scoped update with the default return=representation
+        # would try to SELECT the row back, but the SELECT policy hides rows
+        # where deleted_at IS NOT NULL, yielding a false 404 / 500.
+        (
+            admin_db.table("lessons")
+            .update(
+                {"deleted_at": datetime.utcnow().isoformat()},
+                returning=ReturnMethod.minimal,
+            )
             .eq("id", str(lesson_id))
             .is_("deleted_at", "null")
             .execute()
         )
-
-        if not response.data:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lesson not found")
 
         # Invalidate lessons cache
         await invalidate_cache(f"lessons:get_track_lessons:*{track_id}*")
