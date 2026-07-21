@@ -136,7 +136,7 @@ async def _domain_login(
         # This avoids supabase-py passing the legacy anon key (now disabled).
         profile_url = (
             f"{settings.supabase_url}/rest/v1/profiles"
-            f"?select=id,hospital_id,role,full_name,is_focal_point,consent_timestamp,hospitals(name)"
+            f"?select=id,hospital_id,role,full_name,is_focal_point,consent_timestamp,hospitals!profiles_hospital_id_fkey(name)"
             f"&id=eq.{quote(user_id)}"
             f"&deleted_at=is.null"
         )
@@ -582,7 +582,7 @@ async def export_user_data(
         profile_response = (
             db.table("profiles")
             .select(
-                "id, hospital_id, full_name, role, is_focal_point, consent_timestamp, created_at, hospitals(name)"
+                "id, hospital_id, full_name, role, is_focal_point, consent_timestamp, created_at, hospitals!profiles_hospital_id_fkey(name)"
             )
             .eq("id", user_id)
             .is_("deleted_at", "null")
