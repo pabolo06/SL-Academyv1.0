@@ -2,10 +2,12 @@
 
 import useSWR, { mutate as mutateGlobal } from 'swr';
 import type {
-  CockpitFilters,
+  ManagerCockpitFilters,
   DoctorDossier,
   DoubtCriticalityUpdate,
   EducationalIntervention,
+  HospitalSector,
+  HospitalSectorCreate,
   HospitalTeamCreate,
   HospitalTeamListItem,
   HospitalTeamUpdate,
@@ -15,23 +17,25 @@ import type {
   InterventionUpdate,
   ManagerialDoubtFilters,
   ManagerAITaskStatus,
+  MandatoryCampaign,
   TeamDossier,
   TrackManagementIndicatorsFilters,
 } from '@/types';
-import { aiApi, cockpitApi, doubtApi, interventionsApi, teamsApi, trackApi } from '@/lib/api';
+import {
+  aiApi,
+  cockpitApi,
+  doubtApi,
+  interventionsApi,
+  mandatoryCampaignsApi,
+  teamsApi,
+  trackApi,
+} from '@/lib/api';
 import type { TeamListFilters } from '@/lib/api/teams';
+import { useAuth } from '@/lib/hooks/useAuth';
 
 const MANAGER_REFRESH_INTERVAL = 60_000;
 
-type ManagerKey =
-  | readonly ['manager-cockpit', CockpitFilters]
-  | readonly ['manager-teams', TeamListFilters]
-  | readonly ['manager-team-dossier', string]
-  | readonly ['manager-doctor-dossier', string]
-  | readonly ['manager-interventions', InterventionFilters]
-  | readonly ['manager-doubts', ManagerialDoubtFilters]
-  | readonly ['manager-track-indicators', TrackManagementIndicatorsFilters]
-  | readonly ['manager-ai-task', string];
+type ManagerKey = readonly [string, string, ...unknown[]];
 
 const swrConfig = {
   revalidateOnFocus: false,
@@ -51,6 +55,22 @@ export function makeIdempotencyKey(prefix: string): string {
   return `${prefix}-${random}`;
 }
 
+function useSessionKey(): string | null {
+  const { user } = useAuth();
+  return user?.role === 'manager' ? `${user.hospital_id}:${user.id}` : null;
+}
+
+export function serializeManagerCockpitFilters(filters: ManagerCockpitFilters): string {
+  return JSON.stringify({
+    riskLevel: filters.riskLevel ?? null,
+    teamId: filters.teamId ?? null,
+    trackId: filters.trackId ?? null,
+    doubtStatus: filters.doubtStatus ?? null,
+    hasScheduleExposure: filters.hasScheduleExposure ?? null,
+    cursor: filters.cursor ?? null,
+  });
+}
+
 export async function invalidateManagerSWR(prefixes?: string[]): Promise<void> {
   const selectedPrefixes = prefixes ?? [
     'manager-cockpit',
@@ -60,6 +80,7 @@ export async function invalidateManagerSWR(prefixes?: string[]): Promise<void> {
     'manager-interventions',
     'manager-doubts',
     'manager-track-indicators',
+    'mandatory-campaign',
   ];
 
   await mutateGlobal(
@@ -69,9 +90,13 @@ export async function invalidateManagerSWR(prefixes?: string[]): Promise<void> {
   );
 }
 
-export function useManagerCockpit(filters: CockpitFilters = {}) {
-  const key: ManagerKey = ['manager-cockpit', filters];
-  const { data, error, isLoading, mutate } = useSWR(
+export function useManagerCockpit(filters: ManagerCockpitFilters = {}) {
+  const sessionKey = useSessionKey();
+  const serializedFilters = serializeManagerCockpitFilters(filters);
+  const key: ManagerKey | null = sessionKey
+    ? ['manager-cockpit', sessionKey, serializedFilters]
+    : null;
+  const { data, error, isLoading, isValidating, mutate } = useSWR(
     key,
     () => cockpitApi.getCockpit(filters),
     { ...swrConfig, refreshInterval: MANAGER_REFRESH_INTERVAL }
@@ -79,23 +104,27 @@ export function useManagerCockpit(filters: CockpitFilters = {}) {
 
   return {
     cockpit: data,
+    nextCursor: data?.nextCursor ?? null,
     isLoading,
+    isValidating,
     isError: error,
     refresh: mutate,
+    mutate,
   };
 }
 
 export function useTeams(filters: TeamListFilters = {}) {
-  const key: ManagerKey = ['manager-teams', filters];
+  const sessionKey = useSessionKey();
+  const key: ManagerKey | null = sessionKey ? ['manager-teams', sessionKey, filters] : null;
   const { data, error, isLoading, mutate } = useSWR(
     key,
-    () => teamsApi.list(filters),
+    () => teamsApi.listTeams(filters),
     swrConfig
   );
 
   async function createTeam(payload: HospitalTeamCreate): Promise<HospitalTeamListItem> {
-    const created = await teamsApi.create(payload);
-    await invalidateManagerSWR(['manager-teams', 'manager-cockpit']);
+    const created = await teamsApi.createTeam(payload);
+    await invalidateManagerSWR(['manager-teams', 'manager-sectors', 'manager-cockpit']);
     return created;
   }
 
@@ -103,7 +132,7 @@ export function useTeams(filters: TeamListFilters = {}) {
     teamId: string,
     payload: HospitalTeamUpdate
   ): Promise<HospitalTeamListItem> {
-    const updated = await teamsApi.update(teamId, payload);
+    const updated = await teamsApi.updateTeam(teamId, payload);
     await invalidateManagerSWR([
       'manager-teams',
       'manager-cockpit',
@@ -118,7 +147,11 @@ export function useTeams(filters: TeamListFilters = {}) {
     doctorId: string,
     idempotencyKey = makeIdempotencyKey('team-assignment')
   ) {
-    const assignment = await teamsApi.assignDoctor(teamId, doctorId, idempotencyKey);
+    const assignment = await teamsApi.assignDoctor(
+      teamId,
+      { doctorId, role: 'member', isPrimary: true },
+      idempotencyKey
+    );
     await invalidateManagerSWR([
       'manager-teams',
       'manager-cockpit',
@@ -135,7 +168,7 @@ export function useTeams(filters: TeamListFilters = {}) {
     doctorId: string,
     idempotencyKey = makeIdempotencyKey('team-assignment-remove')
   ) {
-    const assignment = await teamsApi.removeDoctor(teamId, doctorId, idempotencyKey);
+    const assignment = await teamsApi.removePrimaryDoctor(teamId, doctorId, idempotencyKey);
     await invalidateManagerSWR([
       'manager-teams',
       'manager-cockpit',
@@ -159,8 +192,38 @@ export function useTeams(filters: TeamListFilters = {}) {
   };
 }
 
+export function useSectors() {
+  const sessionKey = useSessionKey();
+  const key: ManagerKey | null = sessionKey ? ['manager-sectors', sessionKey] : null;
+  const { data, error, isLoading, mutate } = useSWR(key, teamsApi.listSectors, swrConfig);
+
+  async function createSector(payload: HospitalSectorCreate): Promise<HospitalSector> {
+    const created = await teamsApi.createSector(payload);
+    await invalidateManagerSWR(['manager-sectors', 'manager-teams']);
+    return created;
+  }
+
+  async function deleteSector(sectorId: string): Promise<HospitalSector> {
+    const deleted = await teamsApi.deleteSector(sectorId);
+    await invalidateManagerSWR(['manager-sectors', 'manager-teams']);
+    return deleted;
+  }
+
+  return {
+    sectors: data ?? [],
+    isLoading,
+    isError: error,
+    refresh: mutate,
+    createSector,
+    deleteSector,
+  };
+}
+
 export function useTeamDossier(teamId: string | null) {
-  const key: ManagerKey | null = teamId ? ['manager-team-dossier', teamId] : null;
+  const sessionKey = useSessionKey();
+  const key: ManagerKey | null = sessionKey && teamId
+    ? ['manager-team-dossier', sessionKey, teamId]
+    : null;
   const { data, error, isLoading, mutate } = useSWR<TeamDossier | null>(
     key,
     () => (teamId ? cockpitApi.getTeamDossier(teamId) : null),
@@ -176,7 +239,10 @@ export function useTeamDossier(teamId: string | null) {
 }
 
 export function useDoctorDossier(doctorId: string | null) {
-  const key: ManagerKey | null = doctorId ? ['manager-doctor-dossier', doctorId] : null;
+  const sessionKey = useSessionKey();
+  const key: ManagerKey | null = sessionKey && doctorId
+    ? ['manager-doctor-dossier', sessionKey, doctorId]
+    : null;
   const { data, error, isLoading, mutate } = useSWR<DoctorDossier | null>(
     key,
     () => (doctorId ? cockpitApi.getDoctorDossier(doctorId) : null),
@@ -192,7 +258,10 @@ export function useDoctorDossier(doctorId: string | null) {
 }
 
 export function useInterventions(filters: InterventionFilters = {}) {
-  const key: ManagerKey = ['manager-interventions', filters];
+  const sessionKey = useSessionKey();
+  const key: ManagerKey | null = sessionKey
+    ? ['manager-interventions', sessionKey, filters]
+    : null;
   const { data, error, isLoading, mutate } = useSWR(
     key,
     () => interventionsApi.list(filters),
@@ -243,7 +312,8 @@ export function useInterventions(filters: InterventionFilters = {}) {
 }
 
 export function useManagerDoubts(filters: ManagerialDoubtFilters = {}) {
-  const key: ManagerKey = ['manager-doubts', filters];
+  const sessionKey = useSessionKey();
+  const key: ManagerKey | null = sessionKey ? ['manager-doubts', sessionKey, filters] : null;
   const { data, error, isLoading, mutate } = useSWR(
     key,
     () => doubtApi.getManager(filters),
@@ -276,7 +346,10 @@ export function useManagerDoubts(filters: ManagerialDoubtFilters = {}) {
 }
 
 export function useTrackIndicators(filters: TrackManagementIndicatorsFilters = {}) {
-  const key: ManagerKey = ['manager-track-indicators', filters];
+  const sessionKey = useSessionKey();
+  const key: ManagerKey | null = sessionKey
+    ? ['manager-track-indicators', sessionKey, filters]
+    : null;
   const { data, error, isLoading, mutate } = useSWR(
     key,
     () => trackApi.getTrackIndicators(filters),
@@ -292,7 +365,10 @@ export function useTrackIndicators(filters: TrackManagementIndicatorsFilters = {
 }
 
 export function useAiTask<T = unknown>(taskId: string | null) {
-  const key: ManagerKey | null = taskId ? ['manager-ai-task', taskId] : null;
+  const sessionKey = useSessionKey();
+  const key: ManagerKey | null = sessionKey && taskId
+    ? ['manager-ai-task', sessionKey, taskId]
+    : null;
   const { data, error, isLoading, mutate } = useSWR<ManagerAITaskStatus<T> | null>(
     key,
     () => (taskId ? aiApi.getManagerTask<T>(taskId) : null),
@@ -310,6 +386,41 @@ export function useAiTask<T = unknown>(taskId: string | null) {
     isLoading,
     isError: error,
     refresh: mutate,
+  };
+}
+
+async function resolveMandatoryCampaign(trackId: string): Promise<MandatoryCampaign | null> {
+  const current = await mandatoryCampaignsApi.list({ trackId });
+  const currentItem = current.items[0];
+  if (currentItem) return mandatoryCampaignsApi.get(currentItem.id);
+
+  // Archived campaigns are terminal. Keep the latest archived detail visible after
+  // the current campaign disappears so refresh cannot create a replacement draft.
+  const archived = await mandatoryCampaignsApi.list({ trackId, status: 'archived', limit: 1 });
+  const archivedItem = archived.items[0];
+  if (archivedItem) return mandatoryCampaignsApi.get(archivedItem.id);
+
+  const created = await mandatoryCampaignsApi.create({ trackId });
+  return mandatoryCampaignsApi.get(created.id);
+}
+
+export function useMandatoryCampaign(trackId: string | null) {
+  const sessionKey = useSessionKey();
+  const key: ManagerKey | null = sessionKey && trackId
+    ? ['mandatory-campaign', sessionKey, trackId]
+    : null;
+  const { data, error, isLoading, mutate } = useSWR<MandatoryCampaign | null>(
+    key,
+    () => (trackId ? resolveMandatoryCampaign(trackId) : null),
+    swrConfig
+  );
+
+  return {
+    campaign: data,
+    isLoading,
+    isError: error,
+    refresh: mutate,
+    mutate,
   };
 }
 

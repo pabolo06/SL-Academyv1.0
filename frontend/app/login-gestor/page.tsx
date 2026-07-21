@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, Suspense } from 'react';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuthContext } from '@/lib/contexts/AuthContext';
 import Link from 'next/link';
 import { z } from 'zod';
@@ -30,6 +30,7 @@ function FieldError({ msg }: { msg?: string }) {
 
 function GestorLoginContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { refresh } = useAuthContext();
   const [isLoading, setIsLoading] = useState(false);
   const [apiError, setApiError] = useState('');
@@ -38,6 +39,12 @@ function GestorLoginContent() {
 
   const [loginData, setLoginData] = useState({ email: '', password: '' });
   const [loginErrors, setLoginErrors] = useState<Record<string, string>>({});
+  const nextParam = searchParams.get('next');
+  const nextPath =
+    nextParam?.startsWith('/') && !nextParam.startsWith('//')
+      ? nextParam
+      : '/manager/dashboard';
+  const sessionExpired = searchParams.get('reason') === 'session_expired';
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -80,7 +87,7 @@ function GestorLoginContent() {
       // load) and immediately redirects back.
       await refresh();
       loginSuccessRef.current = true;
-      router.push('/manager/dashboard');
+      router.push(nextPath);
     } catch {
       setApiError('Erro de conexão. Tente novamente.');
     } finally {
@@ -161,6 +168,15 @@ function GestorLoginContent() {
                 <div className="mb-8 p-5 bg-[#C41E3A]/10 border-l-4 border-[#C41E3A] flex gap-4 items-center">
                   <Lock className="text-[#C41E3A]" size={16} />
                   <p className="text-xs font-bold text-[#D6E3FF]">{apiError}</p>
+                </div>
+              )}
+
+              {sessionExpired && !apiError && (
+                <div role="alert" className="mb-8 p-5 bg-[#E9C349]/10 border-l-4 border-[#E9C349] flex gap-4 items-center">
+                  <Lock className="text-[#E9C349]" size={16} />
+                  <p className="text-xs font-bold text-[#D6E3FF]">
+                    Sua sessão expirou. Entre novamente para continuar no dossiê da equipe.
+                  </p>
                 </div>
               )}
 

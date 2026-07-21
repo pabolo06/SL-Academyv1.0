@@ -1,11 +1,11 @@
-﻿'use client';
+'use client';
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
   LayoutDashboard, BookOpen, Calendar, HelpCircle,
   Settings, MessageSquare, ArrowLeftRight,
-  Users, Stethoscope, Gauge, ClipboardList
+  Users, Stethoscope, Gauge, ClipboardList, UserRoundCheck
 } from 'lucide-react';
 import { useAuth } from '@/lib/hooks/useAuth';
 
@@ -16,15 +16,15 @@ export function Sidebar() {
   const homeHref = user ? (isManager ? '/manager/dashboard' : '/dashboard') : '/';
 
   const doctorNav = [
-    { name: 'Área Clínica', href: '/dashboard', icon: LayoutDashboard },
-    { name: 'Aprimoramento', href: '/tracks', icon: BookOpen },
-    { name: 'Escala Cirúrgica', href: '/shifts', icon: Calendar },
+    { name: 'Dashboard operacional', href: '/dashboard', icon: LayoutDashboard },
+    { name: 'Minha equipe', href: '/my-team', icon: UserRoundCheck },
+    { name: 'Trilhas', href: '/tracks', icon: BookOpen },
+    { name: 'Escala', href: '/shifts', icon: Calendar },
     { name: 'Troca de Plantão', href: '/shifts/swap', icon: ArrowLeftRight },
-    { name: 'Minhas Dúvidas', href: '/doubts', icon: HelpCircle },
+    { name: 'Dúvidas', href: '/doubts', icon: HelpCircle },
   ];
 
   const managerNav = [
-    { name: 'Centro de Controle', href: '/manager/dashboard', icon: LayoutDashboard },
     { name: 'Cockpit Gerencial', href: '/manager/cockpit', icon: Gauge },
     { name: 'Intervenções Educacionais', href: '/manager/interventions', icon: ClipboardList },
     { name: 'Painel de Escala IA', href: '/manager/rostering', icon: ArrowLeftRight },
@@ -51,7 +51,7 @@ export function Sidebar() {
               SL Academy
             </span>
             <span className="text-[10px] font-bold text-[#E9C349] uppercase tracking-widest leading-none">
-              Surgical Atelier
+              Educação Continuada
             </span>
           </div>
         </Link>

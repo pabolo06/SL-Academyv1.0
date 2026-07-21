@@ -1,0 +1,999 @@
+{
+  "project": {
+    "id": "69ef4fb464d62d5112d59e1fb070d4ad",
+    "name": "Usabilidade operacional para medicos e gestores",
+    "description": "Implementar melhorias de usabilidade no Oslo, sem incluir o painel financeiro de impacto: (1) transformar a entrada do medico em uma jornada operacional com proxima escala, equipe/setor, proxima aula obrigatoria, prazo, status de duvidas e acesso a troca de plantao; (2) tornar o cockpit gerencial a entrada principal do gestor e substituir/remover do dashboard atual indicadores financeiros genericos, correlacao sintetica e alegacoes de impacto causal; (3) corrigir textos, terminologia e caracteres corrompidos visiveis para o dominio hospitalar; (4) fechar o ciclo das intervencoes com responsavel, prazo, execucao e resultado. Respeitar: IA apenas para gestor/admin, nunca para orientar medicos em simulacoes ou decisoes clinicas; isolamento multi-tenant e RLS; preservar alteracoes existentes do worktree.",
+    "path": "C:\\Users\\pablo\\OneDrive\\Documentos\\Oslo",
+    "stack": [],
+    "config": {
+      "max_rounds_per_sprint": 3,
+      "use_playwright": false,
+      "evaluator_agent_id": "harness-evaluator",
+      "planner_agent_id": "harness-planner"
+    }
+  },
+  "sprints": [
+    {
+      "id": "sprint-001",
+      "index": 0,
+      "name": "Fundacao de dados e contratos de campanhas",
+      "description": "Criar a fundacao persistente das campanhas obrigatorias, conclusoes de aulas, isolamento multi-tenant e contratos Pydantic sem alterar os modelos existentes de trilhas e aulas.",
+      "coder_agent_id": "backend-developer",
+      "stack": [
+        "PostgreSQL",
+        "Supabase",
+        "RLS",
+        "Python",
+        "Pydantic v2"
+      ],
+      "features": [
+        {
+          "id": "feat-001",
+          "name": "Migration das tabelas de campanhas e conclusoes",
+          "description": "Criar migration incremental para as seis tabelas novas, relacionamentos, indices, constraints, updated_at e invariantes de estado descritas na SPEC.",
+          "acceptance_criteria": [
+            "As tabelas mandatory_track_campaigns, mandatory_campaign_team_scopes, mandatory_campaign_sector_scopes, mandatory_campaign_doctor_overrides, mandatory_campaign_assignments e lesson_completions existem sem recriar ou alterar estruturalmente as tabelas existentes.",
+            "A unicidade parcial permite no maximo uma campanha draft ou active por track_id e permite multiplas campanhas archived.",
+            "As constraints validam estados, acoes de override, datas, metodos de conclusao, referencias obrigatorias e unicidade de atribuicao vigente.",
+            "A migration nao cria seed de campanhas, nao usa micro_learning_tasks.due_date e nao adiciona campos de campanha em tracks, lessons, test_attempts ou schedules."
+          ]
+        },
+        {
+          "id": "feat-002",
+          "name": "RLS e triggers de integridade",
+          "description": "Aplicar RLS, policies de leitura e escrita, validacoes de tenant e triggers de integridade para todas as tabelas novas.",
+          "acceptance_criteria": [
+            "Todas as seis tabelas novas possuem RLS habilitado e hospital_id NOT NULL.",
+            "Leituras de gestor ficam limitadas ao hospital da sessao; medico somente acessa campanhas ativas e atribuicoes ou conclusoes proprias.",
+            "Usuarios authenticated nao possuem INSERT, UPDATE ou DELETE direto onde a SPEC exige RPC service_role, e lesson_completions permanece append-only.",
+            "Triggers rejeitam referencias de outro hospital, perfis inativos, equipes ou setores inativos, roles incompatveis e conclusoes de pos-teste sem tentativa post concluida e score minimo."
+          ]
+        },
+        {
+          "id": "feat-003",
+          "name": "Modelos Pydantic de campanha",
+          "description": "Adicionar os schemas Pydantic v2 para campanhas, escopos, overrides, atribuicoes, conclusoes e respostas agregadas.",
+          "acceptance_criteria": [
+            "Os contratos vivem em backend/models/mandatory_campaigns.py e usam model_validate e model_dump.",
+            "UUIDs, enums, limites de arrays, datas ISO/DATE e campos obrigatorios sao validados antes da camada de servico.",
+            "Os modelos existentes Track, TrackWithLessons e Lesson nao recebem campos obrigatorios ou aliases de campanha.",
+            "Os contratos de resposta usam snake_case e representam explicitamente estados draft, active e archived."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "SPEC_PROGRESS.md",
+          "supabase/migrations/001_init_schema.sql",
+          "supabase/migrations/024_fix_rls_all_tables.sql",
+          "supabase/migrations/026_revoke_public_execute.sql",
+          "supabase/migrations/031_immutable_audit_logs.sql",
+          "supabase/migrations/033_idempotency_logs.sql",
+          "supabase/migrations/039_managerial_database_foundation.sql",
+          "backend/core/database.py",
+          "backend/middleware/auth.py",
+          "backend/models/tracks.py",
+          "backend/models/tests.py"
+        ],
+        "key_interfaces": [
+          "public.user_hospital_id()",
+          "public.is_manager()",
+          "get_current_user",
+          "require_role",
+          "audit_logs_immutable",
+          "idempotency_logs"
+        ],
+        "architecture_notes": "Use migration incremental posterior a 039. Preserve o modelo atual de tenant, RLS, auditoria e idempotencia. As referencias relacionais devem ser validadas no banco e nao apenas no backend."
+      },
+      "dependencies": [],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-002",
+      "index": 1,
+      "name": "Ciclo de configuracao das campanhas",
+      "description": "Implementar a API gerencial para criar, listar, consultar, configurar, definir prazo e arquivar campanhas, mantendo a configuracao hospital-scoped e as transicoes de estado protegidas.",
+      "coder_agent_id": "backend-developer",
+      "stack": [
+        "FastAPI",
+        "Python",
+        "Pydantic v2",
+        "Supabase RPC",
+        "Idempotencia"
+      ],
+      "features": [
+        {
+          "id": "feat-004",
+          "name": "Router e listagem de campanhas",
+          "description": "Criar o router dedicado mandatory_campaigns.py, registrar suas rotas e implementar listagem corrente, historico arquivado, criacao e detalhe.",
+          "acceptance_criteria": [
+            "GET /api/manager/mandatory-campaigns sem status retorna somente a campanha corrente draft ou active por trilha; status=archived consulta historico.",
+            "POST rejeita trilha inexistente, excluida ou de outro hospital e retorna 409 quando ja existe campanha draft ou active para a trilha.",
+            "GET /api/manager/mandatory-campaigns/{campaign_id} retorna trilha, estado, escopos, overrides e contagens agregadas sem carregar atribuicoes individuais por padrao.",
+            "Todas as rotas exigem gestor ativo do hospital da sessao e retornam 404 indistinguivel para recurso ausente ou de outro tenant."
+          ]
+        },
+        {
+          "id": "feat-005",
+          "name": "Substituicao de escopo e prazo",
+          "description": "Implementar as mutacoes de escopo e prazo para campanhas draft e a validacao de estado para campanhas active ou archived.",
+          "acceptance_criteria": [
+            "PUT /scope substitui integralmente team_ids, sector_ids e doctor_overrides, valida limites, referencias do tenant, equipes/setores ativos e medicos doctor ativos.",
+            "A configuracao aceita uniao de equipes, setores e inclusoes, preserva a precedencia de exclude e rejeita duplicidades ou acoes invalidas com 422.",
+            "PATCH /due-date exige data maior ou igual ao dia corrente, preserva original_due_date e rejeita edicao de campanha archived.",
+            "Toda mutacao exige Idempotency-Key, origem valida, auditoria e rollback integral quando persistencia, validacao ou auditoria falhar."
+          ]
+        },
+        {
+          "id": "feat-006",
+          "name": "Arquivamento terminal",
+          "description": "Implementar POST /archive para campanhas draft e active, incluindo resposta de resumo, idempotencia e terminalidade de archived.",
+          "acceptance_criteria": [
+            "Campanha draft pode ser arquivada sem atribuicoes; campanha active muda para archived e encerra atribuicoes vigentes no instante da operacao.",
+            "Campanha archived nao pode ser editada, ativada ou arquivada novamente, salvo replay idempotente da mesma chave.",
+            "A resposta inclui id, status archived, archived_at e assignment_summary.",
+            "O arquivamento gera auditoria e permite criar nova campanha draft para a mesma trilha depois da operacao."
+          ]
+        },
+        {
+          "id": "feat-007",
+          "name": "RPCs transacionais de configuracao",
+          "description": "Criar as operacoes transacionais SECURITY DEFINER para as escritas de campanha e conecte-las ao service layer existente.",
+          "acceptance_criteria": [
+            "RPCs fixam search_path, revogam EXECUTE de PUBLIC, anon e authenticated e revalidam tenant, ator, role e estado.",
+            "Criacao, escopo, prazo e arquivamento gravam auditoria imutavel e resposta de idempotencia na mesma transacao.",
+            "Conflitos de unicidade e estado retornam erros mapeaveis para 409 sem expor detalhes internos.",
+            "Nenhuma escrita de campanha depende de INSERT direto de usuario authenticated."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "supabase/migrations/040_mandatory_campaigns.sql",
+          "backend/models/mandatory_campaigns.py",
+          "backend/api/routes/manager.py",
+          "backend/services/educational_intervention_service.py",
+          "backend/services/audit_logger.py",
+          "backend/services/idempotency_service.py",
+          "backend/middleware/auth.py",
+          "backend/main.py"
+        ],
+        "key_interfaces": [
+          "MandatoryCampaign",
+          "AuditLogger",
+          "IdempotencyService",
+          "_validate_mutation_source",
+          "require_role('manager')"
+        ],
+        "architecture_notes": "Criar backend/api/routes/mandatory_campaigns.py e registrar o router em backend/main.py. A campanha nao deve ser incorporada ao contrato de tracks. Escritas compostas devem passar pelas RPCs da migration e invalidar cache somente apos commit."
+      },
+      "dependencies": [
+        "sprint-001"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-003",
+      "index": 2,
+      "name": "Ativacao e reconciliacao de abrangencia",
+      "description": "Implementar ativacao explicita, materializacao de atribuicoes, eventos futuros do TeamService, precedencia de overrides e calculo de prazo para ingressantes tardios.",
+      "coder_agent_id": "backend-developer",
+      "stack": [
+        "Python",
+        "FastAPI",
+        "PostgreSQL",
+        "RPC transacional",
+        "Reconciliacao temporal"
+      ],
+      "features": [
+        {
+          "id": "feat-008",
+          "name": "Ativacao explicita",
+          "description": "Implementar a ativacao de campanha com validacao de prazo, fonte positiva de abrangencia, materializacao inicial, auditoria e resposta agregada.",
+          "acceptance_criteria": [
+            "POST /activate exige current_due_date valida e pelo menos uma equipe, setor ou inclusao individual positiva; somente exclusoes retornam 422.",
+            "A ativacao grava activated_at gerado pelo banco, original_due_date e current_due_date, muda o estado para active e nao permite reativar campanha archived.",
+            "A atribuicao inicial inclui somente medicos, fontes e trilhas elegiveis do mesmo hospital, com uma unica atribuicao vigente por medico e campanha.",
+            "Falha na validacao, materializacao ou auditoria desfaz toda a ativacao e o replay idempotente retorna a mesma resposta."
+          ]
+        },
+        {
+          "id": "feat-009",
+          "name": "Reconcilicao por equipe e setor",
+          "description": "Estender TeamService e RPCs para reconciliar campanhas ativas quando associacoes futuras entrarem, sairem ou retornarem.",
+          "acceptance_criteria": [
+            "Somente mutacoes futuras do TeamService disparam reconciliacao; eventos retroativos nao sao aplicados.",
+            "Entrada ocorre quando o medico se torna elegivel por qualquer fonte positiva; saida ocorre somente quando deixa de ser elegivel por todas as fontes ou fica inativo.",
+            "Retorno cria nova linha de atribuicao, saida encerra a linha vigente e nenhuma linha historica e apagada.",
+            "Eventos com mesmo timestamp sao ordenados por UUID e o processamento e idempotente."
+          ]
+        },
+        {
+          "id": "feat-010",
+          "name": "Precedencia de overrides",
+          "description": "Aplicar include e exclude individuais em substituicoes de escopo e nas reconciliacoes de campanhas ativas.",
+          "acceptance_criteria": [
+            "Exclude sempre prevalece sobre equipe, setor ou include.",
+            "Include complementa a abrangencia mesmo sem equipe ou setor, mas nao supera exclude.",
+            "Trocar ou remover override em campanha active aplica a nova elegibilidade imediatamente, encerrando ou criando atribuicoes conforme necessario.",
+            "Conclusoes existentes nunca sao reabertas por alteracao de abrangencia."
+          ]
+        },
+        {
+          "id": "feat-011",
+          "name": "Prazos de atribuicao",
+          "description": "Calcular applicable_due_date e atualizar prazos vigentes conforme as regras de prazo original, prazo atual e ingressante tardio.",
+          "acceptance_criteria": [
+            "Entrada no proprio dia de original_due_date nao e considerada tardia.",
+            "Entrada posterior calcula individual_due_date e applicable_due_date usando a diferenca em dias de calendario entre original_due_date e activated_at::date.",
+            "Entrada anterior a ativacao usa activated_at como entered_scope_at.",
+            "Alteracao de prazo atualiza somente atribuicoes vigentes, pendentes e nao individuais; conclusoes e prazos individuais permanecem intactos."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "supabase/migrations/040_mandatory_campaigns.sql",
+          "supabase/migrations/041_mandatory_campaign_configuration_rpcs.sql",
+          "backend/services/team_service.py",
+          "backend/services/mandatory_campaign_service.py",
+          "backend/api/routes/mandatory_campaigns.py",
+          "backend/services/audit_logger.py",
+          "backend/services/idempotency_service.py"
+        ],
+        "key_interfaces": [
+          "TeamService",
+          "MandatoryCampaignService",
+          "mandatory_campaign_assignments",
+          "mandatory_campaign_doctor_overrides",
+          "AuditLogger",
+          "IdempotencyService"
+        ],
+        "architecture_notes": "A fonte de verdade das associacoes continua sendo doctor_team_assignments. Nao criar trigger novo nessa tabela. A reconciliacao deve ser explicita, transacional, hospital-scoped e baseada no timestamp oficial gerado pelo banco."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-004",
+      "index": 3,
+      "name": "Jornada medica no backend",
+      "description": "Implementar conclusao segura de aulas e os endpoints deterministas para proxima aula obrigatoria, proxima escala e resumo privado de equipes.",
+      "coder_agent_id": "backend-developer",
+      "stack": [
+        "FastAPI",
+        "Python",
+        "Supabase RPC",
+        "Schedule domain",
+        "Pydantic v2"
+      ],
+      "features": [
+        {
+          "id": "feat-012",
+          "name": "Conclusao de aulas",
+          "description": "Adicionar lesson_completions e o endpoint de conclusao idempotente para aulas com ou sem pos-teste.",
+          "acceptance_criteria": [
+            "POST /api/lessons/{lesson_id}/completion deriva o medico da sessao, nunca aceita doctor_id e exige Idempotency-Key e origem valida.",
+            "lesson_marker somente e aceito para aula sem pos-teste; aula com pos-teste exige tentativa post concluida, do mesmo medico, com score >= tracks.required_score.",
+            "Repeticao idempotente retorna 200 com o mesmo resultado; tentativa reprovada, aula inexistente, aula de outro hospital ou aula removida nao cria conclusao.",
+            "A conclusao e persistida somente pela RPC autorizada e nao pode ser atualizada ou apagada por authenticated."
+          ]
+        },
+        {
+          "id": "feat-013",
+          "name": "Proxima aula obrigatoria",
+          "description": "Implementar GET /api/mandatory-campaigns/my-next-lesson com selecao deterministica entre campanhas ativas abrangendo o medico.",
+          "acceptance_criteria": [
+            "O endpoint retorna a primeira aula nao concluida de cada campanha ativa elegivel e escolhe a pendencia por applicable_due_date, activated_at, campaign_id e lesson_id ascendentes.",
+            "Trilhas sem aulas validas, aulas removidas e atribuicoes encerradas sao ignoradas.",
+            "A resposta inclui lesson, track, campaign_id, applicable_due_date, activated_at, is_overdue e start_url; sem pendencia retorna exatamente lesson null.",
+            "A consulta e limitada ao medico e hospital da sessao e nao aceita doctor_id ou escopo vindo do cliente."
+          ]
+        },
+        {
+          "id": "feat-014",
+          "name": "Proxima escala",
+          "description": "Implementar GET /api/schedule/my-next-shift usando escalas futuras publicadas e a ordem canonica de turnos do dominio.",
+          "acceptance_criteria": [
+            "A resposta considera qualquer escala publicada futura do medico, nao somente a semana corrente, e exclui turnos ja iniciados.",
+            "A decisao usa o timezone do hospital e o mapa canonico de horarios; turno sem horario configurado permanece elegivel.",
+            "No instante exato do inicio o turno e excluido; sem escala futura a resposta e {\"slot\":null}.",
+            "A rota e protegida para doctor e nao altera o contrato de /api/schedule/my-shifts."
+          ]
+        },
+        {
+          "id": "feat-015",
+          "name": "Resumo privado de equipes",
+          "description": "Adicionar GET /api/teams/my-team/summary para a home medica sem expor membros ou escalas de terceiros.",
+          "acceptance_criteria": [
+            "A resposta inclui somente equipe, setor, papel e primariedade das associacoes do medico autenticado.",
+            "O endpoint nao retorna membros, emails ou escalas de outros medicos e preserva /api/teams/my-team para consumidores existentes.",
+            "Ausencia de associacoes retorna estrutura valida com lista vazia e dados limitados ao hospital da sessao.",
+            "A rota exige role doctor e possui testes de isolamento entre hospitais."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "supabase/migrations/040_mandatory_campaigns.sql",
+          "backend/api/routes/lessons.py",
+          "backend/api/routes/schedule.py",
+          "backend/api/routes/teams.py",
+          "backend/api/routes/test_attempts.py",
+          "backend/services/team_service.py",
+          "backend/services/mandatory_campaign_service.py",
+          "backend/models/lessons.py",
+          "backend/models/schedule.py",
+          "backend/models/teams.py"
+        ],
+        "key_interfaces": [
+          "test_attempts",
+          "tracks.required_score",
+          "ScheduleSlot",
+          "MyTeamResponse",
+          "get_current_user",
+          "IdempotencyService"
+        ],
+        "architecture_notes": "Reutilizar contratos e regras existentes de escala, trilhas, aulas, tentativas e equipes. A selecao de proxima aula e proxima escala deve permanecer no backend; o frontend somente apresenta a decisao."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-003"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-005",
+      "index": 4,
+      "name": "Cockpit e ciclo de intervencoes no backend",
+      "description": "Consolidar o cockpit hospital-scoped por risco e completar o ciclo de intervencoes com responsavel, prazo, execucao e resultado.",
+      "coder_agent_id": "backend-developer",
+      "stack": [
+        "FastAPI",
+        "Python",
+        "PostgreSQL",
+        "Redis",
+        "Paginacao por cursor"
+      ],
+      "features": [
+        {
+          "id": "feat-016",
+          "name": "Cockpit operacional por equipe",
+          "description": "Implementar ou ajustar GET /api/manager/cockpit para retornar fila de equipes, risco explicavel, contadores, evidencias, acoes e dados parciais.",
+          "acceptance_criteria": [
+            "A resposta contem no maximo 50 equipes por pagina, next_cursor quando aplicavel e itens com team, risk_level, counters, risk_factors, actions e partial_data.",
+            "Os cinco filtros risk_level, team_id, track_id, doubt_status e has_schedule_exposure aceitam somente valores validos e sao combinaveis.",
+            "Falha parcial retorna 200 com partial_data=true e partial_data_reason obrigatorio, mantendo a equipe visivel e restringindo acoes sem evidencia suficiente.",
+            "Toda leitura usa hospital_id da sessao, cacheia por hospital e filtros e nao inclui narrativa de ROI, economia ou causalidade financeira."
+          ]
+        },
+        {
+          "id": "feat-017",
+          "name": "Acoes e intervencoes rastreaveis",
+          "description": "Integrar o cockpit ao endpoint de criacao de intervencoes, com validacao de fator, titulo, destino interno e idempotencia.",
+          "acceptance_criteria": [
+            "POST /api/manager/interventions aceita team_id, risk_factor_type e title de 1 a 200 caracteres, validando o enum de fatores e o hospital.",
+            "A resposta 201 inclui contrato atual da intervencao, incluindo estado, timestamps e referencias preenchidas.",
+            "Acoes do cockpit usam somente hrefs internos permitidos e referenciam equipe, duvidas, trilhas, escala ou intervencoes.",
+            "Erros 400, 404, 409 e 422 nao vazam dados de outro tenant nem stack trace."
+          ]
+        },
+        {
+          "id": "feat-018",
+          "name": "Fechamento do ciclo da intervencao",
+          "description": "Disponibilizar leitura e mutacao das propriedades responsavel, prazo, execucao, estado e resultado de intervencoes existentes.",
+          "acceptance_criteria": [
+            "Uma intervencao pode ser atribuida a responsavel, receber due_date, mudar entre open, in_progress, completed e cancelled e registrar result_note.",
+            "Nao e possivel marcar completed sem registro de execucao ou resultado minimo conforme o contrato validado.",
+            "Atraso e calculado de forma deterministica a partir do prazo e estado, sem alterar dados de pacientes.",
+            "Cada mutacao exige origem valida, Idempotency-Key, auditoria imutavel e invalida cockpit somente apos commit."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/api/routes/manager.py",
+          "backend/services/educational_risk_service.py",
+          "backend/services/manager_cockpit_service.py",
+          "backend/services/educational_intervention_service.py",
+          "backend/models/manager.py",
+          "backend/models/educational_interventions.py",
+          "backend/services/audit_logger.py",
+          "backend/services/idempotency_service.py",
+          "backend/core/cache.py"
+        ],
+        "key_interfaces": [
+          "ManagerCockpitResponse",
+          "CockpitFilters",
+          "EducationalIntervention",
+          "InterventionStatus",
+          "EducationalRiskService",
+          "EducationalInterventionService"
+        ],
+        "architecture_notes": "Preservar contratos gerenciais existentes quando nao conflitarem com a SPEC, mas normalizar partial_data para o contrato novo. O cockpit e a fila operacional principal e nao deve calcular ou apresentar impacto financeiro."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-003"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-006",
+      "index": 5,
+      "name": "Contratos e camada de API frontend",
+      "description": "Criar tipos de dominio, adaptadores snake_case/camelCase, clientes API, hooks SWR e tratamento comum de autenticao, mutacao e invalidacao para as jornadas novas.",
+      "coder_agent_id": "frontend-developer",
+      "stack": [
+        "Next.js 14",
+        "React 18",
+        "TypeScript",
+        "SWR",
+        "Tailwind CSS"
+      ],
+      "features": [
+        {
+          "id": "feat-019",
+          "name": "Tipos e adaptadores de dominio",
+          "description": "Adicionar tipos frontend para cockpit, campanhas, intervencoes, proxima aula, proxima escala, equipes resumidas e conclusao.",
+          "acceptance_criteria": [
+            "Payloads snake_case sao convertidos em um ponto central para tipos camelCase, sem aliases conflitantes no mesmo objeto.",
+            "Tipos de campanha representam draft, active, archived, escopos, overrides, resumo de atribuicoes e datas opcionais.",
+            "Track, TrackWithLessons e Lesson permanecem compativeis e sem obrigatoriedade de campos de campanha.",
+            "Os tipos limitam risk_level da API a high, medium e low, deixando os rotulos Alto, Medio e Baixo para a UI."
+          ]
+        },
+        {
+          "id": "feat-020",
+          "name": "Clientes de campanhas e jornada medica",
+          "description": "Implementar mandatoryCampaignsApi, lessonApi.complete, scheduleApi.getMyNextShift e teamsApi.getMyTeamSummary com os contratos definidos.",
+          "acceptance_criteria": [
+            "Toda mutacao envia Idempotency-Key, body correto e nao envia doctor_id para endpoints de escopo medico.",
+            "mandatoryCampaignsApi possui list, get, create, replaceScope, activate, updateDueDate e archive.",
+            "Clientes tratam 401, 403, 404, 409, 422 e 429 conforme o wrapper existente, preservando mensagens recuperaveis.",
+            "Apos conclusao de aula ou mutacao de campanha, as chaves SWR relacionadas sao invalidadas somente quando a API confirma sucesso."
+          ]
+        },
+        {
+          "id": "feat-021",
+          "name": "Hooks de dados",
+          "description": "Adicionar useManagerCockpit, useInterventions, useMandatoryCampaign, useDoctorHome e hooks auxiliares sem mover regras de desempate para o cliente.",
+          "acceptance_criteria": [
+            "useManagerCockpit serializa os cinco filtros, suporta cursor, refresh e mutate, mantendo filtros durante erro ou retry.",
+            "useMandatoryCampaign resolve somente a campanha corrente por trackId e cria draft quando existe apenas historico archived antes de consultar detalhe.",
+            "useDoctorHome faz consultas independentes para proxima aula, escala, resumo de equipes e duvidas pending limitadas a 20.",
+            "Os hooks expõem loading, erro e mutate por bloco e nao ordenam escalas, aulas ou duvidas no cliente."
+          ]
+        },
+        {
+          "id": "feat-022",
+          "name": "Contrato de autenticacao para mutacoes",
+          "description": "Alinhar o fetch wrapper, sessao e tratamento de erros aos endpoints protegidos sem expor tokens privilegiados.",
+          "acceptance_criteria": [
+            "O cliente envia cookie de sessao e Authorization Bearer quando o fluxo existente exigir, sem enviar service role ou outro segredo ao navegador.",
+            "401 limpa estado protegido e direciona para login; 403 exibe acesso negado; 404, 409, 422 e timeout permanecem recuperaveis.",
+            "O wrapper envia origem valida e chave de idempotencia em toda mutacao nova.",
+            "As chaves de cache incluem hospital e usuario somente quando derivados da sessao no backend, nunca de payload controlado pelo cliente."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "frontend/types/index.ts",
+          "frontend/lib/api/client.ts",
+          "frontend/lib/api/cockpit.ts",
+          "frontend/lib/api/interventions.ts",
+          "frontend/lib/api/schedule.ts",
+          "frontend/lib/api/teams.ts",
+          "frontend/lib/api/doubt.ts",
+          "frontend/lib/api/tracks.ts",
+          "frontend/lib/hooks/useManagerData.ts",
+          "frontend/lib/fetch.ts"
+        ],
+        "key_interfaces": [
+          "ApiResponse",
+          "CockpitFilters",
+          "ManagerCockpitResponse",
+          "EducationalIntervention",
+          "ScheduleSlot",
+          "MyTeamResponse",
+          "useSWR",
+          "mutate"
+        ],
+        "architecture_notes": "Reutilizar o wrapper HTTP e convencoes SWR existentes. A pagina nao deve interpretar a decisao de proxima aula, escala ou ordenacao de duvidas; apenas renderizar dados ja decididos pelo backend."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003",
+        "sprint-004",
+        "sprint-005"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-007",
+      "index": 6,
+      "name": "Cockpit gerencial e intervencoes na UI",
+      "description": "Transformar o cockpit em entrada operacional do gestor, remover a jornada financeira do dashboard gerencial e permitir iniciar e acompanhar intervencoes.",
+      "coder_agent_id": "nextjs-developer",
+      "stack": [
+        "Next.js 14 App Router",
+        "React 18",
+        "TypeScript",
+        "SWR",
+        "Tailwind CSS",
+        "Radix",
+        "Lucide"
+      ],
+      "features": [
+        {
+          "id": "feat-023",
+          "name": "Entrada gerencial e cockpit",
+          "description": "Fazer /manager/dashboard redirecionar para /manager/cockpit e proteger a fila com requiredRole manager.",
+          "acceptance_criteria": [
+            "Acessar /manager/dashboard redireciona no nivel da rota para /manager/cockpit sem renderizar dashboard financeiro.",
+            "Usuario nao autenticado segue para login, medico segue para /dashboard e role incompatvel recebe bloqueio sem requisicao de dados gerenciais.",
+            "O cockpit renderiza equipes com risco, fatores, evidencias, contadores e acoes usando dados tipados do backend.",
+            "Nenhum texto, card, KPI, grafico ou chamada de API apresenta ROI, economia, glosa, retencao ou causalidade financeira."
+          ]
+        },
+        {
+          "id": "feat-024",
+          "name": "Filtros, cursor e estados operacionais",
+          "description": "Adicionar FilterBar, refresh, paginacao por cursor e estados loading, vazio, parcial e erro recuperavel.",
+          "acceptance_criteria": [
+            "A UI envia somente risk_level high, medium ou low ao backend e exibe os rotulos Alto, Medio e Baixo.",
+            "Os cinco filtros sao combinaveis, permanecem ao recarregar ou falhar e limpar filtros retorna todos a vazio/null e revalida a chave SWR.",
+            "Em partial_data=true a equipe permanece visivel com o aviso 'Dados parciais: revise antes de agir' e acoes insuficientes ficam desabilitadas.",
+            "Refresh aborta ou invalida a consulta anterior, exibe loading e preserva filtros; timeout e 429 oferecem retry."
+          ]
+        },
+        {
+          "id": "feat-025",
+          "name": "Acoes rapidas e dialogo de intervencao",
+          "description": "Adicionar QuickActionBar e InterventionDialog para criar intervencoes a partir da equipe e do fator de risco.",
+          "acceptance_criteria": [
+            "O dialogo preenche teamId e riskFactorType, exige titulo de 1 a 200 caracteres e mostra erros de validacao sem fechar o formulario.",
+            "O envio exibe loading, usa Idempotency-Key pelo cliente e trata sucesso, 409 e 422 com mensagens recuperaveis.",
+            "Sucesso fecha o dialogo e revalida cockpit e lista de intervencoes sem reload completo.",
+            "Acoes usam botoes e icones Lucide com labels acessiveis, foco visivel e navegacao por teclado."
+          ]
+        },
+        {
+          "id": "feat-026",
+          "name": "Resumo do ciclo de intervencao",
+          "description": "Exibir e editar responsavel, prazo, estado, execucao e resultado das intervencoes no fluxo gerencial existente.",
+          "acceptance_criteria": [
+            "O gestor consegue visualizar responsavel, due_date, status, is_overdue e result_note da intervencao.",
+            "A UI permite transicoes open, in_progress, completed e cancelled respeitando validacao do backend.",
+            "Ao concluir, a tela exige ou apresenta o registro de execucao/resultado retornado pelo contrato.",
+            "Erros recuperaveis mantem os campos preenchidos e o estado da lista sem perder dados digitados."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "frontend/app/manager/dashboard/page.tsx",
+          "frontend/app/manager/cockpit/page.tsx",
+          "frontend/app/manager/interventions/page.tsx",
+          "frontend/components/DashboardLayout.tsx",
+          "frontend/components/manager/InterventionDrawer.tsx",
+          "frontend/lib/api/cockpit.ts",
+          "frontend/lib/api/interventions.ts",
+          "frontend/lib/hooks/useManagerData.ts",
+          "frontend/types/index.ts"
+        ],
+        "key_interfaces": [
+          "DashboardLayout requiredRole",
+          "ManagerCockpitResponse",
+          "CockpitFilters",
+          "EducationalIntervention",
+          "useManagerCockpit",
+          "useInterventions"
+        ],
+        "architecture_notes": "Preservar componentes e estilos existentes do DashboardLayout. O cockpit deve ser denso e operacional, sem cards financeiros ou narrativa de impacto causal. Em mobile, filtros ficam recolhiveis e acoes permanecem acessiveis no rodape de cada equipe."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003",
+        "sprint-005",
+        "sprint-006"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-008",
+      "index": 7,
+      "name": "Configuracao visual de campanhas",
+      "description": "Adicionar a jornada de configuracao de campanhas obrigatorias por trilha, com prazo, escopos, overrides, ativacao explicita, arquivamento e estados recuperaveis.",
+      "coder_agent_id": "nextjs-developer",
+      "stack": [
+        "Next.js 14 App Router",
+        "React 18",
+        "TypeScript",
+        "SWR",
+        "Tailwind CSS",
+        "Radix",
+        "Lucide"
+      ],
+      "features": [
+        {
+          "id": "feat-027",
+          "name": "Entrada de campanhas no catalogo",
+          "description": "Adicionar acoes de campanha ao catalogo /manager/tracks sem misturar a configuracao obrigatoria com o formulario basico de trilhas.",
+          "acceptance_criteria": [
+            "Cada trilha ativa possui acao clara para configurar campanha apontando para /manager/tracks/{trackId}/campaign.",
+            "O catalogo nao adiciona campos obrigatorios de campanha ao contrato de Track.",
+            "Campanha corrente draft ou active e distinguida de historico archived na navegacao.",
+            "A rota e protegida para manager e nao permite que trackId seja usado como campaign_id."
+          ]
+        },
+        {
+          "id": "feat-028",
+          "name": "Editor de prazo e escopo",
+          "description": "Criar pagina e componentes de edicao de campanha com data, equipes, setores e overrides pesquisaveis.",
+          "acceptance_criteria": [
+            "A pagina exibe track_title, estado, currentDueDate, originalDueDate, equipes, setores, overrides e resumo de atribuicoes.",
+            "Salvar escopo envia a substituicao integral de team_ids, sector_ids e doctor_overrides, mantendo selecoes pesquisaveis em mobile.",
+            "Definir prazo exibe validacao para data anterior ao dia corrente e confirma a data vigente retornada pelo backend.",
+            "Listas vazias informam que nao ha equipes, setores ou medicos elegiveis e nao atribuem todos por padrao."
+          ]
+        },
+        {
+          "id": "feat-029",
+          "name": "Ativacao e arquivamento explicitos",
+          "description": "Adicionar dialogos de confirmacao, bloqueios e estados para ativar ou arquivar campanhas.",
+          "acceptance_criteria": [
+            "Ativar campanha exige confirmacao explicita, bloqueia a acao sem prazo ou fonte positiva de escopo e mostra erro 422 sem perder o formulario.",
+            "Apos ativacao a tela mostra status active, activated_at, prazo original e prazo vigente, alem do resumo atualizado.",
+            "Arquivar campanha exige confirmacao, mostra o efeito sobre atribuicoes ativas e muda o estado para archived sem oferecer reativacao.",
+            "Replay, conflito 409 e erro de rede sao exibidos como estados recuperaveis e nao disparam mutacoes automaticas."
+          ]
+        },
+        {
+          "id": "feat-030",
+          "name": "Estados, acessibilidade e revalidacao",
+          "description": "Completar skeletons, erro, empty states, feedback de sucesso e invalidacao da pagina de campanha.",
+          "acceptance_criteria": [
+            "Formulario e resumo possuem skeleton proprio durante carregamento e retry manual em erros recuperaveis.",
+            "Dialogos usam componentes Radix, labels associadas, foco visivel, mensagens de erro associadas e botoes com icones Lucide.",
+            "Cada mutacao revalida detalhe e resumo somente apos confirmacao de sucesso.",
+            "A pagina nunca consulta detalhe nem executa mutacao enquanto a resolucao ou criacao da campanha corrente ainda estiver pendente."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "frontend/app/manager/tracks/page.tsx",
+          "frontend/app/manager/tracks/[trackId]/lessons/page.tsx",
+          "frontend/components/DashboardLayout.tsx",
+          "frontend/lib/api/tracks.ts",
+          "frontend/lib/api/mandatoryCampaigns.ts",
+          "frontend/lib/hooks/useMandatoryCampaign.ts",
+          "frontend/types/index.ts"
+        ],
+        "key_interfaces": [
+          "mandatoryCampaignsApi.list",
+          "mandatoryCampaignsApi.create",
+          "mandatoryCampaignsApi.replaceScope",
+          "mandatoryCampaignsApi.activate",
+          "mandatoryCampaignsApi.updateDueDate",
+          "mandatoryCampaignsApi.archive",
+          "useMandatoryCampaign"
+        ],
+        "architecture_notes": "A pagina deve resolver a campanha corrente por trackId e nunca tratar trackId como campaign_id. Campanhas archived sao historico; apos arquivamento, uma nova draft pode ser criada. Manter o resumo visivel em mobile."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003",
+        "sprint-006"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-009",
+      "index": 8,
+      "name": "Home operacional do medico",
+      "description": "Transformar /dashboard em uma home medica operacional com proxima aula, escala, equipes, duvida pendente e acesso persistente a troca de plantao.",
+      "coder_agent_id": "nextjs-developer",
+      "stack": [
+        "Next.js 14 App Router",
+        "React 18",
+        "TypeScript",
+        "SWR",
+        "Tailwind CSS",
+        "Lucide"
+      ],
+      "features": [
+        {
+          "id": "feat-031",
+          "name": "Bloco de proxima aula",
+          "description": "Criar NextMandatoryLessonCard com dados do endpoint deterministico e acao de inicio ou conclusao conforme o tipo da aula.",
+          "acceptance_criteria": [
+            "Com pendencia, o bloco mostra trilha, aula, prazo aplicavel, vencimento quando aplicavel e start_url retornado pelo backend.",
+            "Sem pendencia, o bloco mostra estado vazio e nao inventa obrigatoriedade para trilhas sem campanha.",
+            "Aulas sem pos-teste apresentam acao Concluir aula; aulas com pos-teste mantem o fluxo de tentativa e nao permitem marcador indevido.",
+            "Apos conclusao confirmada, a proxima aula global e revalidada sem recarregar a pagina inteira."
+          ]
+        },
+        {
+          "id": "feat-032",
+          "name": "Blocos de escala e equipes",
+          "description": "Criar NextShiftCard e MyTeamsCard usando proxima escala e resumo privado de equipes.",
+          "acceptance_criteria": [
+            "A escala mostra data, turno, equipe e setor quando presentes; sem escala futura exibe mensagem explicita.",
+            "Equipes mostram todas as associacoes do proprio medico, setor, papel e primariedade sem membros ou escalas de terceiros.",
+            "Falha de escala nao oculta aula, duvida, equipes ou link de troca; cada bloco possui loading, sucesso, vazio e erro independente.",
+            "A interface preserva a ordem operacional proxima aula, escala/equipes, duvida e troca em desktop e mobile."
+          ]
+        },
+        {
+          "id": "feat-033",
+          "name": "Duvida pendente e troca de plantao",
+          "description": "Criar PendingDoubtCard e ShiftSwapLink para a duvida pending mais recente e acesso permanente a /shifts/swap.",
+          "acceptance_criteria": [
+            "O card mostra somente a duvida pending mais recente retornada pelo backend, status, resumo existente e link para /doubts.",
+            "Duvidas answered nao aparecem como pendencia; ausencia de pending mostra exatamente 'Nao ha duvidas aguardando resposta'.",
+            "O link para /shifts/swap permanece visivel e habilitado com ou sem escala futura.",
+            "Erro de duvidas oferece retry sem remover os demais blocos carregados."
+          ]
+        },
+        {
+          "id": "feat-034",
+          "name": "Responsividade e protecao de acesso",
+          "description": "Integrar DoctorHome a /dashboard com protecao para doctor e estados de sessao sem vazar dados gerenciais.",
+          "acceptance_criteria": [
+            "A home e acessivel para doctor autenticado e usuarios nao autenticados sao direcionados ao login pelo fluxo existente.",
+            "Gestor nao recebe dados de home medica por engano e o endpoint nao recebe doctor_id do cliente.",
+            "Cada bloco respeita a largura minima do design system, nao sobrepoe texto e permanece utilizavel em telas estreitas.",
+            "401 limpa sessao e redireciona; erros recuperaveis preservam dados ja carregados e exibem retry manual por bloco."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "frontend/app/dashboard/page.tsx",
+          "frontend/app/doubts/page.tsx",
+          "frontend/app/shifts/swap/page.tsx",
+          "frontend/app/lessons/[lessonId]/LessonDetailClient.tsx",
+          "frontend/components/DashboardLayout.tsx",
+          "frontend/components/my-team/MyTeamCard.tsx",
+          "frontend/components/my-team/TodayTeamSchedule.tsx",
+          "frontend/lib/api/schedule.ts",
+          "frontend/lib/api/doubt.ts",
+          "frontend/lib/hooks/useDoctorHome.ts",
+          "frontend/lib/api/mandatoryCampaigns.ts"
+        ],
+        "key_interfaces": [
+          "DoctorHome",
+          "NextMandatoryLesson",
+          "NextShift",
+          "MyTeamResponse",
+          "useDoctorHome",
+          "lessonApi.complete"
+        ],
+        "architecture_notes": "O cliente nao ordena escalas, aulas ou duvidas. Reutilizar DashboardLayout e o fluxo de troca existente. A home nao deve conter IA clinica, indicadores financeiros ou membros de outras equipes."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-003",
+        "sprint-004",
+        "sprint-006"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-010",
+      "index": 9,
+      "name": "Terminologia, navegacao e controles de acesso",
+      "description": "Corrigir textos e caracteres corrompidos visiveis, alinhar a navegacao as jornadas operacionais e reforcar a protecao de roles e do nome oficial da sessao.",
+      "coder_agent_id": "frontend-developer",
+      "stack": [
+        "Next.js 14",
+        "React",
+        "TypeScript",
+        "FastAPI",
+        "Autenticacao"
+      ],
+      "features": [
+        {
+          "id": "feat-035",
+          "name": "Limpeza de copy e encoding",
+          "description": "Auditar e corrigir labels, titulos, mensagens e caracteres corrompidos nas telas impactadas pela feature.",
+          "acceptance_criteria": [
+            "Nao existem sequencias visiveis de mojibake em paginas, componentes, labels ou mensagens relacionadas ao cockpit, campanhas, home, duvidas, escala e intervencoes.",
+            "A terminologia usa consistentemente medico, gestor, trilha, aula, equipe, setor, duvida, escala, intervencao e troca de plantao.",
+            "Mensagens de estado e acoes seguem as copies aprovadas: Salvar escopo, Definir prazo, Ativar campanha e Arquivar campanha.",
+            "Nenhuma tela afetada inclui alegacoes de ROI, economia, retencao, glosas, causalidade ou impacto financeiro."
+          ]
+        },
+        {
+          "id": "feat-036",
+          "name": "Navegacao operacional",
+          "description": "Atualizar Sidebar, Header e menus responsivos para destacar cockpit gerencial, home medica e fluxos preservados.",
+          "acceptance_criteria": [
+            "Gestor encontra cockpit, campanhas, intervencoes, escala, trocas, trilhas, equipe e duvidas com labels hospitalares consistentes.",
+            "Medico encontra dashboard operacional, trilhas, duvidas, minha equipe, escalas e troca de plantao sem receber links gerenciais.",
+            "O acesso a /manager/dashboard redireciona para /manager/cockpit e o acesso a /dashboard preserva a jornada medica.",
+            "Rotas legadas fora de escopo nao sao promovidas na navegacao principal."
+          ]
+        },
+        {
+          "id": "feat-037",
+          "name": "Roles e sessao oficial",
+          "description": "Alinhar middleware frontend, configuracao e contratos ao cookie oficial sl_academy_session e aos redirects por role.",
+          "acceptance_criteria": [
+            "Backend, frontend, logout, middleware, exemplos de ambiente e testes usam sl_academy_session; oslo_session nao e aceito nessa feature.",
+            "DashboardLayout e ProtectedRoute impedem acesso visual incompatvel, sem substituir a autorizacao do backend.",
+            "O frontend nao recebe nem armazena SUPABASE_SERVICE_ROLE_KEY ou qualquer segredo privilegiado.",
+            "Apos logout, cookie e cache protegido sao invalidados e telas protegidas nao continuam acessiveis por estado local stale."
+          ]
+        },
+        {
+          "id": "feat-038",
+          "name": "Restricao de IA",
+          "description": "Garantir que qualquer assistente ou acao de IA permaneça acessivel somente a gestor/admin e nunca seja apresentado como orientacao clinica ao medico.",
+          "acceptance_criteria": [
+            "Componentes de IA nao sao renderizados para usuarios doctor na home ou nas telas medicas.",
+            "Rotas e endpoints de IA preservam a restricao manager/admin existente e nao recebem novos caminhos de orientacao clinica.",
+            "Nenhuma copy da home medica sugere recomendacao clinica, simulacao clinica ou decisao automatizada.",
+            "A navegacao principal nao promove fluxos de IA para medicos."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "frontend/components/Sidebar.tsx",
+          "frontend/components/Header.tsx",
+          "frontend/components/DashboardLayout.tsx",
+          "frontend/components/ProtectedRoute.tsx",
+          "frontend/lib/auth.ts",
+          "frontend/lib/contexts/AuthContext.tsx",
+          "frontend/middleware.ts",
+          "backend/core/config.py",
+          "backend/middleware/auth.py",
+          "SPEC_PROGRESS.md"
+        ],
+        "key_interfaces": [
+          "ProtectedRoute",
+          "DashboardLayout requiredRole",
+          "AuthContext",
+          "sl_academy_session",
+          "AIAssistantButton",
+          "require_role"
+        ],
+        "architecture_notes": "Preservar alteracoes existentes do worktree e corrigir somente superficies relacionadas. A validacao client-side e apenas UX; toda permissao continua sendo decidida no backend e pelo RLS."
+      },
+      "dependencies": [
+        "sprint-006",
+        "sprint-007",
+        "sprint-008",
+        "sprint-009"
+      ],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    },
+    {
+      "id": "sprint-011",
+      "index": 10,
+      "name": "Testes de integracao e hardening final",
+      "description": "Fechar a entrega com testes backend e frontend cobrindo contratos, autorizacao, RLS, idempotencia, estados de UI, isolamento de tenant e ausencia de regressao financeira.",
+      "coder_agent_id": "fullstack-developer",
+      "stack": [
+        "Pytest",
+        "FastAPI",
+        "PostgreSQL",
+        "Jest",
+        "React Testing Library",
+        "TypeScript"
+      ],
+      "features": [
+        {
+          "id": "feat-039",
+          "name": "Testes de banco, RPC e isolamento",
+          "description": "Adicionar cobertura para migration, constraints, RLS, RPCs, auditoria, idempotencia e reconciliacao de atribuicoes.",
+          "acceptance_criteria": [
+            "Testes cobrem RLS entre hospitais, manager versus doctor, recursos 404 nao enumeraveis, escrita direta negada e isolamento de lesson_completions.",
+            "Testes cobrem unicidade corrente, multiplos archived, arquivamento terminal, retorno idempotente e criacao de nova draft apos arquivamento.",
+            "Testes cobrem ativacao, escopo vazio, precedencia de exclude, entrada, saida, retorno, prazo tardio e preservacao de historico.",
+            "Falha de auditoria ou materializacao demonstra rollback da mutacao composta."
+          ]
+        },
+        {
+          "id": "feat-040",
+          "name": "Testes de rotas e contratos",
+          "description": "Adicionar testes das rotas novas e existentes afetadas, incluindo filtros, status, headers, erros e contratos snake_case.",
+          "acceptance_criteria": [
+            "Testes cobrem 401, 403, 404, 409, 422, origem invalida, ausencia de Idempotency-Key e replay idempotente.",
+            "GET /api/manager/cockpit aceita somente high, medium e low e valida os cinco filtros; cursor limita a 50 equipes.",
+            "Testes cobrem proxima aula, conclusao, proxima escala, resumo de equipes, duvidas pending e ausencia de doctor_id arbitrario.",
+            "Contratos existentes de tracks, lessons, schedule, teams, doubts e shift swap permanecem retrocompativeis."
+          ]
+        },
+        {
+          "id": "feat-041",
+          "name": "Testes frontend e estados de recuperacao",
+          "description": "Cobrir hooks, adaptadores, paginas e componentes das jornadas gerencial e medica com Jest e React Testing Library.",
+          "acceptance_criteria": [
+            "Testes cobrem redirect de manager dashboard, cockpit com filtros, vazio, erro, partial_data, refresh, intervencao e invalidacao sem reload.",
+            "Testes cobrem resolucao de campanha corrente, criacao apos archived, formularios de prazo/escopo, ativacao, arquivamento e erros recuperaveis.",
+            "Testes cobrem home medica com falha isolada por bloco, proxima aula, escala, equipes, duvida, link de troca e conclusao.",
+            "Testes verificam ausencia de IA para doctor, ausencia de narrativa financeira e ausencia de mojibake nas superficies impactadas."
+          ]
+        },
+        {
+          "id": "feat-042",
+          "name": "Verificacao operacional final",
+          "description": "Executar lint, typecheck, testes backend/frontend, buscas negativas e registrar resultados sem modificar alteracoes nao relacionadas.",
+          "acceptance_criteria": [
+            "backend pytest e frontend test:ci passam para os testes afetados, ou falhas ambientais ficam documentadas sem serem confundidas com falhas de implementacao.",
+            "frontend tsc --noEmit e eslint passam nos arquivos alterados; backend usa black e flake8 conforme as instrucoes do repositorio.",
+            "Busca negativa nao encontra secrets, service role no frontend, doctor_id arbitrario em requests de jornada ou referencias financeiras nas telas novas.",
+            "A verificacao confirma que nenhuma migration recria tabelas existentes, nenhum segredo foi commitado e nenhuma alteracao preexistente do worktree foi revertida."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/tests/test_manager_authorization.py",
+          "backend/tests/test_manager_write_paths.py",
+          "backend/tests/test_rls_rpc_security.py",
+          "backend/tests/test_my_team_contracts.py",
+          "backend/tests/test_schedule_routes.py",
+          "backend/tests/test_role_restrictions.py",
+          "frontend/__tests__/app/manager/cockpit.test.tsx",
+          "frontend/__tests__/components/navigation-labels.test.tsx",
+          "frontend/__tests__/lib/api.test.ts",
+          "frontend/types/index.ts",
+          "SPEC_PROGRESS.md"
+        ],
+        "key_interfaces": [
+          "pytest fixtures de autenticacao e tenant",
+          "ManagerCockpitResponse",
+          "MandatoryCampaign",
+          "useMandatoryCampaign",
+          "useDoctorHome",
+          "DashboardLayout",
+          "Idempotency-Key",
+          "sl_academy_session"
+        ],
+        "architecture_notes": "Testar contra os contratos da SPEC e os padroes de testes existentes. Nao remover testes ou alteracoes previas do SPEC_PROGRESS. O resultado deve distinguir falha ambiental de regressao real e manter o escopo sem painel financeiro."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003",
+        "sprint-004",
+        "sprint-005",
+        "sprint-006",
+        "sprint-007",
+        "sprint-008",
+        "sprint-009",
+        "sprint-010"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    }
+  ],
+  "metadata": {
+    "version": 1,
+    "created_at": "2026-07-19T19:13:18.520Z",
+    "total_sprints": 11,
+    "total_features": 42
+  }
+}

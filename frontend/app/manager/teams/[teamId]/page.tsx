@@ -7,13 +7,14 @@ import { DashboardLayout } from '@/components/DashboardLayout';
 import { InterventionDrawer } from '@/components/manager/InterventionDrawer';
 import { ManagerAiActions } from '@/components/manager/ManagerAiActions';
 import { useTeamDossier } from '@/lib/hooks/useManagerData';
+import { formatCriticality, formatRiskLevel } from '@/lib/domain-labels';
 import { useState } from 'react';
-import type { InterventionCreate, ManagerAIInterventionSuggestionResult, RiskLevel, TeamDossier } from '@/types';
+import type { ApiRiskLevel, InterventionCreate, ManagerAIInterventionSuggestionResult, TeamDossier } from '@/types';
 
-const RISK_CLASS: Record<RiskLevel, string> = {
-  Alto: 'bg-red-50 text-red-700 ring-red-200',
-  Medio: 'bg-amber-50 text-amber-700 ring-amber-200',
-  Baixo: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
+const RISK_CLASS: Record<ApiRiskLevel, string> = {
+  high: 'bg-red-50 text-red-700 ring-red-200',
+  medium: 'bg-amber-50 text-amber-700 ring-amber-200',
+  low: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
 };
 
 function formatPercent(value: number): string {
@@ -62,19 +63,20 @@ function TeamDossierContent({
           <div>
             <h1 className="text-3xl font-black text-slate-950 dark:text-white">{dossier.team.name}</h1>
             <p className="mt-2 text-sm font-semibold text-slate-500 dark:text-slate-300">
-              Equipe ativa · {dossier.doctors.length} médicos vinculados
+              Equipe ativa · {dossier.doctors.length}{' '}
+              {dossier.doctors.length === 1 ? 'médico vinculado' : 'médicos vinculados'}
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
             <span className={`rounded-full px-3 py-1 text-xs font-black uppercase tracking-widest ring-1 ${RISK_CLASS[dossier.risk_level]}`}>
-              Risco {dossier.risk_level}
+              Risco {formatRiskLevel(dossier.risk_level)}
             </span>
             <button
               type="button"
               onClick={() =>
                 onCreate({
-                  team_id: dossier.team.id,
-                  origin_type: 'team_dossier',
+                  teamId: dossier.team.id,
+                  originType: 'team_dossier',
                   title: `Intervenção educacional: ${dossier.team.name}`,
                 })
               }
@@ -100,12 +102,12 @@ function TeamDossierContent({
         }}
         onSuggestionReady={(result: ManagerAIInterventionSuggestionResult) =>
           onCreate({
-            team_id: result.team_id,
-            doctor_id: result.doctor_id ?? undefined,
-            origin_type: result.origin_type,
+            teamId: result.team_id,
+            doctorId: result.doctor_id ?? undefined,
+            originType: result.origin_type,
             title: result.title,
             description: result.description,
-            due_date: result.due_date ?? undefined,
+            dueDate: result.due_date ?? undefined,
           })
         }
       />
@@ -146,7 +148,7 @@ function TeamDossierContent({
                 <Link key={doctor.doctor.id} href={`/manager/doctors/${doctor.doctor.id}`} className="flex items-center justify-between rounded-xl bg-slate-50 p-4 hover:bg-slate-100 dark:bg-[#041329] dark:hover:bg-white/5">
                   <span className="font-black text-slate-900 dark:text-white">{doctor.doctor.name}</span>
                   <span className={`rounded-full px-2 py-1 text-[10px] font-black uppercase ring-1 ${RISK_CLASS[doctor.risk_level]}`}>
-                    {doctor.risk_level}
+                    {formatRiskLevel(doctor.risk_level)}
                   </span>
                 </Link>
               ))}
@@ -180,7 +182,8 @@ function TeamDossierContent({
                 <div key={doubt.id} className="rounded-xl bg-slate-50 p-4 dark:bg-[#041329]">
                   <p className="font-black text-slate-950 dark:text-white">{doubt.doctor.name}</p>
                   <p className="mt-1 text-xs font-semibold text-slate-500">
-                    {doubt.track.name} · {doubt.criticality ?? 'Media'} · {formatDate(doubt.created_at)}
+                    {doubt.track.name} · {formatCriticality(doubt.criticality)} ·{' '}
+                    {formatDate(doubt.created_at)}
                   </p>
                 </div>
               ))}

@@ -19,10 +19,9 @@ import os
 import sys
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
-from typing import Any, Optional
+from typing import Optional
 from unittest.mock import MagicMock, patch
-
-import pytest
+from uuid import NAMESPACE_URL, uuid5
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -53,12 +52,17 @@ from services.educational_risk_service import EducationalRiskService  # noqa: E4
 
 # ── Constants ──────────────────────────────────────────────────────────────────
 
-HOSPITAL_ID = "hospital-1"
-TEAM_ID = "team-1"
-DOCTOR_ID = "doctor-1"
-DOCTOR_ID_2 = "doctor-2"
-TRACK_ID = "track-1"
-LESSON_ID = "lesson-1"
+
+def _uuid(label: str) -> str:
+    return str(uuid5(NAMESPACE_URL, label))
+
+
+HOSPITAL_ID = _uuid("hospital-1")
+TEAM_ID = _uuid("team-1")
+DOCTOR_ID = _uuid("doctor-1")
+DOCTOR_ID_2 = _uuid("doctor-2")
+TRACK_ID = _uuid("track-1")
+LESSON_ID = _uuid("lesson-1")
 
 _CREATED_AT_PAST = "2026-01-01T00:00:00+00:00"  # always in the past
 _CREATED_AT_RECENT = datetime.now(timezone.utc).isoformat()  # now → not yet breached
@@ -76,7 +80,7 @@ def _make_doubt(
     lesson_id: str = LESSON_ID,
 ) -> dict:
     return {
-        "id": f"doubt-{doctor_id}-{theme}",
+        "id": _uuid(f"doubt-{doctor_id}-{theme}"),
         "profile_id": doctor_id,
         "lesson_id": lesson_id,
         "status": status,
@@ -98,7 +102,7 @@ def _make_intervention(
     due_date: Optional[str] = None,
 ) -> dict:
     return {
-        "id": "intervention-1",
+        "id": _uuid("intervention-1"),
         "team_id": TEAM_ID,
         "doctor_id": None,
         "track_id": None,
@@ -111,12 +115,16 @@ def _make_intervention(
 
 def _make_schedule_slot(doctor_id: str = DOCTOR_ID, required_track_id: str = TRACK_ID) -> dict:
     return {
-        "id": "slot-1",
+        "id": _uuid("slot-1"),
         "doctor_id": doctor_id,
         "slot_date": "2026-12-31",
         "shift": "morning",
         "required_track_id": required_track_id,
-        "schedules": {"id": "schedule-1", "hospital_id": HOSPITAL_ID, "required_track_id": required_track_id},
+        "schedules": {
+            "id": _uuid("schedule-1"),
+            "hospital_id": HOSPITAL_ID,
+            "required_track_id": required_track_id,
+        },
     }
 
 
@@ -179,7 +187,9 @@ def _minimal_snapshot(
         "lessons_by_track": {TRACK_ID: [{"id": LESSON_ID, "track_id": TRACK_ID}]},
         "attempts_by_doctor": attempts_by_doctor,
         "attempts_by_track": defaultdict(list),
-        "latest_activity_by_doctor": {},
+        "latest_activity_by_doctor": {
+            DOCTOR_ID: datetime.now(timezone.utc)
+        },
         "doubts_by_team": doubts_by_team,
         "doubts_by_doctor": doubts_by_doctor,
         "doubts_by_track": defaultdict(list),
@@ -371,7 +381,17 @@ class TestRiskScoring:
         return EducationalRiskService(db=MagicMock())
 
     def test_no_signals_is_baixo(self) -> None:
-        snapshot = _minimal_snapshot()
+        snapshot = _minimal_snapshot(
+            attempts=[
+                {
+                    "profile_id": DOCTOR_ID,
+                    "lesson_id": LESSON_ID,
+                    "track_id": TRACK_ID,
+                    "type": "post",
+                    "score": 100,
+                }
+            ]
+        )
         result = self._service().build_team_risk(team_id=TEAM_ID, snapshot=snapshot)
         assert result["risk_level"] == ManagerRiskLevel.LOW
 
@@ -466,7 +486,6 @@ class TestRiskScoring:
         """Score exactly 3 must yield Medio."""
         # 0 critical doubts, 1 delayed track → score 2+1=3 → Medio
         # To trigger delayed track: doctor has no completed lessons
-        snapshot = _minimal_snapshot()
         # Force delayed_track_count = 1 by calling _build_factors directly
         from models.manager import ManagerRiskCounters
 

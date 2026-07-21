@@ -8,6 +8,8 @@
 import useSWR from 'swr';
 import { trackApi, lessonApi, doubtApi, indicatorApi, testAttemptApi } from '@/lib/api';
 
+export { useDoctorHome } from './useDoctorData';
+
 // SWR configuration
 const swrConfig = {
   revalidateOnFocus: false,

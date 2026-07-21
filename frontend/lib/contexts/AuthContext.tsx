@@ -97,6 +97,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  useEffect(() => {
+    const handleSessionExpired = () => {
+      setUser(null);
+      setLoading(false);
+      if (pathname === '/login' || pathname === '/login-gestor') return;
+      const loginPath = pathname?.startsWith('/manager') ? '/login-gestor' : '/login';
+      const next = pathname?.startsWith('/') ? `&next=${encodeURIComponent(pathname)}` : '';
+      router.replace(`${loginPath}?reason=session_expired${next}`);
+    };
+
+    window.addEventListener('sl-academy:session-expired', handleSessionExpired);
+    return () => window.removeEventListener('sl-academy:session-expired', handleSessionExpired);
+  }, [pathname, router]);
+
   /** Re-fetch user from backend and sync state. */
   const refresh = useCallback(async () => {
     try {

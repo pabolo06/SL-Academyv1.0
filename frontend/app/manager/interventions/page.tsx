@@ -60,12 +60,12 @@ function getErrorMessage(error: unknown): string {
 
 function normalizeFilters(filters: InterventionFilters): InterventionFilters {
   return {
-    team_id: filters.team_id ?? null,
-    doctor_id: filters.doctor_id ?? null,
-    track_id: filters.track_id ?? null,
-    doubt_id: filters.doubt_id ?? null,
+    teamId: filters.teamId ?? null,
+    doctorId: filters.doctorId ?? null,
+    trackId: filters.trackId ?? null,
+    doubtId: filters.doubtId ?? null,
     status: filters.status ?? null,
-    is_overdue: filters.is_overdue ?? null,
+    isOverdue: filters.isOverdue ?? null,
   };
 }
 
@@ -73,7 +73,7 @@ export default function ManagerInterventionsPage() {
   const [filters, setFilters] = useState<InterventionFilters>({ status: 'open' });
   const normalizedFilters = useMemo(() => normalizeFilters(filters), [filters]);
   const { interventions = [], isLoading, isError, refresh } = useInterventions(normalizedFilters);
-  const { teams = [] } = useTeams({ include_inactive: true });
+  const { teams = [] } = useTeams({ includeInactive: true });
   const [draft, setDraft] = useState<InterventionCreate | null>(null);
   const [editing, setEditing] = useState<EducationalIntervention | null>(null);
   const [manualForm, setManualForm] = useState({
@@ -102,11 +102,11 @@ export default function ManagerInterventionsPage() {
     event.preventDefault();
     if (!manualForm.teamId || !manualForm.title.trim()) return;
     setDraft({
-      team_id: manualForm.teamId,
+      teamId: manualForm.teamId,
       title: manualForm.title.trim(),
       description: manualForm.description.trim() || undefined,
-      due_date: manualForm.dueDate || undefined,
-      origin_type: 'manual',
+      dueDate: manualForm.dueDate || undefined,
+      originType: 'manual',
     });
   }
 
@@ -147,8 +147,8 @@ export default function ManagerInterventionsPage() {
           <div className="grid gap-3 md:grid-cols-6">
             <select
               aria-label="Equipe"
-              value={filters.team_id ?? ''}
-              onChange={(event) => updateFilter('team_id', event.target.value)}
+              value={filters.teamId ?? ''}
+              onChange={(event) => updateFilter('teamId', event.target.value)}
               className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm font-bold dark:border-white/10 dark:bg-[#041329] dark:text-white"
             >
               <option value="">Todas as equipes</option>
@@ -156,19 +156,19 @@ export default function ManagerInterventionsPage() {
                 <option key={team.id} value={team.id}>{team.name}</option>
               ))}
             </select>
-            <input aria-label="Médico" placeholder="ID médico" value={filters.doctor_id ?? ''} onChange={(event) => updateFilter('doctor_id', event.target.value)} className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm font-bold dark:border-white/10 dark:bg-[#041329] dark:text-white" />
-            <input aria-label="Trilha" placeholder="ID trilha" value={filters.track_id ?? ''} onChange={(event) => updateFilter('track_id', event.target.value)} className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm font-bold dark:border-white/10 dark:bg-[#041329] dark:text-white" />
-            <input aria-label="Dúvida" placeholder="ID dúvida" value={filters.doubt_id ?? ''} onChange={(event) => updateFilter('doubt_id', event.target.value)} className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm font-bold dark:border-white/10 dark:bg-[#041329] dark:text-white" />
+            <input aria-label="Médico" placeholder="ID médico" value={filters.doctorId ?? ''} onChange={(event) => updateFilter('doctorId', event.target.value)} className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm font-bold dark:border-white/10 dark:bg-[#041329] dark:text-white" />
+            <input aria-label="Trilha" placeholder="ID trilha" value={filters.trackId ?? ''} onChange={(event) => updateFilter('trackId', event.target.value)} className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm font-bold dark:border-white/10 dark:bg-[#041329] dark:text-white" />
+            <input aria-label="Dúvida" placeholder="ID dúvida" value={filters.doubtId ?? ''} onChange={(event) => updateFilter('doubtId', event.target.value)} className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm font-bold dark:border-white/10 dark:bg-[#041329] dark:text-white" />
             <select
               aria-label="Atraso"
               value={
-                filters.is_overdue === null || filters.is_overdue === undefined
+                filters.isOverdue === null || filters.isOverdue === undefined
                   ? ''
-                  : String(filters.is_overdue)
+                  : String(filters.isOverdue)
               }
               onChange={(event) => {
                 const value = event.target.value;
-                updateFilter('is_overdue', value === '' ? null : value === 'true');
+                updateFilter('isOverdue', value === '' ? null : value === 'true');
               }}
               className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm font-bold dark:border-white/10 dark:bg-[#041329] dark:text-white"
             >
@@ -199,7 +199,7 @@ export default function ManagerInterventionsPage() {
               className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm font-bold dark:border-white/10 dark:bg-[#041329] dark:text-white"
             >
               <option value="">Equipe</option>
-              {teams.filter((team) => team.is_active).map((team) => (
+              {teams.filter((team) => team.isActive).map((team) => (
                 <option key={team.id} value={team.id}>{team.name}</option>
               ))}
             </select>
@@ -292,23 +292,23 @@ export default function ManagerInterventionsPage() {
                   {interventions.map((intervention) => (
                     <tr key={intervention.id} className="align-top">
                       <td className="px-4 py-3 font-bold text-slate-900 dark:text-white">
-                        {intervention.team_name ?? intervention.team_id}
+                        {intervention.teamName ?? intervention.teamId}
                       </td>
                       <td className="px-4 py-3 text-slate-600 dark:text-slate-300">
-                        {intervention.doctor_name ?? intervention.doctor_id ?? 'Sem médico'}
+                        {intervention.doctorName ?? intervention.doctorId ?? 'Sem médico'}
                       </td>
                       <td className="px-4 py-3 text-slate-600 dark:text-slate-300">
-                        {intervention.track_id ? (
-                          <Link className="font-bold text-indigo-700 dark:text-[#E9C349]" href={`/manager/tracks?track_id=${intervention.track_id}`}>
-                            {intervention.track_id}
+                        {intervention.trackId ? (
+                          <Link className="font-bold text-indigo-700 dark:text-[#E9C349]" href={`/manager/tracks?track_id=${intervention.trackId}`}>
+                            {intervention.trackId}
                           </Link>
                         ) : 'Sem trilha'}
                       </td>
                       <td className="px-4 py-3 text-slate-600 dark:text-slate-300">
-                        {intervention.doubt_id ?? 'Sem dúvida'}
+                        {intervention.doubtId ?? 'Sem dúvida'}
                       </td>
                       <td className="px-4 py-3 text-slate-600 dark:text-slate-300">
-                        {getOriginLabel(intervention.origin_type)}
+                        {getOriginLabel(intervention.originType)}
                       </td>
                       <td className="px-4 py-3">
                         <p className="font-black text-slate-950 dark:text-white">{intervention.title}</p>
@@ -322,18 +322,18 @@ export default function ManagerInterventionsPage() {
                         </span>
                       </td>
                       <td className="px-4 py-3 text-slate-600 dark:text-slate-300">
-                        {intervention.responsible_id ?? 'Sem responsável'}
+                        {intervention.responsibleId ?? 'Sem responsável'}
                       </td>
                       <td className="px-4 py-3 text-slate-600 dark:text-slate-300">
-                        {formatDate(intervention.due_date)}
-                        {intervention.is_overdue && (
+                        {formatDate(intervention.dueDate)}
+                        {intervention.isOverdue && (
                           <span className="mt-1 block text-xs font-black uppercase text-red-600">Atrasada</span>
                         )}
                       </td>
                       <td className="px-4 py-3 text-xs text-slate-500">
-                        Criada {formatDateTime(intervention.created_at)}
+                        Criada {formatDateTime(intervention.createdAt)}
                         <br />
-                        Atualizada {formatDateTime(intervention.updated_at)}
+                        Atualizada {formatDateTime(intervention.updatedAt)}
                       </td>
                       <td className="px-4 py-3">
                         <button
@@ -369,12 +369,12 @@ export default function ManagerInterventionsPage() {
           editing
             ? {
                 id: editing.id,
-                team_id: editing.team_id,
+                teamId: editing.teamId,
                 title: editing.title,
                 description: editing.description ?? undefined,
-                due_date: editing.due_date ?? undefined,
+                dueDate: editing.dueDate ?? undefined,
                 status: editing.status,
-                result_note: editing.result_note,
+                resultNote: editing.resultNote,
               }
             : null
         }

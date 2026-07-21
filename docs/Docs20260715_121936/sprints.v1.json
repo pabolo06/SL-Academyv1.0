@@ -1,0 +1,933 @@
+{
+  "project": {
+    "id": "a00596fa543258137114430d14f59ff0",
+    "name": "Auditoria de Segurança Oslo",
+    "description": "Realizar auditoria completa de segurança do Oslo/SL Academy, cobrindo secrets expostos, autenticação e autorização, isolamento multi-tenant e Supabase RLS, OWASP, falhas de lógica, concorrência e qualidade técnica. Consolidar findings comprovados, priorizar por severidade e produzir uma SPEC rastreável de correções, preservando as regras arquiteturais existentes e sem implementar correções antes dos gates do pipeline.",
+    "path": "C:\\Users\\pablo\\OneDrive\\Documentos\\Oslo",
+    "stack": [],
+    "config": {
+      "max_rounds_per_sprint": 3,
+      "use_playwright": false,
+      "evaluator_agent_id": "harness-evaluator",
+      "planner_agent_id": "harness-planner"
+    }
+  },
+  "sprints": [
+    {
+      "id": "sprint-001",
+      "index": 0,
+      "name": "Fundação de configuração e timeouts",
+      "description": "Declarar, validar e conectar as configurações de segurança compartilhadas exigidas pelos seis findings, incluindo timeouts de Supabase, Redis e Celery e limites operacionais.",
+      "coder_agent_id": "python-pro",
+      "stack": [
+        "Python 3.11",
+        "FastAPI",
+        "Pydantic v2",
+        "Supabase",
+        "Redis",
+        "Celery"
+      ],
+      "features": [
+        {
+          "id": "feat-001",
+          "name": "Settings de segurança validadas",
+          "description": "Adicionar ao contrato central de configuração todas as settings de JWT, rate limiting, dependências externas e multipart definidas na SPEC.",
+          "acceptance_criteria": [
+            "Todas as variáveis listadas na seção Wiring de configuração da SPEC são declaradas em backend/core/config.py com tipos, defaults aplicáveis e validação de valores positivos e limites coerentes.",
+            "SUPABASE_JWT_SECRET e SUPABASE_JWT_ISSUER ausentes, vazios ou inválidos impedem o startup da aplicação com erro de configuração sem revelar o valor recebido.",
+            "Nenhum consumidor novo lê diretamente os valores abrangidos por esta sprint por os.environ ou equivalente.",
+            "Testes automatizados comprovam a aceitação de uma configuração válida e a rejeição das configurações obrigatórias ausentes ou inválidas."
+          ]
+        },
+        {
+          "id": "feat-002",
+          "name": "Timeouts de Supabase e Redis",
+          "description": "Aplicar os timeouts configuráveis aos clientes Supabase e Redis usados pelos fluxos afetados.",
+          "acceptance_criteria": [
+            "Os clientes retornados por Database.get_client e Database.get_anon_client usam SUPABASE_REQUEST_TIMEOUT_SECONDS como timeout HTTP.",
+            "Os clientes Redis síncrono e assíncrono usam REDIS_OPERATION_TIMEOUT_SECONDS tanto para conexão quanto para operações.",
+            "Testes automatizados inspecionam a configuração dos clientes e confirmam que os valores definidos nas settings são propagados.",
+            "Os contratos públicos existentes dos helpers de banco e cache permanecem compatíveis com seus consumidores atuais."
+          ]
+        },
+        {
+          "id": "feat-003",
+          "name": "Timeout de publicação Celery",
+          "description": "Limitar conexão e publicação no broker Celery com a configuração central.",
+          "acceptance_criteria": [
+            "A configuração do Celery limita conexão e publicação no broker conforme CELERY_PUBLISH_TIMEOUT_SECONDS.",
+            "Falhas de conexão e timeout do broker continuam distinguíveis por tipo para posterior conversão em HTTP 503.",
+            "Testes automatizados confirmam a propagação do timeout configurado sem exigir um broker real.",
+            "A configuração de retenção de resultados Celery existente permanece inalterada e acessível aos consumidores."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/core/config.py",
+          "backend/core/database.py",
+          "backend/core/cache.py",
+          "backend/core/celery_app.py",
+          "backend/requirements.txt"
+        ],
+        "key_interfaces": [
+          "Settings",
+          "Database.get_client",
+          "Database.get_anon_client",
+          "_get_redis",
+          "get_sync_redis_client",
+          "celery_app"
+        ],
+        "architecture_notes": "Manter Pydantic v2 e o carregamento centralizado de settings. Não criar .env.example. Segredos permanecem exclusivos do backend e nenhum valor sensível pode aparecer em mensagens de erro ou logs."
+      },
+      "dependencies": [],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    },
+    {
+      "id": "sprint-002",
+      "index": 1,
+      "name": "Persistência e identidade de sessão",
+      "description": "Criar a fundação de banco e os contratos server-side para sessões independentes, revogação autoritativa e transição de cookies legados.",
+      "coder_agent_id": "fullstack-developer",
+      "stack": [
+        "PostgreSQL",
+        "Supabase RLS",
+        "Python 3.11",
+        "Redis",
+        "Pydantic v2"
+      ],
+      "features": [
+        {
+          "id": "feat-004",
+          "name": "Migration aditiva de revogações",
+          "description": "Evoluir session_revocations por migration versionada sem alterar a migration histórica 032.",
+          "acceptance_criteria": [
+            "Uma nova migration adiciona session_id UUID e expires_at timestamptz inicialmente nullable para compatibilidade com linhas legadas.",
+            "A migration cria unicidade de session_id, o índice de auditoria por user_id e revoked_at e o índice parcial de expires_at descritos na SPEC.",
+            "As constraints garantem reason com no máximo 120 caracteres, revoked_at não futuro e expires_at posterior a revoked_at para registros novos completos.",
+            "A foreign key de user_id referencia auth.users(id) com ON DELETE CASCADE, e supabase/migrations/032_session_revocations.sql permanece sem alterações."
+          ]
+        },
+        {
+          "id": "feat-005",
+          "name": "RLS de revogações e isolamento de perfil",
+          "description": "Preservar a revogação como recurso exclusivamente server-side e comprovar o isolamento da leitura de profiles.",
+          "acceptance_criteria": [
+            "RLS permanece habilitado em session_revocations e anon e authenticated não conseguem selecionar, inserir, atualizar ou excluir registros.",
+            "A API server-side autorizada consegue consultar e inserir revogações sem introduzir policy pública para service_role.",
+            "Nenhuma policy de INSERT, UPDATE ou DELETE é adicionada a profiles.",
+            "Teste de isolamento comprova que um JWT de outro hospital não obtém o perfil usado para revalidar role e hospital_id."
+          ]
+        },
+        {
+          "id": "feat-006",
+          "name": "Primitivas de sessão por session_id",
+          "description": "Definir criação, validação e armazenamento de sessões independentes sem access token no cookie.",
+          "acceptance_criteria": [
+            "Novas sessões recebem session_id UUID v4 imprevisível e contêm todos os campos obrigatórios do contrato de sessão da SPEC.",
+            "O cookie criptografado não contém access token, e o token server-side usa exclusivamente a chave session_token:{session_id}.",
+            "O TTL do token é limitado pelo menor período entre a expiração da sessão e a validade real do access token Supabase.",
+            "A consulta de revogação considera somente registros não expirados e distingue sessão revogada, dependência indisponível e sessão válida por resultados ou exceções tipadas."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "supabase/migrations/032_session_revocations.sql",
+          "supabase/migrations/",
+          "backend/utils/session.py",
+          "backend/models/auth.py",
+          "backend/core/database.py",
+          "backend/core/cache.py",
+          "backend/api/routes/auth.py"
+        ],
+        "key_interfaces": [
+          "session_revocations",
+          "profiles",
+          "session_token:{session_id}",
+          "LoginRequest",
+          "LoginResponse",
+          "Settings",
+          "Database.get_client",
+          "get_sync_redis_client"
+        ],
+        "architecture_notes": "A migration deve ser aplicada via Supabase CLI. A revogação é autoritativa no PostgreSQL; Redis armazena apenas o token da sessão. Não inventar session_id para linhas legadas. Preparar compatibilidade de leitura por user_id por uma janela máxima de quatro horas, sem usar service role para autorizar operações de produto."
+      },
+      "dependencies": [
+        "sprint-001"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-003",
+      "index": 2,
+      "name": "Autenticação fail-closed e JWT estrito",
+      "description": "Endurecer a autorização por cookie e Bearer, revalidar perfis privilegiados e bloquear efeitos de POST sem origem confiável.",
+      "coder_agent_id": "python-pro",
+      "stack": [
+        "FastAPI",
+        "Python 3.11",
+        "JWT",
+        "Supabase RLS",
+        "Iron Session"
+      ],
+      "features": [
+        {
+          "id": "feat-007",
+          "name": "Validação fail-closed de cookie",
+          "description": "Consultar a revogação autoritativa antes de permitir qualquer rota protegida por cookie.",
+          "acceptance_criteria": [
+            "Toda requisição protegida por cookie valida integridade, expiração e os campos session_id, user_id, hospital_id, role, created_at e last_activity antes de autorizar a rota.",
+            "Uma revogação ativa com o mesmo session_id produz HTTP 401 em todas as requisições posteriores.",
+            "Timeout, indisponibilidade, erro de configuração ou erro de RLS na consulta de revogação produz HTTP 503 com detail igual a Session validation service unavailable.",
+            "Durante a janela configurada de no máximo quatro horas, cookies legados sem session_id são consultados pelo mecanismo legado em modo fechado; após o prazo, são rejeitados."
+          ]
+        },
+        {
+          "id": "feat-008",
+          "name": "Revalidação privilegiada de perfil",
+          "description": "Reconsultar o perfil atual em toda operação protegida por require_role.",
+          "acceptance_criteria": [
+            "require_role reconsulta id, role, hospital_id e deleted_at usando o JWT do usuário e respeitando RLS.",
+            "Perfil ausente ou deleted_at preenchido produz 401; role ou hospital_id divergente da sessão produz 403.",
+            "Erro ou timeout do banco produz exceção tipada convertida em 503, sem ser tratado como credencial inválida.",
+            "Ao detectar perfil ausente, excluído ou divergente, a sessão corrente é revogada e seu token Redis é removido sem afetar outras sessões do usuário."
+          ]
+        },
+        {
+          "id": "feat-009",
+          "name": "Decodificação JWT estrita",
+          "description": "Aceitar somente Bearer JWT HS256 emitido pelo projeto Supabase configurado.",
+          "acceptance_criteria": [
+            "A única decodificação local aceita exclusivamente HS256, audience authenticated e issuer exatamente igual a SUPABASE_JWT_ISSUER.",
+            "exp, iat, sub, aud e iss são obrigatórios; exp e iat são timestamps numéricos, sub é UUID válido e o leeway único é de 30 segundos.",
+            "Token expirado, iat futuro além do leeway, claim ausente, audience ou issuer divergente e algoritmo diferente produzem 401.",
+            "Não existe fallback com verify_aud=False nem validação remota após falha da decodificação local."
+          ]
+        },
+        {
+          "id": "feat-010",
+          "name": "Proteção de origem nos POSTs autenticados",
+          "description": "Exigir origem confiável antes de qualquer efeito nos POSTs por cookie abrangidos pela remediação.",
+          "acceptance_criteria": [
+            "Logout, upload de imagem, upload de planilha e sugestão gerencial exigem Origin ou, se ausente, Referer com origem exata na allowlist configurada.",
+            "Header ausente, inválido ou com origem divergente produz 403 antes de consulta de produto, leitura de upload, gravação de revogação ou publicação Celery.",
+            "Comparação rejeita variações de host, esquema ou porta que não estejam explicitamente autorizadas.",
+            "Testes automatizados cobrem Origin válido, fallback válido para Referer, ausência dos dois headers e origem divergente."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/middleware/auth.py",
+          "backend/middleware/error_handler.py",
+          "backend/utils/session.py",
+          "backend/core/config.py",
+          "backend/core/database.py",
+          "backend/api/routes/auth.py",
+          "backend/api/routes/ai.py",
+          "backend/api/routes/upload.py",
+          "backend/tests/test_auth_module_functions.py"
+        ],
+        "key_interfaces": [
+          "_decode_jwt_local",
+          "require_role",
+          "session_revocations",
+          "profiles",
+          "SessionValidationError",
+          "Settings.supabase_jwt_issuer",
+          "session_token:{session_id}"
+        ],
+        "architecture_notes": "Usar o mecanismo de sessão e as exceções tipadas criados na sprint 2. A consulta de profiles deve usar a identidade do usuário e RLS, nunca service role. CORS não substitui a verificação de Origin ou Referer."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-004",
+      "index": 3,
+      "name": "Login resiliente e sessões independentes",
+      "description": "Aplicar rate limiting conservador aos três endpoints de login e emitir o novo contrato de sessão sem duplicar autenticação ou contagem.",
+      "coder_agent_id": "python-pro",
+      "stack": [
+        "FastAPI",
+        "Python 3.11",
+        "Redis",
+        "Supabase Auth",
+        "Pydantic v2"
+      ],
+      "features": [
+        {
+          "id": "feat-011",
+          "name": "Rate limiter com dois buckets",
+          "description": "Limitar cada tentativa por IP confiável normalizado e por identificador HMAC do email normalizado.",
+          "acceptance_criteria": [
+            "Cada tentativa de login consome dois buckets independentes com limite e janela vindos das settings: IP confiável normalizado e HMAC do email normalizado.",
+            "A requisição é bloqueada quando qualquer bucket excede o limite e retorna 429 com Retry-After inteiro positivo.",
+            "Email em claro não integra chave Redis, armazenamento local, métrica ou log.",
+            "A operação Redis primária é atômica sob requisições concorrentes, e testes comprovam que o limite não é ultrapassado por corrida."
+          ]
+        },
+        {
+          "id": "feat-012",
+          "name": "Fallback local conservador",
+          "description": "Manter o bloqueio de login quando Redis falhar sem permitir crescimento ilimitado do processo.",
+          "acceptance_criteria": [
+            "Falha ou indisponibilidade do Redis ativa fallback local por processo com o mesmo limite ou limite menor, TTL, lock único e buckets independentes.",
+            "Entradas expiradas são removidas antes da admissão de nova chave, e fallback_max_keys impede crescimento além da cardinalidade configurada.",
+            "Se Redis e fallback não contabilizarem a tentativa, a API retorna 503 genérico e Supabase Auth não é chamado.",
+            "Testes cobrem Redis disponível, Redis ausente, erro Redis, cardinalidade esgotada, falha interna do fallback e concorrência."
+          ]
+        },
+        {
+          "id": "feat-013",
+          "name": "Integração dos três logins",
+          "description": "Aplicar o rate limiter compartilhado e a nova sessão aos logins de médico, gestor e legado.",
+          "acceptance_criteria": [
+            "POST /api/auth/login/medico, /api/auth/login/gestor e /api/auth/login aplicam o mesmo rate limiter antes de chamar Supabase Auth.",
+            "O endpoint legado não duplica a contagem de rate limit nem a chamada de autenticação ao identificar o papel do usuário.",
+            "Login bem-sucedido cria cookie HTTP-only de quatro horas com session_id e grava o token somente em session_token:{session_id}, sem expor session_id na resposta.",
+            "Duas autenticações do mesmo usuário geram session_id e chaves Redis distintas, preservando sessões independentes."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/utils/rate_limiter.py",
+          "backend/api/routes/auth.py",
+          "backend/models/auth.py",
+          "backend/utils/session.py",
+          "backend/core/config.py",
+          "backend/core/cache.py",
+          "backend/tests/test_security_middleware_rate_limiter.py",
+          "backend/tests/test_auth_module_functions.py"
+        ],
+        "key_interfaces": [
+          "check_login_rate_limit",
+          "LoginRequest",
+          "LoginResponse",
+          "session_token:{session_id}",
+          "login_rate_limit_max_attempts",
+          "login_rate_limit_window_seconds",
+          "login_rate_limit_fallback_max_keys"
+        ],
+        "architecture_notes": "Reutilizar as primitivas de sessão da sprint 2 e o contrato de cookie validado na sprint 3. O fallback é exclusivo dos endpoints de autenticação e sua cota é deliberadamente por processo. Preservar respostas e redirects funcionais existentes."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-005",
+      "index": 4,
+      "name": "Logout com revogação server-side",
+      "description": "Revogar somente a sessão corrente de forma idempotente e garantir que cópias do cookie deixem de funcionar imediatamente.",
+      "coder_agent_id": "python-pro",
+      "stack": [
+        "FastAPI",
+        "Python 3.11",
+        "Supabase PostgreSQL",
+        "Redis",
+        "Iron Session"
+      ],
+      "features": [
+        {
+          "id": "feat-014",
+          "name": "Logout idempotente",
+          "description": "Persistir a revogação da sessão atual antes de declarar sucesso.",
+          "acceptance_criteria": [
+            "POST /api/auth/logout valida integridade e expiração do cookie e aceita uma revogação preexistente somente nessa rota.",
+            "A revogação persiste session_id, user_id, expires_at e reason user_logout sem criar duplicatas ao repetir a operação.",
+            "Primeiro logout e repetição com o mesmo cookie íntegro retornam 200 com o mesmo contrato de sucesso.",
+            "Falha ou timeout na persistência retorna 503 sem success:true e expira defensivamente o cookie na resposta."
+          ]
+        },
+        {
+          "id": "feat-015",
+          "name": "Remoção isolada do token",
+          "description": "Excluir somente o token Redis associado ao session_id revogado.",
+          "acceptance_criteria": [
+            "Após persistir a revogação, o logout remove exclusivamente session_token:{session_id} e exclui o cookie com os mesmos atributos usados em sua criação.",
+            "Falha na exclusão Redis após revogação persistida não altera o status 200, pois a revogação autoritativa já impede o uso do token.",
+            "Logout em um dispositivo não remove tokens nem revoga cookies de outras sessões válidas do mesmo usuário.",
+            "A ordem observável é persistência da revogação, tentativa de exclusão Redis, exclusão do cookie e resposta."
+          ]
+        },
+        {
+          "id": "feat-016",
+          "name": "Regressões de sessão revogada",
+          "description": "Comprovar revogação imediata, isolamento entre dispositivos e comportamento em falhas.",
+          "acceptance_criteria": [
+            "Uma cópia de cookie revogado recebe 401 na primeira requisição protegida posterior, mesmo antes das quatro horas de validade original.",
+            "Testes com duas sessões do mesmo usuário comprovam que revogar uma mantém a outra autorizada.",
+            "Testes comprovam idempotência sob chamadas repetidas e ausência de duplicatas em session_revocations.",
+            "Testes diferenciam falha de persistência, falha de exclusão Redis, cookie inválido, cookie expirado e revogação preexistente."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/api/routes/auth.py",
+          "backend/utils/session.py",
+          "backend/middleware/auth.py",
+          "backend/models/auth.py",
+          "backend/core/cache.py",
+          "backend/tests/test_auth_module_functions.py",
+          "supabase/migrations/032_session_revocations.sql",
+          "supabase/migrations/"
+        ],
+        "key_interfaces": [
+          "POST /api/auth/logout",
+          "LogoutResponse",
+          "session_revocations",
+          "session_token:{session_id}",
+          "require_role"
+        ],
+        "architecture_notes": "Usar o session_id criado no login da sprint 4 e a verificação especial de logout preparada na sprint 3. A persistência PostgreSQL é a condição de sucesso; Redis não é a fonte autoritativa. Não revogar por user_id."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003",
+        "sprint-004"
+      ],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    },
+    {
+      "id": "sprint-006",
+      "index": 5,
+      "name": "Enfileiramento de IA não bloqueante",
+      "description": "Preservar o contrato 202 da sugestão gerencial enquanto elimina I/O síncrono no event loop e garante idempotência e limites temporais.",
+      "coder_agent_id": "python-pro",
+      "stack": [
+        "FastAPI",
+        "Python 3.11",
+        "Celery",
+        "Redis",
+        "Supabase"
+      ],
+      "features": [
+        {
+          "id": "feat-017",
+          "name": "Bloco de I/O fora do event loop",
+          "description": "Executar validação Supabase, publicação Celery e registro Redis sem bloquear a thread do event loop.",
+          "acceptance_criteria": [
+            "POST /api/ai/manager/intervention-suggestions preserva request, response e status 202 existentes.",
+            "Nenhum I/O síncrono de Supabase, Celery ou Redis da operação executa na thread do event loop.",
+            "Validações Pydantic e _require_source_identifier continuam produzindo 422 antes do início do bloco de I/O.",
+            "hospital_id usado na validação e publicação deriva exclusivamente do perfil revalidado, nunca do corpo da requisição."
+          ]
+        },
+        {
+          "id": "feat-018",
+          "name": "Idempotência de publicação",
+          "description": "Associar uma Idempotency-Key ao mesmo task_id e impedir tarefas duplicadas.",
+          "acceptance_criteria": [
+            "Idempotency-Key é obrigatório, deve ser UUID e é associado a hospital_id, usuário e ação.",
+            "O estado idempotente é criado antes da publicação com o TTL de retenção de resultado Celery; falha na criação retorna 503 sem publicar.",
+            "Repetições com a mesma chave e identidade retornam o task_id registrado e não publicam uma segunda task.",
+            "Falha confirmada de publicação permite retry seguro, enquanto resultado incerto preserva o mesmo task_id para reconciliação."
+          ]
+        },
+        {
+          "id": "feat-019",
+          "name": "Orçamento e erros de dependência",
+          "description": "Aplicar os timeouts individuais e o orçamento total definidos para o enfileiramento.",
+          "acceptance_criteria": [
+            "Supabase respeita cinco segundos, Redis dois segundos e broker cinco segundos por padrão, todos configuráveis pelas settings da sprint 1.",
+            "A operação completa possui orçamento máximo de oito segundos sem remover os timeouts individuais.",
+            "Timeout conhecido produz 503, payload inválido permanece 422 e falha inesperada controlada produz 500 sem detalhe sensível.",
+            "Os status de erro não incluem payload, token, cookie, dados clínicos ou configuração da dependência."
+          ]
+        },
+        {
+          "id": "feat-020",
+          "name": "Teste de responsividade concorrente",
+          "description": "Comprovar que dependências lentas no enfileiramento não indisponibilizam o processo FastAPI.",
+          "acceptance_criteria": [
+            "Teste automatizado dispara dez enfileiramentos concorrentes com dependência síncrona lenta simulada.",
+            "Durante os dez enfileiramentos, /health responde em menos de 500 ms.",
+            "Testes separados cobrem timeout de Supabase, Redis e Celery e confirmam HTTP 503.",
+            "Teste de sucesso confirma task_id único, status queued e publicação com o mesmo task_id registrado."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/api/routes/ai.py",
+          "backend/services/manager_ai_service.py",
+          "backend/utils/celery_status.py",
+          "backend/tasks/ai_tasks.py",
+          "backend/models/ai.py",
+          "backend/core/database.py",
+          "backend/core/cache.py",
+          "backend/core/celery_app.py",
+          "backend/tests/test_manager_async_contracts.py"
+        ],
+        "key_interfaces": [
+          "ManagerAIService.validate_intervention_request",
+          "manager_intervention_suggestion_task",
+          "_register_manager_ai_task",
+          "register_task",
+          "_require_source_identifier",
+          "ManagerAIInterventionSuggestionRequest",
+          "ManagerAIQueuedResponse",
+          "require_role"
+        ],
+        "architecture_notes": "Consumir os clientes com timeout da sprint 1 e a revalidação de manager da sprint 3. Todo o conjunto de I/O da operação deve sair do event loop como uma unidade coerente ou usar clientes genuinamente assíncronos. Preservar a task Celery existente e seu contrato de resultado."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-007",
+      "index": 6,
+      "name": "Uploads multipart endurecidos",
+      "description": "Atualizar o parser multipart e impor limites de transporte, estrutura e conteúdo antes de consumo excessivo de memória ou CPU.",
+      "coder_agent_id": "python-pro",
+      "stack": [
+        "FastAPI",
+        "Starlette",
+        "python-multipart",
+        "Python 3.11",
+        "Supabase Storage"
+      ],
+      "features": [
+        {
+          "id": "feat-021",
+          "name": "Dependência multipart corrigida",
+          "description": "Fixar a versão segura do parser no ambiente de produção.",
+          "acceptance_criteria": [
+            "backend/requirements.txt fixa exatamente python-multipart==0.0.32.",
+            "A resolução limpa das dependências do backend instala exatamente a versão 0.0.32 e não inclui 0.0.20 transitivamente.",
+            "Um teste ou verificação automatizada falha quando a versão resolvida diverge de 0.0.32.",
+            "Nenhuma dependência necessária aos uploads existentes é removida."
+          ]
+        },
+        {
+          "id": "feat-022",
+          "name": "Limites ASGI e estruturais",
+          "description": "Interromper requisições multipart excedentes antes de manter o conteúdo completo em memória.",
+          "acceptance_criteria": [
+            "O corpo efetivamente recebido é limitado por path a 5.308.416 bytes para imagem e 10.551.296 bytes para planilha, sem confiar somente em Content-Length.",
+            "O parser rejeita mais de uma parte de arquivo, mais de quatro partes totais, mais de três campos e limites excedidos de boundary, nome de campo, nome de arquivo, headers, preâmbulo ou epílogo.",
+            "Excesso de corpo ou estrutura produz 413, multipart malformado produz 400 e excesso de taxa preserva 429 com Retry-After.",
+            "A leitura do receive ASGI é interrompida ao ultrapassar o limite, antes de acumular o restante do corpo."
+          ]
+        },
+        {
+          "id": "feat-023",
+          "name": "Validação segura de imagem e planilha",
+          "description": "Preservar uploads válidos e limitar expansão, parsing e resposta de planilhas.",
+          "acceptance_criteria": [
+            "Imagem aceita somente JPEG, PNG ou WebP confirmados por magic bytes, com arquivo de até 5 MiB e path de Storage iniciado por hospital_id.",
+            "CSV e XLSX aceitos permanecem limitados a 10 MiB, 10.000 linhas, 200 colunas e 64 KiB por célula.",
+            "XLSX com soma descompactada acima de 50 MiB, parsing acima de dez segundos ou resposta JSON acima de 10 MiB produz 413.",
+            "Parsing e descompactação de planilhas executam fora do event loop; estrutura inválida produz 400."
+          ]
+        },
+        {
+          "id": "feat-024",
+          "name": "Regressões de CVE e limites",
+          "description": "Cobrir os vetores representativos das três CVEs e os limites funcionais dos uploads.",
+          "acceptance_criteria": [
+            "Nova suite automatizada cobre payloads representativos das CVE-2026-53540, CVE-2026-42561 e CVE-2026-40347.",
+            "Os testes exercitam headers, boundary, partes, preâmbulo e epílogo excessivos sem crescimento quadrático observável ou indisponibilidade do processo.",
+            "Testes positivos cobrem uma imagem válida e uma planilha válida dentro de todos os limites.",
+            "Testes negativos cobrem magic bytes divergentes, arquivo excessivo, expansão XLSX excessiva, célula excessiva, linhas e colunas excessivas."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/requirements.txt",
+          "backend/api/routes/upload.py",
+          "backend/utils/file_validation.py",
+          "backend/middleware/error_handler.py",
+          "backend/core/config.py",
+          "backend/tests/"
+        ],
+        "key_interfaces": [
+          "POST /api/upload/image",
+          "POST /api/upload/spreadsheet",
+          "UploadFile",
+          "file_validation",
+          "Settings.upload_image_max_bytes",
+          "Settings.upload_spreadsheet_max_bytes",
+          "Settings.multipart_max_parts"
+        ],
+        "architecture_notes": "Usar as settings da sprint 1 e a proteção de origem da sprint 3. O limite de transporte deve ocorrer antes do parser, enquanto magic bytes e limites internos pertencem à validação do arquivo. Preservar upload direto ao Supabase Storage e não introduzir presigned URLs."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-008",
+      "index": 7,
+      "name": "Erros, métricas e alertas de segurança",
+      "description": "Uniformizar falhas dos fluxos remediados, eliminar dados sensíveis de observabilidade e ativar os contadores e alertas especificados.",
+      "coder_agent_id": "backend-developer",
+      "stack": [
+        "FastAPI",
+        "Python 3.11",
+        "Sentry",
+        "Redis",
+        "Monitoring"
+      ],
+      "features": [
+        {
+          "id": "feat-025",
+          "name": "Respostas de erro uniformes",
+          "description": "Mapear exceções de segurança e dependências aos status públicos corretos.",
+          "acceptance_criteria": [
+            "Exceções tipadas de revogação, perfil, rate limiter e dependências da fila são convertidas em 503 sem stack trace ou detalhe interno.",
+            "Multipart malformado retorna 400, limite excedido retorna 413 e respostas 429 preservam Retry-After.",
+            "401 permanece distinto de 503 em todos os fluxos afetados.",
+            "Testes automatizados confirmam status e corpo público de cada categoria sem vazar detalhes internos."
+          ]
+        },
+        {
+          "id": "feat-026",
+          "name": "Contadores de segurança",
+          "description": "Instrumentar todos os eventos exigidos no módulo central de métricas.",
+          "acceptance_criteria": [
+            "São incrementados nos eventos correspondentes os contadores session_revocation_check_error_total, session_revoked_total, login_rate_limit_fallback_total e login_rate_limit_denied_total.",
+            "São incrementados nos eventos correspondentes logout_redis_delete_error_total, jwt_validation_failed_total, ai_queue_dependency_timeout_total e multipart_rejected_total.",
+            "Os contadores não usam email, JWT, cookie, token, corpo de upload, dado clínico ou identificador completo como label.",
+            "Testes unitários comprovam exatamente um incremento por evento e ausência de incremento em operações bem-sucedidas não relacionadas."
+          ]
+        },
+        {
+          "id": "feat-027",
+          "name": "Alertas deduplicados e logs sanitizados",
+          "description": "Alertar sobre degradações persistentes sem expor segredos ou gerar tempestade de alertas.",
+          "acceptance_criteria": [
+            "Fallback de login em três janelas consecutivas de cinco minutos, cinco ou mais 503 de sessão em cinco minutos, três timeouts de broker em cinco minutos e qualquer falha Redis no logout disparam os alertas especificados.",
+            "Alertas são deduplicados por ambiente e tipo com cooldown de 15 minutos, sem zerar contadores após emissão.",
+            "Logs correlacionam por request ID e referências truncadas de usuário ou sessão e registram somente o tipo do erro.",
+            "Testes inspecionam logs e alertas e comprovam ausência de cookie, JWT, access token, email, senha, segredo, corpo de upload e dados clínicos."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/middleware/error_handler.py",
+          "backend/middleware/auth.py",
+          "backend/core/monitoring.py",
+          "backend/core/alerts.py",
+          "backend/utils/session.py",
+          "backend/utils/rate_limiter.py",
+          "backend/api/routes/auth.py",
+          "backend/api/routes/ai.py",
+          "backend/api/routes/upload.py"
+        ],
+        "key_interfaces": [
+          "core.monitoring.metrics",
+          "core.alerts",
+          "session_revocation_check_error_total",
+          "login_rate_limit_fallback_total",
+          "logout_redis_delete_error_total",
+          "jwt_validation_failed_total",
+          "ai_queue_dependency_timeout_total",
+          "multipart_rejected_total"
+        ],
+        "architecture_notes": "Instrumentar os fluxos entregues nas sprints 3 a 7 sem alterar seus contratos funcionais. Reutilizar o middleware central de erros e o mecanismo de alertas existente. Referências de usuário e sessão devem ser truncadas e não reversíveis a partir do log."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003",
+        "sprint-004",
+        "sprint-005",
+        "sprint-006",
+        "sprint-007"
+      ],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    },
+    {
+      "id": "sprint-009",
+      "index": 8,
+      "name": "Cliente frontend e ciclo de autenticação",
+      "description": "Adaptar a camada compartilhada de API, login, logout e rotas protegidas aos novos contratos de 401, 429, 413 e 503.",
+      "coder_agent_id": "nextjs-developer",
+      "stack": [
+        "Next.js 14",
+        "React",
+        "TypeScript",
+        "SWR",
+        "Iron Session"
+      ],
+      "features": [
+        {
+          "id": "feat-028",
+          "name": "Erros normalizados no cliente HTTP",
+          "description": "Preservar status e headers e aplicar comportamento global seguro às chamadas autenticadas.",
+          "acceptance_criteria": [
+            "Chamadas autenticadas enviam credentials include, e o frontend não lê, grava ou transmite session_id, JWT ou access token.",
+            "O client normaliza detail e error.message em um único tipo que preserva status e headers.",
+            "401 limpa estado do usuário, cancela polling e retries e redireciona /manager/* para /login-gestor e demais paths para /login.",
+            "503 não é convertido em 401; POST de login, logout, upload e IA não recebe retry automático."
+          ]
+        },
+        {
+          "id": "feat-029",
+          "name": "Cooldown de rate limiting",
+          "description": "Respeitar Retry-After nos fluxos de login e demais ações limitadas.",
+          "acceptance_criteria": [
+            "Retry-After válido é convertido em timestamp absoluto e persistido em sessionStorage.",
+            "Durante o cooldown, a ação correspondente permanece desabilitada e exibe a mensagem Muitas tentativas. Aguarde para tentar novamente.",
+            "Reload na mesma aba preserva o cooldown, enquanto outra aba mantém estado independente.",
+            "Valor ausente ou inválido de Retry-After não inicia retry automático nem causa bloqueio permanente."
+          ]
+        },
+        {
+          "id": "feat-030",
+          "name": "Login e logout seguros",
+          "description": "Consumir os endpoints por domínio e distinguir revogação confirmada de falha temporária.",
+          "acceptance_criteria": [
+            "Login médico usa /api/auth/login/medico e login gestor usa /api/auth/login/gestor com o LoginRequest existente.",
+            "Em 503 de login, a UI exibe Servico de autenticacao temporariamente indisponivel. sem limpar o formulário nem tentar novamente automaticamente.",
+            "Logout bloqueia duplo clique enquanto pendente; em 200 limpa estado e redireciona para o login apropriado.",
+            "Em 503 de logout, a UI limpa dados sensíveis renderizados e exibe Nao foi possivel confirmar a revogacao da sessao. sem declarar sucesso."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "frontend/lib/api/client.ts",
+          "frontend/lib/auth.ts",
+          "frontend/app/login/page.tsx",
+          "frontend/app/login/useAuthFlow.ts",
+          "frontend/app/login-gestor/page.tsx",
+          "frontend/components/Header.tsx",
+          "frontend/components/DashboardLayout.tsx",
+          "frontend/types/index.ts"
+        ],
+        "key_interfaces": [
+          "LoginRequest",
+          "LoginResponse",
+          "LogoutResponse",
+          "useAuthFlow.login",
+          "logout",
+          "ApiError"
+        ],
+        "architecture_notes": "Consumir os contratos consolidados nas sprints 4, 5 e 8. Preservar o design system, componentes de erro e rotas existentes. Cookies continuam HTTP-only e opacos ao JavaScript. Mensagens visíveis devem seguir exatamente o texto em português definido na SPEC."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003",
+        "sprint-004",
+        "sprint-005",
+        "sprint-006",
+        "sprint-007",
+        "sprint-008"
+      ],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    },
+    {
+      "id": "sprint-010",
+      "index": 9,
+      "name": "Fluxos frontend de IA e upload",
+      "description": "Integrar idempotência manual da sugestão gerencial e os estados específicos de erro dos uploads sem redesign.",
+      "coder_agent_id": "nextjs-developer",
+      "stack": [
+        "Next.js 14",
+        "React",
+        "TypeScript",
+        "SWR",
+        "FormData"
+      ],
+      "features": [
+        {
+          "id": "feat-031",
+          "name": "Sugestão gerencial idempotente",
+          "description": "Enviar e reutilizar Idempotency-Key somente nas tentativas manuais da mesma ação.",
+          "acceptance_criteria": [
+            "aiApi.suggestManagerIntervention envia Idempotency-Key UUID em toda solicitação.",
+            "Uma tentativa manual repetida da mesma ação reutiliza a chave; uma nova ação do usuário gera chave diferente.",
+            "503 encerra o estado pendente e permite tentativa manual sem publicação automática; 422 mostra validação e 401 cancela polling.",
+            "ManagerAIInterventionSuggestionRequest, ManagerAIQueuedResponse e task_id permanecem em snake_case e o fluxo queued/running existente é preservado."
+          ]
+        },
+        {
+          "id": "feat-032",
+          "name": "Erros seguros de upload",
+          "description": "Tratar limites e indisponibilidade nos componentes de imagem e planilha.",
+          "acceptance_criteria": [
+            "uploadApi.image e uploadApi.spreadsheet enviam FormData com credentials include e preservam seus tipos de resposta.",
+            "Resposta 413 exibe Arquivo excede o limite permitido.; 400 identifica arquivo inválido; 429 respeita o cooldown compartilhado; 503 permite nova tentativa manual.",
+            "ImageUpload, DoubtForm e a superfície de planilha bloqueiam submissão duplicada enquanto o POST está pendente.",
+            "Nenhum dos componentes repete automaticamente o upload após falha."
+          ]
+        },
+        {
+          "id": "feat-033",
+          "name": "Testes dos estados frontend",
+          "description": "Cobrir os estados de autenticação, IA e upload introduzidos pela remediação.",
+          "acceptance_criteria": [
+            "Testes unitários cobrem normalização dos dois formatos de erro e preservação de status, headers e Retry-After.",
+            "Testes cobrem redirecionamento distinto de 401 para rotas manager e demais rotas e comprovam que 503 não redireciona.",
+            "Testes cobrem persistência por aba do cooldown, logout 200 e 503, idempotência da ação de IA e upload 400, 413, 429 e 503.",
+            "O type check do frontend e a suite unitária existente concluem sem erros."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "frontend/lib/api/client.ts",
+          "frontend/lib/api/ai.ts",
+          "frontend/lib/api/upload.ts",
+          "frontend/lib/hooks/useManagerData.ts",
+          "frontend/components/manager/ManagerAiActions.tsx",
+          "frontend/components/ImageUpload.tsx",
+          "frontend/components/DoubtForm.tsx",
+          "frontend/app/manager/interventions/page.tsx",
+          "frontend/types/index.ts"
+        ],
+        "key_interfaces": [
+          "aiApi.suggestManagerIntervention",
+          "useAiTask",
+          "uploadApi.image",
+          "uploadApi.spreadsheet",
+          "ManagerAIInterventionSuggestionRequest",
+          "ManagerAIQueuedResponse",
+          "ManagerAITaskStatus",
+          "SpreadsheetUploadResponse",
+          "ApiError"
+        ],
+        "architecture_notes": "Reutilizar o client HTTP e o tratamento global da sprint 9. Não criar layout novo nem alterar transporte snake_case. A Idempotency-Key pertence à ação manual, não ao componente global nem ao polling."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003",
+        "sprint-004",
+        "sprint-005",
+        "sprint-006",
+        "sprint-007",
+        "sprint-008",
+        "sprint-009"
+      ],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    },
+    {
+      "id": "sprint-011",
+      "index": 10,
+      "name": "Regressão integrada e encerramento da transição",
+      "description": "Comprovar a remediação completa, preparar o artefato de produção e entregar a retirada controlada da compatibilidade de sessões legadas.",
+      "coder_agent_id": "fullstack-developer",
+      "stack": [
+        "Python 3.11",
+        "PostgreSQL",
+        "Supabase CLI",
+        "Next.js 14",
+        "Railway",
+        "Vercel"
+      ],
+      "features": [
+        {
+          "id": "feat-034",
+          "name": "Matriz integrada de segurança",
+          "description": "Executar e consolidar testes rastreáveis para os seis findings sem ampliar o escopo funcional.",
+          "acceptance_criteria": [
+            "A suite backend cobre sessão revogada, falha fechada, RLS, alteração de role e tenant, logout idempotente, duas sessões, JWT estrito, rate limiter, IA concorrente e multipart.",
+            "Black, flake8 nos arquivos alterados, pytest, ESLint, TypeScript e testes unitários do frontend concluem sem falhas introduzidas pela remediação.",
+            "Cada finding ALTO-001, MEDIO-001, MEDIO-002, MEDIO-003, ALTO-003 e ALTO-004 possui ao menos um teste automatizado rastreável pelo identificador ou documentação da suite.",
+            "Nenhum teste ou alteração implementa ALTO-002, ALTO-005 ou ALTO-006, explicitamente fora do escopo."
+          ]
+        },
+        {
+          "id": "feat-035",
+          "name": "Gate do artefato e rollout",
+          "description": "Fornecer verificações reproduzíveis e ordem operacional para promover a remediação.",
+          "acceptance_criteria": [
+            "O artefato limpo de backend comprova python-multipart==0.0.32 e ausência da versão 0.0.20.",
+            "O procedimento de rollout ordena migration aditiva, backend compatível, frontend, monitoramento e encerramento após quatro horas, incluindo rollback compatível com a migration aditiva.",
+            "O gate verifica que todas as settings obrigatórias estão declaradas no backend e documentadas para Railway sem incluir valores de segredo.",
+            "O procedimento exige validação do health endpoint após reinício do backend e verificação de processos stale antes de diagnosticar o deploy."
+          ]
+        },
+        {
+          "id": "feat-036",
+          "name": "Retirada de compatibilidade legada",
+          "description": "Entregar a etapa final aplicável somente após a janela máxima de quatro horas.",
+          "acceptance_criteria": [
+            "Uma migration final de rollout remove ou arquiva linhas legadas sem session_id e aplica NOT NULL a session_id e expires_at sem inventar identificadores.",
+            "Após o cutoff configurado, o backend rejeita todo cookie sem session_id e não consulta revogações legadas por user_id.",
+            "A migration final é explicitamente condicionada à conclusão da janela de quatro horas e não é aplicada junto da migration aditiva inicial.",
+            "Testes comprovam comportamento antes e depois do cutoff e validam que sessões novas continuam independentes após a retirada da compatibilidade."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "SPEC_PROGRESS.md",
+          "backend/tests/test_auth_module_functions.py",
+          "backend/tests/test_security_middleware_rate_limiter.py",
+          "backend/tests/test_manager_async_contracts.py",
+          "backend/tests/",
+          "backend/requirements.txt",
+          "backend/core/config.py",
+          "supabase/migrations/032_session_revocations.sql",
+          "supabase/migrations/",
+          "frontend/package.json",
+          "RAILWAY_ERRORS.md"
+        ],
+        "key_interfaces": [
+          "session_revocations",
+          "session_id",
+          "expires_at",
+          "legacy session cutoff",
+          "python-multipart==0.0.32",
+          "/health"
+        ],
+        "architecture_notes": "Consultar todos os entregáveis registrados em SPEC_PROGRESS.md. A etapa final de NOT NULL e remoção da leitura legada deve permanecer separada da migration aditiva e só pode ser promovida depois da janela operacional. Migrações são aplicadas exclusivamente via Supabase CLI. Não commitar segredos e não executar o projeto de produção dentro do diretório sincronizado pelo OneDrive."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003",
+        "sprint-004",
+        "sprint-005",
+        "sprint-006",
+        "sprint-007",
+        "sprint-008",
+        "sprint-009",
+        "sprint-010"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    }
+  ],
+  "metadata": {
+    "version": 1,
+    "created_at": "2026-07-15T16:28:57.431Z",
+    "total_sprints": 11,
+    "total_features": 36
+  }
+}

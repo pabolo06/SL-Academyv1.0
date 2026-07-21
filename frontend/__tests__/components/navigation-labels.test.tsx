@@ -64,6 +64,16 @@ function setupDoctorAuth() {
 describe('Sidebar — gestor: presença de labels aprovados', () => {
   beforeEach(setupManagerAuth);
 
+  it('exibe o cockpit como entrada gerencial principal', () => {
+    render(<Sidebar />);
+    expect(screen.getByText('Cockpit Gerencial')).toBeInTheDocument();
+  });
+
+  it('não exibe item separado de campanhas obrigatórias', () => {
+    render(<Sidebar />);
+    expect(screen.queryByText('Campanhas obrigatórias')).not.toBeInTheDocument();
+  });
+
   it('exibe "Painel de Escala IA"', () => {
     render(<Sidebar />);
     expect(screen.getByText('Painel de Escala IA')).toBeInTheDocument();
@@ -87,6 +97,11 @@ describe('Sidebar — gestor: presença de labels aprovados', () => {
   it('exibe "Equipe Hospitalar"', () => {
     render(<Sidebar />);
     expect(screen.getByText('Equipe Hospitalar')).toBeInTheDocument();
+  });
+
+  it('nao exibe uma entrada separada para equipes e setores', () => {
+    render(<Sidebar />);
+    expect(screen.queryByText('Equipes e Setores')).not.toBeInTheDocument();
   });
 
   it('exibe "Central de Dúvidas"', () => {
@@ -218,6 +233,15 @@ describe('Sidebar — médico: isolamento de itens gerenciais', () => {
   it('não exibe "Painel de Escala IA" para médico', () => {
     render(<Sidebar />);
     expect(screen.queryByText('Painel de Escala IA')).not.toBeInTheDocument();
+  });
+
+  it('exibe apenas a navegação operacional do médico', () => {
+    render(<Sidebar />);
+    expect(screen.getByText('Dashboard operacional')).toBeInTheDocument();
+    expect(screen.getByText('Trilhas')).toBeInTheDocument();
+    expect(screen.getByText('Escala')).toBeInTheDocument();
+    expect(screen.getByText('Dúvidas')).toBeInTheDocument();
+    expect(screen.queryByText('Campanhas obrigatórias')).not.toBeInTheDocument();
   });
 
   it('não exibe "Escala Operacional" para médico', () => {

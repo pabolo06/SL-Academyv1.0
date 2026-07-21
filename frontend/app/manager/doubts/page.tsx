@@ -1,4 +1,4 @@
-﻿'use client';
+'use client';
 
 import { FormEvent, useMemo, useState } from 'react';
 import Link from 'next/link';
@@ -11,6 +11,7 @@ import {
   useTeams,
 } from '@/lib/hooks/useManagerData';
 import { lessonApi, trackApi } from '@/lib/api';
+import { formatCriticality } from '@/lib/domain-labels';
 import type {
   Criticality,
   DoubtStatus,
@@ -166,7 +167,7 @@ function CriticalityReview({
       >
         {CRITICALITIES.map((value) => (
           <option key={value} value={value}>
-            {value}
+            {formatCriticality(value)}
           </option>
         ))}
       </select>
@@ -221,7 +222,7 @@ function DoubtItem({
             {doubt.status === 'pending' ? 'Pendente' : 'Respondida'}
           </span>
           <span className="rounded-full bg-purple-50 px-3 py-1 text-[10px] font-black uppercase tracking-widest text-purple-700 ring-1 ring-purple-200 dark:bg-purple-950/30 dark:text-purple-200 dark:ring-purple-800">
-            {doubt.criticality ?? 'Media'}
+            {formatCriticality(doubt.criticality)}
           </span>
           <SlaBadge doubt={doubt} />
           <OperationalStatusBadge status={doubt.operational_status} />
@@ -286,14 +287,14 @@ function DoubtItem({
             }}
             onSuggestionReady={(result: ManagerAIInterventionSuggestionResult) =>
               onCreateIntervention({
-                team_id: result.team_id,
-                doctor_id: result.doctor_id ?? doubt.doctor.id,
-                track_id: doubt.track.id,
-                doubt_id: doubt.id,
-                origin_type: result.origin_type,
+                teamId: result.team_id,
+                doctorId: result.doctor_id ?? doubt.doctor.id,
+                trackId: doubt.track.id,
+                doubtId: doubt.id,
+                originType: result.origin_type,
                 title: result.title,
                 description: result.description,
-                due_date: result.due_date ?? undefined,
+                dueDate: result.due_date ?? undefined,
               })
             }
           />

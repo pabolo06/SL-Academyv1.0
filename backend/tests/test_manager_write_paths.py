@@ -25,10 +25,14 @@ for _key, _value in {
 }.items():
     os.environ.setdefault(_key, _value)
 
+import pytest  # noqa: E402
+from fastapi import HTTPException  # noqa: E402
+
 from models.educational_interventions import (  # noqa: E402
     EducationalInterventionCreate,
     EducationalInterventionUpdate,
     InterventionStatus,
+    RiskFactorType,
 )
 from models.teams import HospitalTeamCreate, HospitalTeamUpdate  # noqa: E402
 from services.educational_intervention_service import (  # noqa: E402
@@ -185,6 +189,46 @@ class _Table:
         return _UpdateBuilder(self.store, self.table, updates)
 
 
+class _AssignmentMutation:
+    def __init__(self, store: dict, params: dict):
+        self.store = store
+        self.params = params
+
+    def execute(self):
+        operation = self.params["p_operation"]
+        assignment_id = self.params.get("p_assignment_id")
+        assignments = self.store["doctor_team_assignments"]
+        now = datetime.now(timezone.utc).isoformat()
+
+        if operation == "create":
+            assignment = {
+                "id": str(uuid.uuid4()),
+                "hospital_id": self.params["p_hospital_id"],
+                "team_id": self.params["p_team_id"],
+                "doctor_id": self.params["p_doctor_id"],
+                "role": self.params.get("p_role") or "member",
+                "is_primary": bool(self.params.get("p_is_primary")),
+                "assigned_by": self.params["p_actor_id"],
+                "started_at": now,
+                "ended_at": None,
+                "created_at": now,
+                "updated_at": now,
+            }
+            assignments.append(assignment)
+        else:
+            assignment = next(row for row in assignments if row["id"] == assignment_id)
+            if operation == "remove":
+                assignment["ended_at"] = now
+            elif operation == "update":
+                if self.params.get("p_role") is not None:
+                    assignment["role"] = self.params["p_role"]
+                if self.params.get("p_is_primary") is not None:
+                    assignment["is_primary"] = self.params["p_is_primary"]
+            assignment["updated_at"] = now
+
+        return _Response({"assignment": assignment})
+
+
 class _FakeDb:
     def __init__(self, store: dict):
         self.store = store
@@ -192,6 +236,10 @@ class _FakeDb:
     def table(self, name: str):
         self.store.setdefault(name, [])
         return _Table(self.store, name)
+
+    def rpc(self, name: str, params: dict):
+        assert name == "mutate_doctor_team_assignment"
+        return _AssignmentMutation(self.store, params)
 
 
 def _base_store() -> dict:
@@ -235,13 +283,16 @@ def test_create_team_returns_row_without_select_chain():
     created = svc.create_team(
         hospital_id=HOSPITAL_ID,
         actor_id=MANAGER_ID,
-        payload=HospitalTeamCreate(name="ICU Night"),
+        payload=HospitalTeamCreate(name="ICU Night", new_sector_name="UTI"),
     )
     assert created["name"] == "ICU Night"
     assert created["hospital_id"] == HOSPITAL_ID
     assert created["is_active"] is True
     assert created["active_doctors_count"] == 0
+    assert created["sector_name"] == "UTI"
+    assert created["members"] == []
     assert any(t["name"] == "ICU Night" for t in store["hospital_teams"])
+    assert any(s["name"] == "UTI" for s in store["hospital_sectors"])
 
 
 def test_update_team_changes_name():
@@ -261,17 +312,16 @@ def test_assign_and_remove_doctor_lifecycle():
     store = _base_store()
     svc = TeamService(db=_FakeDb(store))
 
-    result = svc.assign_doctor(
+    assignment = svc.assign_doctor(
         team_id=TEAM_ID,
         doctor_id=DOCTOR_ID,
         hospital_id=HOSPITAL_ID,
         actor_id=MANAGER_ID,
     )
-    assignment = result["assignment"]
     assert assignment["doctor_id"] == DOCTOR_ID
     assert assignment["team_id"] == TEAM_ID
     assert assignment["ended_at"] is None
-    assert result["created"] is True
+    assert assignment["is_primary"] is True
 
     removed = svc.remove_doctor(
         team_id=TEAM_ID,
@@ -281,12 +331,13 @@ def test_assign_and_remove_doctor_lifecycle():
     assert removed["ended_at"] is not None
 
 
-def test_assign_doctor_is_idempotent_for_same_team():
+def test_assign_doctor_same_team_twice_conflicts():
     store = _base_store()
     svc = TeamService(db=_FakeDb(store))
     svc.assign_doctor(TEAM_ID, DOCTOR_ID, HOSPITAL_ID, MANAGER_ID)
-    second = svc.assign_doctor(TEAM_ID, DOCTOR_ID, HOSPITAL_ID, MANAGER_ID)
-    assert second["created"] is False
+    with pytest.raises(HTTPException) as exc_info:
+        svc.assign_doctor(TEAM_ID, DOCTOR_ID, HOSPITAL_ID, MANAGER_ID)
+    assert exc_info.value.status_code == 409
     active = [a for a in store["doctor_team_assignments"] if a["ended_at"] is None]
     assert len(active) == 1
 
@@ -307,6 +358,72 @@ def test_create_intervention_returns_enriched_row():
     assert created["is_overdue"] is False
     assert created["team_name"] == "Emergency"
     assert len(store["educational_interventions"]) == 1
+
+
+def test_create_traceable_intervention_maps_risk_factor_to_legacy_storage():
+    store = _base_store()
+    svc = EducationalInterventionService(db=_FakeDb(store))
+    created = svc.create_intervention(
+        hospital_id=HOSPITAL_ID,
+        actor_id=MANAGER_ID,
+        payload=EducationalInterventionCreate(
+            team_id=TEAM_ID,
+            risk_factor_type=RiskFactorType.DOUBT,
+            title="Revisar dúvidas críticas",
+        ),
+    )
+
+    assert created["risk_factor_type"] == RiskFactorType.DOUBT.value
+    assert created["origin_type"] == "cockpit"
+    assert created["origin_factor"] == RiskFactorType.DOUBT.value
+    assert created["team_id"] == TEAM_ID
+    assert created["status"] == InterventionStatus.OPEN.value
+    assert created["created_at"]
+    assert created["updated_at"]
+    assert "risk_factor_type" not in store["educational_interventions"][0]
+
+
+def test_traceable_intervention_rejects_execution_fields():
+    with pytest.raises(ValueError, match="do not accept"):
+        EducationalInterventionCreate(
+            team_id=TEAM_ID,
+            risk_factor_type=RiskFactorType.TRACK,
+            title="Revisar trilha",
+            due_date=date.today(),
+        )
+
+
+@pytest.mark.parametrize("risk_factor_type", ["unknown", "clinical"])
+def test_traceable_intervention_rejects_unknown_risk_factor(risk_factor_type):
+    with pytest.raises(ValueError):
+        EducationalInterventionCreate(
+            team_id=TEAM_ID,
+            risk_factor_type=risk_factor_type,
+            title="Fator inválido",
+        )
+
+
+def test_traceable_intervention_enforces_title_length_and_content():
+    valid = EducationalInterventionCreate(
+        team_id=TEAM_ID,
+        risk_factor_type=RiskFactorType.ENGAGEMENT,
+        title="x" * 200,
+    )
+    assert len(valid.title) == 200
+
+    with pytest.raises(ValueError):
+        EducationalInterventionCreate(
+            team_id=TEAM_ID,
+            risk_factor_type=RiskFactorType.ENGAGEMENT,
+            title="x" * 201,
+        )
+
+    with pytest.raises(ValueError, match="cannot be blank"):
+        EducationalInterventionCreate(
+            team_id=TEAM_ID,
+            risk_factor_type=RiskFactorType.ENGAGEMENT,
+            title="<p> </p>",
+        )
 
 
 def test_update_intervention_completes_with_result_note():

@@ -203,6 +203,11 @@ async def list_swap_requests(
     - Managers see all requests for the hospital.
     Each row includes `has_priority` flag computed from the requester's engagement stats.
     """
+    raise HTTPException(
+        status_code=status.HTTP_410_GONE,
+        detail="Legacy endpoint removed. Use /api/shift-swap/*.",
+    )
+
     query = (
         db.table("shift_swap_requests").select("*").eq("hospital_id", current_user["hospital_id"])
     )

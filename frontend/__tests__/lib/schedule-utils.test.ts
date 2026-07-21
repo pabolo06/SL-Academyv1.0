@@ -26,8 +26,11 @@ function makeSlot(
     id,
     scheduleId: 'schedule-1',
     doctorId: 'doctor-1',
+    teamId: 'team-1',
     doctorEmail: 'doc@hospital.com',
     slotDate,
+    shiftType: shift,
+    isUnclassified: false,
     shift,
     createdAt: '2025-01-01T00:00:00.000Z',
   };

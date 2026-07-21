@@ -3,7 +3,7 @@ Business rules for managerial educational interventions.
 """
 
 import logging
-from datetime import date
+from datetime import date, datetime, timezone
 from typing import Optional
 from uuid import UUID
 
@@ -16,6 +16,7 @@ from models.educational_interventions import (
     EducationalInterventionFilters,
     EducationalInterventionUpdate,
     InterventionStatus,
+    RiskFactorType,
 )
 
 logger = logging.getLogger(__name__)
@@ -57,7 +58,7 @@ class EducationalInterventionService:
         if filters.is_overdue is True:
             query = query.in_("status", OPEN_OVERDUE_STATUSES).lt(
                 "due_date",
-                date.today().isoformat(),
+                datetime.now(timezone.utc).date().isoformat(),
             )
 
         response = query.order("created_at", desc=True).execute()
@@ -84,6 +85,7 @@ class EducationalInterventionService:
         )
 
         insert_payload = payload.model_dump(mode="json")
+        insert_payload.pop("risk_factor_type", None)
         insert_payload.update(
             {
                 "hospital_id": hospital_id,
@@ -282,6 +284,7 @@ class EducationalInterventionService:
                 **row,
                 "team_name": teams_by_id.get(row.get("team_id")),
                 "doctor_name": doctors_by_id.get(row.get("doctor_id")),
+                "risk_factor_type": self._risk_factor_type(row.get("origin_factor")),
                 "is_overdue": self._is_overdue(row),
             }
             for row in rows
@@ -318,4 +321,12 @@ class EducationalInterventionService:
         if not raw_due_date or row.get("status") not in OPEN_OVERDUE_STATUSES:
             return False
         due_date = date.fromisoformat(str(raw_due_date))
-        return due_date < date.today()
+        return due_date < datetime.now(timezone.utc).date()
+
+    def _risk_factor_type(self, origin_factor: Optional[str]) -> Optional[str]:
+        if not origin_factor:
+            return None
+        try:
+            return RiskFactorType(origin_factor).value
+        except ValueError:
+            return None

@@ -1,12 +1,11 @@
-﻿'use client';
+'use client';
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
-import { Bell, Settings, LogOut, MessageSquare, Check, X, Edit2, Loader2 } from 'lucide-react';
+import { Bell, Settings, LogOut, MessageSquare, Check, X, Edit2, Loader2, HelpCircle, Sparkles } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useAuth } from '@/lib/hooks/useAuth';
 import { useTheme } from '@/lib/hooks/useTheme';
-import { fetchApi } from '@/lib/api/client';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -31,16 +30,19 @@ interface DoubtApiItem {
 type Notif = DoubtNotif;
 
 async function fetchPendingDoubts(): Promise<DoubtApiItem[]> {
-  // Use the shared fetchApi client so the Supabase Bearer token is attached and
-  // the request hits the backend directly (API_URL). A raw same-origin fetch with
-  // only cookies is rejected with 401 by the backend's get_current_user.
-  const data = await fetchApi<DoubtApiItem[]>('/api/doubts?status=pending');
+  const response = await fetch('/api/doubts?status=pending', { credentials: 'include' });
+
+  if (!response.ok) {
+    throw new Error('Failed to load pending doubts');
+  }
+
+  const data: unknown = await response.json();
 
   if (!Array.isArray(data)) {
     throw new Error('Invalid pending doubts response');
   }
 
-  return data;
+  return data as DoubtApiItem[];
 }
 
 function timeAgo(iso: string): string {
@@ -196,6 +198,11 @@ function SettingsDropdown({ onClose }: { onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   useClickOutside(ref, onClose);
 
+  const openGuidance = (eventName: 'sl-academy:open-release-notes' | 'sl-academy:open-tutorial') => {
+    window.dispatchEvent(new Event(eventName));
+    onClose();
+  };
+
   return (
     <motion.div
       ref={ref}
@@ -219,6 +226,22 @@ function SettingsDropdown({ onClose }: { onClose: () => void }) {
           <div className={`w-10 h-5 rounded-full transition-colors relative ${theme === 'dark' ? 'bg-[#00dce5]' : 'bg-gray-300'}`}>
             <span className={`absolute top-0.5 w-4 h-4 bg-white rounded-full shadow transition-all ${theme === 'dark' ? 'left-5' : 'left-0.5'}`} />
           </div>
+        </button>
+        <button
+          type="button"
+          onClick={() => openGuidance('sl-academy:open-tutorial')}
+          className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-[#f7f9fb] dark:hover:bg-[#041329] transition-colors"
+        >
+          <HelpCircle size={16} className="text-[#00dce5]" />
+          <span className="text-sm font-semibold text-[#041329] dark:text-white">Como usar</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => openGuidance('sl-academy:open-release-notes')}
+          className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-[#f7f9fb] dark:hover:bg-[#041329] transition-colors"
+        >
+          <Sparkles size={16} className="text-[#E9C349]" />
+          <span className="text-sm font-semibold text-[#041329] dark:text-white">Novidades do sistema</span>
         </button>
       </div>
     </motion.div>
@@ -285,10 +308,12 @@ export function Header({ onMenuOpen }: HeaderProps) {
   }, [user?.role, user?.hospital_id]);
 
   const getPageTitle = () => {
-    if (pathname === '/dashboard') return 'Área Clínica';
-    if (pathname === '/manager/dashboard') return 'Centro de Controle';
+    if (pathname === '/dashboard') return 'Dashboard operacional';
+    if (pathname === '/my-team') return 'Minha equipe';
+    if (pathname === '/manager/dashboard') return 'Cockpit Gerencial';
     if (pathname.includes('/manager/cockpit')) return 'Cockpit Gerencial';
     if (pathname.includes('/manager/interventions')) return 'Intervenções Educacionais';
+    if (pathname === '/manager/teams') return 'Equipes e Setores';
     if (pathname.includes('/manager/teams/')) return 'Dossiê de Equipe';
     if (pathname.includes('/manager/doctors/')) return 'Dossiê Individual';
     if (pathname.includes('/manager/rostering')) return 'Painel de Escala IA';
@@ -297,8 +322,8 @@ export function Header({ onMenuOpen }: HeaderProps) {
     if (pathname.includes('/manager/tracks')) return 'Trilhas de Treinamento';
     if (pathname.includes('/manager/users')) return 'Equipe Hospitalar';
     if (pathname.includes('/manager/doubts')) return 'Central de Dúvidas';
-    if (pathname.includes('/tracks')) return 'Aprimoramento Cognitivo';
-    if (pathname.includes('/doubts')) return 'Resolução de Casos';
+    if (pathname.includes('/tracks')) return 'Trilhas';
+    if (pathname.includes('/doubts')) return 'Dúvidas';
     if (pathname.includes('/shifts')) return 'Escala';
     return 'Visão Geral';
   };

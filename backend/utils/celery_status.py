@@ -1,4 +1,4 @@
-﻿"""
+"""
 SL Academy Platform - Shared Celery Task Status Polling
 Centralises AsyncResult polling so ai.py and cdss.py don't duplicate logic.
 """
@@ -154,8 +154,8 @@ def poll_task(
         }
 
     Raises:
-        HTTPException 403 â€” ownership mismatch.
-        HTTPException 500 â€” unexpected error reading task state.
+        HTTPException 403 — ownership mismatch.
+        HTTPException 500 — unexpected error reading task state.
     """
     from celery.result import AsyncResult
 
@@ -204,7 +204,7 @@ def poll_task(
             if result.successful():
                 task_result = result.result
 
-                # Ownership check â€” only when the result carries user metadata.
+                # Ownership check — only when the result carries user metadata.
                 if isinstance(task_result, dict) and "user_id" in task_result:
                     if task_result["user_id"] != owner_user_id:
                         logger.warning(

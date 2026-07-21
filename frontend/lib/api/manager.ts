@@ -11,9 +11,9 @@ export const managerApi = {
   listInterventions: interventionsApi.list,
   createIntervention: interventionsApi.create,
   updateIntervention: interventionsApi.update,
-  listTeams: teamsApi.list,
-  createTeam: teamsApi.create,
-  updateTeam: teamsApi.update,
+  listTeams: teamsApi.listTeams,
+  createTeam: teamsApi.createTeam,
+  updateTeam: teamsApi.updateTeam,
   assignDoctorToTeam: teamsApi.assignDoctor,
-  removeDoctorFromTeam: teamsApi.removeDoctor,
+  removeDoctorFromTeam: teamsApi.removePrimaryDoctor,
 };

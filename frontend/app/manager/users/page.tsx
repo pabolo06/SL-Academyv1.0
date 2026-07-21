@@ -3,17 +3,19 @@
 import { useState } from 'react';
 import { motion } from 'framer-motion';
 import { DashboardLayout } from '@/components/DashboardLayout';
+import { TeamOrganizationPanel } from '@/components/Users/TeamOrganizationPanel';
 import { UserCard } from '@/components/Users/UserCard';
 import { TeamsPanel } from '@/components/Users/TeamsPanel';
 import { UsersTable } from '@/components/Users/UsersTable';
-import { useTeams } from '@/lib/hooks/useManagerData';
+import { useSectors, useTeams } from '@/lib/hooks/useManagerData';
 
 export default function UserManagementPage() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [selectedTeamId, setSelectedTeamId] = useState<string>('all');
   const { teams, isLoading, isError, refresh, createTeam, updateTeam } = useTeams({
-    include_inactive: true,
+    includeInactive: true,
   });
+  const { sectors } = useSectors();
 
   const handleTeamsChanged = () => {
     refresh();
@@ -53,12 +55,15 @@ export default function UserManagementPage() {
 
         <TeamsPanel
           teams={teams ?? []}
+          sectors={sectors}
           loading={isLoading}
           error={isError ? 'Não foi possível carregar as equipes.' : ''}
           onCreateTeam={createTeam}
           onUpdateTeam={updateTeam}
           onChanged={handleTeamsChanged}
         />
+
+        <TeamOrganizationPanel />
 
         {/* Table */}
         <UsersTable

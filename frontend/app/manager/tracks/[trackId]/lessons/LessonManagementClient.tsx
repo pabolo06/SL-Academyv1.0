@@ -296,7 +296,7 @@ export default function LessonManagementClient() {
                     setPendingQuestions([]);
                 }
                 setSuccessMsg(pendingQuestions.length > 0
-                    ? `MÓDULO REGISTRADO COM ${pendingQuestions.length} AVALIAÇÃO(ÕES)`
+                    ? `MÓDULO REGISTRADO COM ${pendingQuestions.length} ${pendingQuestions.length === 1 ? 'AVALIAÇÃO' : 'AVALIAÇÕES'}`
                     : 'MÓDULO REGISTRADO — ADICIONE AS AVALIAÇÕES'
                 );
                 setEditingLesson(created);
@@ -654,7 +654,8 @@ export default function LessonManagementClient() {
                                         </span>
                                         {!editingLesson && pendingQuestions.length > 0 && (
                                             <span className="text-[9px] font-black text-[#E9C349] uppercase tracking-widest">
-                                                · {pendingQuestions.length} pendente(s)
+                                                · {pendingQuestions.length}{' '}
+                                                {pendingQuestions.length === 1 ? 'pendente' : 'pendentes'}
                                             </span>
                                         )}
                                     </div>

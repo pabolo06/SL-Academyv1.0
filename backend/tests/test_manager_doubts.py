@@ -2,6 +2,7 @@
 
 import os
 import sys
+from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -192,7 +193,9 @@ class _FakeDb:
                     "theme": "Escalation",
                     "theme_reviewed_by": None,
                     "theme_reviewed_at": None,
-                    "created_at": "2026-07-04T00:00:00+00:00",
+                    "created_at": (
+                        datetime.now(timezone.utc) - timedelta(hours=1)
+                    ).isoformat(),
                     "deleted_at": None,
                     "profiles": {"id": DOCTOR_ID, "full_name": "Doctor One"},
                     "lessons": {
@@ -345,7 +348,13 @@ class TestManagerialDoubtList:
             item for item in data["items"] if item["id"] == "60000000-0000-0000-0000-000000000002"
         )
         assert medium_default["criticality"] is None
-        assert medium_default["sla_due_at"] == "2026-07-07T00:00:00Z"
+        expected_medium_sla = datetime.fromisoformat(
+            db.rows["doubts"][1]["created_at"]
+        ) + timedelta(hours=72)
+        actual_medium_sla = datetime.fromisoformat(
+            medium_default["sla_due_at"].replace("Z", "+00:00")
+        )
+        assert actual_medium_sla == expected_medium_sla
 
         assert data["groups"]["team"][0]["name"] == "Emergency Team"
         assert data["groups"]["team"][0]["count"] == 2

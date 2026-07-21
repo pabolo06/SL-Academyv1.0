@@ -13,8 +13,6 @@ import sys
 from typing import Any, Optional
 from unittest.mock import MagicMock, patch
 
-import pytest
-
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 for _key, _value in {
@@ -97,6 +95,12 @@ class _Query:
         return self
 
     def lt(self, field: str, value: Any):
+        return self
+
+    def gte(self, field: str, value: Any):
+        return self
+
+    def lte(self, field: str, value: Any):
         return self
 
     def order(self, *_args, **_kw):
@@ -468,7 +472,10 @@ class TestCrossTenantIsolation:
             with patch("services.team_service.get_admin_db", return_value=db):
                 response = _client().post(
                     f"/api/manager/teams/{TEAM_ID}/doctors/{DOCTOR_PROFILE_ID}",
-                    headers={"Idempotency-Key": "idem-cross-assign"},
+                    headers={
+                        "Idempotency-Key": "idem-cross-assign",
+                        "Origin": "http://localhost:3000",
+                    },
                 )
 
         assert response.status_code in (404, 500)
@@ -481,7 +488,10 @@ class TestCrossTenantIsolation:
             with patch("services.team_service.get_admin_db", return_value=db):
                 response = _client().delete(
                     f"/api/manager/teams/{TEAM_ID}/doctors/{DOCTOR_PROFILE_ID}",
-                    headers={"Idempotency-Key": "idem-cross-remove"},
+                    headers={
+                        "Idempotency-Key": "idem-cross-remove",
+                        "Origin": "http://localhost:3000",
+                    },
                 )
 
         assert response.status_code in (404, 500)

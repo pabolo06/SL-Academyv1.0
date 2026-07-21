@@ -4,6 +4,12 @@ Batch aggregation for managerial educational risk signals.
 
 from __future__ import annotations
 
+import base64
+import binascii
+import hashlib
+import hmac
+import json
+import logging
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from statistics import mean
@@ -12,6 +18,8 @@ from typing import Optional
 from fastapi import HTTPException
 from supabase import Client
 
+from core.cache import cache_key, get_sync_redis_client
+from core.config import settings
 from core.database import get_admin_db
 from models.doubts import Criticality, DoubtStatus
 from models.educational_interventions import InterventionStatus
@@ -45,13 +53,26 @@ OPEN_INTERVENTION_STATUSES = {
     InterventionStatus.IN_PROGRESS.value,
 }
 HIGH_DOUBT_CRITICALITIES = {Criticality.CRITICA.value, Criticality.ALTA.value}
+COCKPIT_PAGE_SIZE = 50
+COCKPIT_CACHE_TTL_SECONDS = 60
+logger = logging.getLogger(__name__)
 
 
 class EducationalRiskService:
     def __init__(self, db: Optional[Client] = None):
         self.db = db or get_admin_db()
 
-    def get_cockpit(self, hospital_id: str, filters: ManagerCockpitFilters) -> dict:
+    def get_cockpit(
+        self,
+        hospital_id: str,
+        filters: ManagerCockpitFilters,
+        cursor: Optional[str] = None,
+    ) -> dict:
+        cache_key_value = self._cockpit_cache_key(hospital_id, filters, cursor)
+        cached_response = self._get_cached_cockpit(cache_key_value)
+        if cached_response is not None:
+            return cached_response
+
         snapshot = self.build_snapshot(hospital_id=hospital_id)
         items = []
         for team in snapshot["teams"]:
@@ -59,7 +80,18 @@ class EducationalRiskService:
             if filters.team_id and str(filters.team_id) != team_id:
                 continue
 
-            risk = self.build_team_risk(team_id=team_id, snapshot=snapshot)
+            try:
+                risk = self.build_team_risk(team_id=team_id, snapshot=snapshot)
+            except Exception:
+                logger.exception("Manager cockpit team risk calculation failed")
+                partial_data = list(snapshot.get("partial_data", []))
+                partial_data.append("team_risk_unavailable")
+                risk = {
+                    "risk_level": ManagerRiskLevel.LOW,
+                    "risk_factors": [],
+                    "counters": ManagerRiskCounters(),
+                    "partial_data": partial_data,
+                }
             if filters.risk_level and risk["risk_level"] != filters.risk_level:
                 continue
 
@@ -83,8 +115,9 @@ class EducationalRiskService:
                     risk_level=risk["risk_level"],
                     risk_factors=risk["risk_factors"],
                     counters=risk["counters"],
-                    actions=self._build_actions(team_id),
-                    partial_data=risk["partial_data"],
+                    actions=self._build_actions(team_id, risk["risk_factors"]),
+                    partial_data=bool(risk["partial_data"]),
+                    partial_data_reason=self._partial_data_reason(risk["partial_data"]),
                 )
             )
 
@@ -99,28 +132,146 @@ class EducationalRiskService:
             )
         )
 
-        return ManagerCockpitResponse(
+        page_start = self._decode_cursor(cursor, filters)
+        page_end = page_start + COCKPIT_PAGE_SIZE
+        page_items = items[page_start:page_end]
+        next_cursor = (
+            self._encode_cursor(page_end, filters)
+            if page_end < len(items)
+            else None
+        )
+
+        response = ManagerCockpitResponse(
             filters=filters,
             available_filters={
                 "teams": [
                     ManagerReference(id=team["id"], name=team["name"]) for team in snapshot["teams"]
                 ]
             },
-            items=items,
+            items=page_items,
             generated_at=datetime.now(timezone.utc),
+            next_cursor=next_cursor,
         ).model_dump(mode="json")
+        self._set_cached_cockpit(cache_key_value, response)
+        return response
+
+    def _cockpit_cache_key(
+        self,
+        hospital_id: str,
+        filters: ManagerCockpitFilters,
+        cursor: Optional[str],
+    ) -> str:
+        filter_data = filters.model_dump(mode="json")
+        return "manager:cockpit:v1:" + cache_key(hospital_id, filter_data, cursor)
+
+    def _get_cached_cockpit(self, key: str) -> Optional[dict]:
+        client = get_sync_redis_client()
+        if client is None:
+            return None
+        try:
+            cached_value = client.get(key)
+            if not cached_value:
+                return None
+            return json.loads(cached_value)
+        except Exception:
+            logger.exception("Manager cockpit cache read failed")
+            return None
+
+    def _set_cached_cockpit(self, key: str, response: dict) -> None:
+        client = get_sync_redis_client()
+        if client is None:
+            return
+        try:
+            client.setex(key, COCKPIT_CACHE_TTL_SECONDS, json.dumps(response, default=str))
+        except Exception:
+            logger.exception("Manager cockpit cache write failed")
+
+    @staticmethod
+    def _cursor_filter_fingerprint(filters: ManagerCockpitFilters) -> str:
+        payload = json.dumps(filters.model_dump(mode="json"), sort_keys=True)
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+    def _encode_cursor(self, offset: int, filters: ManagerCockpitFilters) -> str:
+        payload = json.dumps(
+            {"offset": offset, "filters": self._cursor_filter_fingerprint(filters)},
+            separators=(",", ":"),
+        ).encode("utf-8")
+        encoded_payload = base64.urlsafe_b64encode(payload).decode("ascii").rstrip("=")
+        signature = hmac.new(
+            settings.session_secret_key.encode("utf-8"),
+            encoded_payload.encode("ascii"),
+            hashlib.sha256,
+        ).hexdigest()
+        return f"{encoded_payload}.{signature}"
+
+    def _decode_cursor(self, cursor: Optional[str], filters: ManagerCockpitFilters) -> int:
+        if cursor is None:
+            return 0
+        try:
+            encoded_payload, signature = cursor.split(".", 1)
+            expected_signature = hmac.new(
+                settings.session_secret_key.encode("utf-8"),
+                encoded_payload.encode("ascii"),
+                hashlib.sha256,
+            ).hexdigest()
+            if not hmac.compare_digest(signature, expected_signature):
+                raise ValueError("invalid signature")
+            padding = "=" * (-len(encoded_payload) % 4)
+            payload = json.loads(
+                base64.urlsafe_b64decode(f"{encoded_payload}{padding}").decode("utf-8")
+            )
+            if payload.get("filters") != self._cursor_filter_fingerprint(filters):
+                raise ValueError("cursor does not match filters")
+            offset = payload["offset"]
+            if not isinstance(offset, int) or offset < 0:
+                raise ValueError("invalid offset")
+            return offset
+        except (
+            ValueError,
+            KeyError,
+            TypeError,
+            json.JSONDecodeError,
+            UnicodeError,
+            binascii.Error,
+        ) as exc:
+            raise HTTPException(status_code=400, detail="Invalid cockpit cursor") from exc
+
+    @staticmethod
+    def _partial_data_reason(partial_data: list[str]) -> Optional[str]:
+        return ", ".join(partial_data) if partial_data else None
 
     def build_snapshot(self, hospital_id: str) -> dict:
         teams = self._load_teams(hospital_id)
-        doctors = self._load_doctors(hospital_id)
-        assignments = self._load_assignments(hospital_id)
-        tracks = self._load_tracks(hospital_id)
-        lessons = self._load_lessons([track["id"] for track in tracks])
-        questions = self._load_questions([lesson["id"] for lesson in lessons])
-        doubts = self._load_doubts(hospital_id)
-        attempts = self._load_attempts(hospital_id)
-        interventions = self._load_interventions(hospital_id)
-        schedule_slots = self._load_schedule_slots(hospital_id)
+        partial_data: list[str] = []
+        doctors = self._load_optional(
+            partial_data, "doctors", self._load_doctors, hospital_id
+        )
+        assignments = self._load_optional(
+            partial_data, "assignments", self._load_assignments, hospital_id
+        )
+        tracks = self._load_optional(partial_data, "tracks", self._load_tracks, hospital_id)
+        lessons = self._load_optional(
+            partial_data,
+            "lessons",
+            self._load_lessons,
+            [track["id"] for track in tracks],
+        )
+        questions = self._load_optional(
+            partial_data,
+            "questions",
+            self._load_questions,
+            [lesson["id"] for lesson in lessons],
+        )
+        doubts = self._load_optional(partial_data, "doubts", self._load_doubts, hospital_id)
+        attempts = self._load_optional(
+            partial_data, "attempts", self._load_attempts, hospital_id
+        )
+        interventions = self._load_optional(
+            partial_data, "interventions", self._load_interventions, hospital_id
+        )
+        schedule_slots = self._load_optional(
+            partial_data, "schedule_slots", self._load_schedule_slots, hospital_id
+        )
 
         doctors_by_id = {row["id"]: row for row in doctors}
         teams_by_id = {row["id"]: row for row in teams}
@@ -235,7 +386,17 @@ class EducationalRiskService:
             "schedule_by_team": schedule_by_team,
             "schedule_by_doctor": schedule_by_doctor,
             "schedule_by_track": schedule_by_track,
+            "partial_data": partial_data,
         }
+
+    @staticmethod
+    def _load_optional(partial_data: list[str], source: str, loader, *args) -> list[dict]:
+        try:
+            return loader(*args)
+        except Exception:
+            logger.exception("Manager cockpit data source unavailable: %s", source)
+            partial_data.append(f"{source}_unavailable")
+            return []
 
     def get_team_dossier(self, hospital_id: str, team_id: str) -> dict:
         team = self.get_team_or_404(team_id=team_id, hospital_id=hospital_id)
@@ -376,12 +537,7 @@ class EducationalRiskService:
         pending_doubts = [
             doubt for doubt in doubts if doubt.get("status") == DoubtStatus.PENDING.value
         ]
-        has_learning_activity = any(
-            snapshot["attempts_by_doctor"].get(doctor_id) for doctor_id in doctor_ids
-        )
-        delayed_track_count = (
-            self._count_delayed_track_doctors(doctor_ids, snapshot) if has_learning_activity else 0
-        )
+        delayed_track_count = self._count_delayed_track_doctors(doctor_ids, snapshot)
         low_test_count = len(
             [attempt for attempt in attempts if float(attempt.get("score") or 0) < 70]
         )
@@ -416,7 +572,7 @@ class EducationalRiskService:
             "risk_level": level,
             "risk_factors": factors,
             "counters": counters,
-            "partial_data": [],
+            "partial_data": list(snapshot.get("partial_data", [])),
         }
 
     def build_doctor_risk(self, doctor_id: str, snapshot: dict) -> dict:
@@ -598,7 +754,7 @@ class EducationalRiskService:
         inactive = 0
         for doctor_id in doctor_ids:
             last_activity = snapshot["latest_activity_by_doctor"].get(doctor_id)
-            if last_activity is not None and last_activity < cutoff:
+            if last_activity is None or last_activity < cutoff:
                 inactive += 1
         return inactive
 
@@ -619,17 +775,38 @@ class EducationalRiskService:
                 count += 1
         return count
 
-    def _build_actions(self, team_id: str) -> list[ManagerCockpitAction]:
+    def _build_actions(
+        self,
+        team_id: str,
+        risk_factors: list,
+    ) -> list[ManagerCockpitAction]:
+        evidence_ids = sorted(
+            {
+                evidence.reference_id
+                for factor in risk_factors
+                for evidence in factor.evidences
+                if evidence.reference_id is not None
+            },
+            key=str,
+        )
+        enabled = bool(evidence_ids)
+        disabled_reason = None if enabled else "insufficient_evidence"
         return [
             ManagerCockpitAction(
                 type="open_team_dossier",
                 label="Abrir dossiê da equipe",
                 href=f"/manager/teams/{team_id}",
+                enabled=enabled,
+                evidence_ids=evidence_ids,
+                disabled_reason=disabled_reason,
             ),
             ManagerCockpitAction(
                 type="create_intervention",
                 label="Criar intervenção educacional",
                 href=f"/manager/interventions?team_id={team_id}",
+                enabled=enabled,
+                evidence_ids=evidence_ids,
+                disabled_reason=disabled_reason,
             ),
         ]
 
@@ -743,19 +920,17 @@ class EducationalRiskService:
         return response.data or []
 
     def _load_schedule_slots(self, hospital_id: str) -> list[dict]:
-        today = date.today().isoformat()
-        query = (
+        response = (
             self.db.table("schedule_slots")
             .select(
-                "id, doctor_id, slot_date, shift, schedules!inner(id, hospital_id, required_track_id)"
+                "id, doctor_id, slot_date, shift, "
+                "schedules!inner(id, hospital_id, required_track_id)"
             )
             .eq("schedules.hospital_id", hospital_id)
+            .gte("slot_date", date.today().isoformat())
+            .execute()
         )
-        if hasattr(query, "gte"):
-            query = query.gte("slot_date", today)
-        response = query.execute()
-        rows = response.data or []
-        return [row for row in rows if not row.get("slot_date") or row["slot_date"] >= today]
+        return response.data or []
 
     def get_team_or_404(self, team_id: str, hospital_id: str) -> dict:
         response = (
@@ -799,7 +974,7 @@ class EducationalRiskService:
         raw_due_date = row.get("due_date")
         if not raw_due_date or row.get("status") not in OPEN_INTERVENTION_STATUSES:
             return False
-        return date.fromisoformat(str(raw_due_date)) < date.today()
+        return date.fromisoformat(str(raw_due_date)) < datetime.now(timezone.utc).date()
 
     def _parse_datetime(self, value: Optional[str]) -> Optional[datetime]:
         if not value:

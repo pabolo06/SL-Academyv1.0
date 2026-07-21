@@ -9,17 +9,18 @@ import { InterventionDrawer } from '@/components/manager/InterventionDrawer';
 import { ManagerAiActions } from '@/components/manager/ManagerAiActions';
 import { useAuth } from '@/lib/hooks/useAuth';
 import { useDoctorDossier } from '@/lib/hooks/useManagerData';
+import { formatCriticality, formatRiskLevel } from '@/lib/domain-labels';
 import type {
+  ApiRiskLevel,
   DoctorDossier,
   InterventionCreate,
   ManagerAIInterventionSuggestionResult,
-  RiskLevel,
 } from '@/types';
 
-const RISK_CLASS: Record<RiskLevel, string> = {
-  Alto: 'bg-red-50 text-red-700 ring-red-200',
-  Medio: 'bg-amber-50 text-amber-700 ring-amber-200',
-  Baixo: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
+const RISK_CLASS: Record<ApiRiskLevel, string> = {
+  high: 'bg-red-50 text-red-700 ring-red-200',
+  medium: 'bg-amber-50 text-amber-700 ring-amber-200',
+  low: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
 };
 
 function formatPercent(value: number): string {
@@ -80,7 +81,7 @@ function DoctorDossierContent({
           </div>
           <div className="flex flex-wrap gap-2">
             <span className={`rounded-full px-3 py-1 text-xs font-black uppercase tracking-widest ring-1 ${RISK_CLASS[dossier.risk_level]}`}>
-              Risco {dossier.risk_level}
+              Risco {formatRiskLevel(dossier.risk_level)}
             </span>
             <button
               type="button"
@@ -88,9 +89,9 @@ function DoctorDossierContent({
               onClick={() => {
                 if (!dossier.primary_team?.id) return;
                 onCreate({
-                  team_id: dossier.primary_team.id,
-                  doctor_id: dossier.doctor.id,
-                  origin_type: 'doctor_dossier',
+                  teamId: dossier.primary_team.id,
+                  doctorId: dossier.doctor.id,
+                  originType: 'doctor_dossier',
                   title: `Intervenção educacional: ${dossier.doctor.name}`,
                 });
               }}
@@ -121,12 +122,12 @@ function DoctorDossierContent({
         }}
         onSuggestionReady={(result: ManagerAIInterventionSuggestionResult) =>
           onCreate({
-            team_id: result.team_id,
-            doctor_id: result.doctor_id ?? dossier.doctor.id,
-            origin_type: result.origin_type,
+            teamId: result.team_id,
+            doctorId: result.doctor_id ?? dossier.doctor.id,
+            originType: result.origin_type,
             title: result.title,
             description: result.description,
-            due_date: result.due_date ?? undefined,
+            dueDate: result.due_date ?? undefined,
           })
         }
       />
@@ -207,7 +208,8 @@ function DoctorDossierContent({
                 <div key={doubt.id} className="rounded-xl bg-slate-50 p-4 dark:bg-[#041329]">
                   <p className="font-black text-slate-950 dark:text-white">{doubt.track.name}</p>
                   <p className="mt-1 text-xs font-semibold text-slate-500">
-                    {doubt.status === 'pending' ? 'Pendente' : 'Respondida'} · {doubt.criticality ?? 'Media'} · {formatDate(doubt.created_at)}
+                    {doubt.status === 'pending' ? 'Pendente' : 'Respondida'} ·{' '}
+                    {formatCriticality(doubt.criticality)} · {formatDate(doubt.created_at)}
                   </p>
                 </div>
               ))}

@@ -1,4 +1,6 @@
 import {
+  LessonCompletion,
+  LessonCompletionInput,
   Track,
   Lesson,
   LessonDetail,
@@ -10,8 +12,18 @@ import {
   TrackManagementIndicatorsFilters,
   TrackManagementIndicatorsResponse,
 } from '@/types';
+import { cacheInvalidatePrefix } from '@/lib/cache';
 import { fetchApi } from './client';
+import { adaptLessonCompletion } from './adapters';
 import { buildQueryString } from './query';
+
+function createIdempotencyKey(prefix: string): string {
+  const randomId =
+    typeof crypto !== 'undefined' && 'randomUUID' in crypto
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  return `${prefix}-${randomId}`;
+}
 
 export const trackApi = {
   getAll: (options: RequestInit = {}) => fetchApi<Track[]>('/api/tracks', options),
@@ -44,6 +56,28 @@ export const lessonApi = {
   update: (id: string, data: Partial<Lesson>) =>
     fetchApi<Lesson>(`/api/lessons/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
   delete: (id: string) => fetchApi<void>(`/api/lessons/${id}`, { method: 'DELETE' }),
+  complete: async (
+    lessonId: string,
+    payload: LessonCompletionInput,
+    idempotencyKey = createIdempotencyKey('lesson-completion')
+  ): Promise<LessonCompletion> => {
+    const response = await fetchApi<Parameters<typeof adaptLessonCompletion>[0]>(
+      `/api/lessons/${lessonId}/completion`,
+      {
+        method: 'POST',
+        headers: { 'Idempotency-Key': idempotencyKey },
+        body: JSON.stringify({
+          lesson_id: lessonId,
+          completion_method: payload.completionMethod,
+          ...(payload.testAttemptId ? { test_attempt_id: payload.testAttemptId } : {}),
+          ...(payload.completedAt ? { completed_at: payload.completedAt } : {}),
+        }),
+      }
+    );
+    cacheInvalidatePrefix('mandatory-next-lesson:');
+    cacheInvalidatePrefix('doctor-home:');
+    return adaptLessonCompletion(response);
+  },
 };
 
 export const questionApi = {

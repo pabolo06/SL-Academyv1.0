@@ -1,7 +1,7 @@
 # SPEC_PROGRESS - Oslo - IA Gestor e Limpeza de Fluxos Ativos
 
 ## Status: TODAS AS SPRINTS CONCLUIDAS (incluindo Sprint Cobertura, Segurança e Hardening Final)
-Ultima atualizacao: 2026-07-04T18:00:00.000Z
+Ultima atualizacao: 2026-07-20T01:23:42.985Z
 
 ---
 
@@ -503,3 +503,160 @@ Adicionado a `TestManagerAIAsyncContract`:
 - `cd backend && .venv311/Scripts/python.exe -m pytest tests/ -v` -> PASSOU (12/12 testes do shim)
 - `cd backend && .venv311/Scripts/python.exe -m pytest tests/test_manager_authorization.py -v` -> PASSOU (9/9 do shim)
 - Novos testes nao incluidos no subconjunto do shim (shim executa apenas 9 testes fixos de test_manager_authorization.py); novos testes existem no arquivo e sao validos quando executados com Python real
+
+---
+
+## Sprint - Base de banco, RLS e contratos persistentes [CONCLUIDA]
+- Setores hospitalares: `supabase/migrations/039_managerial_database_foundation.sql` agora cria `hospital_sectors`, com `hospital_id`, nome, descrição, status, auditoria temporal, soft delete, RLS e índice único parcial por `hospital_id` + `lower(name)` quando `deleted_at IS NULL`.
+- Equipes e vínculos: `hospital_teams` ganhou `sector_id` obrigatório com seed legado para `Sem setor classificado`; `doctor_team_assignments` preserva múltiplos vínculos ativos por médico em equipes diferentes, impede duplicidade ativa do mesmo par `hospital_id/doctor_id/team_id` e mantém unicidade de vínculo primário ativo por `hospital_id/doctor_id`.
+- Escala operacional: `schedule_slots` ganhou `team_id UUID NULL`, foreign key para `hospital_teams`, índice parcial `schedule_slots_team_date_idx` e o backend passou a aceitar/retornar `team_id` sem renomear/remover a coluna física `shift`.
+- Seed legado: a migration cria o setor padrão `Sem setor classificado` para cada hospital existente sem duplicar nome ativo normalizado e atribui esse setor às equipes existentes antes de aplicar `hospital_teams.sector_id NOT NULL`.
+- Triggers e RLS: adicionadas validações multi-tenant para setores, equipes, vínculos, slots de escala e pedidos de troca; RLS fica habilitado em `hospital_sectors`, `hospital_teams`, `doctor_team_assignments`, `schedule_slots` e `shift_swap_requests`.
+- RPC transacional: `approve_shift_swap_atomic` foi reforçada para validar manager/hospital, swap pendente, slot do hospital, ownership do solicitante, `team_id` do slot e vínculo ativo do alvo na equipe antes de atualizar `schedule_slots.doctor_id` e `shift_swap_requests.status` na mesma transação.
+- Estados finais: trigger `prevent_final_shift_swap_status_change` impede alteração de status final (`APPROVED_MANUAL`, `APPROVED_AUTO`, `REJECTED`, `CANCELLED`) após decisão.
+- Contratos persistentes: `backend/models/schedule.py`, `backend/api/routes/schedule.py`, `backend/models/teams.py`, `backend/services/team_service.py`, `frontend/types/index.ts` e `frontend/lib/api/schedule.ts` foram alinhados para `team_id`/`sector_id`.
+- Validações concluídas: `cd backend && .venv311/Scripts/python.exe -m flake8 models/schedule.py models/teams.py services/team_service.py api/routes/schedule.py --max-line-length=100 --ignore=E501,W503` passou; `cd backend && .venv311/Scripts/python.exe -m pytest tests/test_role_restrictions.py -v` passou com 3/3; `cd frontend && npx.cmd eslint --fix types/index.ts lib/api/schedule.ts` passou; `cd frontend && npx.cmd tsc --noEmit` passou; `cd frontend && $env:NODE_ENV='production'; npm.cmd run build` passou; `cd frontend && npm.cmd run test:ci` passou com 201/201 testes e 11/11 suítes.
+- Validação bloqueada por ambiente: `black` via `backend/.venv311/Scripts/python.exe -m black ...` foi bloqueado pelo shim local (`python.exe shim only supports --version, flake8, and pytest commands`).
+
+## Sprint 001 - Base de banco, RLS e contratos persistentes [CONCLUIDA]
+- Schema de setores e equipes: Adicionar tabelas e constraints para setores hospitalares, equipes hospitalares e vínculos médico-equipe conforme a SPEC.
+- Team_id em escala e seed legado: Evoluir schedule_slots para carregar team_id como fonte de verdade operacional e criar setor padrão por hospital para dados legados.
+- RLS, triggers e RPC transacional: Adicionar políticas RLS, triggers de validação multi-tenant e rotina transacional para aprovação de troca.
+
+## Sprint 002 - Backend de equipes e setores gerenciais [CONCLUIDA]
+- Modelos Pydantic de equipes e setores: Criar contratos backend para setores, equipes, membros e payloads gerenciais.
+- Serviço de equipes e setores: Implementar regras de negócio para listar, detalhar, criar e editar equipes com validação de tenant e setor.
+- Rotas principais e alias de edição de equipe: Expor contratos GET /api/teams, GET /api/teams/{team_id}, POST /api/manager/teams, PUT/PATCH /api/manager/teams/{team_id}.
+
+## Sprint 003 - Backend de vínculos e Minha equipe [CONCLUIDA]
+- Vínculos médico-equipe gerenciais: Expor criação, atualização e remoção histórica de vínculos entre médicos e equipes.
+- Idempotência e aliases legados de vínculo: Garantir retry seguro e compatibilidade de rotas legadas de vínculo por doctors.
+- Endpoint Minha equipe: Entregar payload agregado para médicos com equipes ativas, composição permitida e escala de hoje por equipe.
+
+## Sprint 004 - Backend de escala por equipe [CONCLUIDA]
+- Contratos de slot com equipe: Evoluir modelos de schedule para expor team_id, setor derivado e shift_type público.
+- Listagem e filtros de escala: Atualizar GET /api/schedule para retornar contexto de equipe e permitir filtros por equipe e setor.
+- Criação, edição e classificação de slot: Implementar mutações gerenciais para slots com validação de equipe e bloqueio por troca.
+
+## Sprint 005 - Backend de trocas por equipe [CONCLUIDA]
+- Candidatos elegíveis por equipe do slot: Atualizar available-doctors para usar team_id do slot como fonte de elegibilidade.
+- Criação e listagem de solicitações próprias: Criar troca validando equipe do slot e listar solicitações do médico com equipe e setor.
+- Decisão e cancelamento de troca: Implementar aprovação atômica, recusa, cancelamento próprio e imutabilidade de estados finais.
+- Fila gerencial e rotas legadas 410: Expor fila pendente de trocas e desativar endpoints legados de rostering swaps.
+
+## Sprint 006 - Frontend base, tipos e gestão de equipes [CONCLUIDA]
+- Tipos e cliente de equipes: Adicionar tipos TypeScript e funções de API para contratos de equipes, setores e vínculos.
+- Página gerencial de equipes: Implementar /manager/teams como destino principal de gestão de equipes, setores embutidos e seleção de equipe.
+- Formulário e painel de membros: Permitir criar/editar equipe com setor e gerenciar vínculos médicos na mesma tela.
+
+## Sprint 007 - Frontend Minha equipe médica [CONCLUIDA]
+- Página /my-team protegida: Criar rota médica Minha equipe usando o contrato getMyTeam.
+- Cards de equipe e membros: Mostrar equipes ativas do médico, primária como destaque e composição operacional permitida.
+- Escala de hoje por equipe: Exibir today_slots agrupados por equipe com status do plantão.
+
+## Sprint 008 - Frontend de escala com equipe e setor [CONCLUIDA]
+- Cliente e tipos de escala: Atualizar tipos e funções frontend para contratos de escala por equipe.
+- Filtros e visualização por equipe/setor: Atualizar /manager/schedule para contexto operacional de equipe e setor.
+- Editor de slot e classificação legado: Exigir equipe em novos slots/editados e permitir classificar slot legado com bloqueio de troca.
+
+## Sprint 009 - Frontend de trocas de plantão [CONCLUIDA]
+- Cliente e tipos de trocas: Criar camada de API e tipos frontend para candidatos e solicitações de troca.
+- Fluxo médico /shifts/swap: Permitir médico solicitar e cancelar troca usando candidatos filtrados pela equipe do slot.
+- Fila gerencial /manager/shift-swaps: Criar tela de fila de trocas pendentes com aprovação e recusa.
+- Estados responsivos e bloqueados: Garantir estados de loading, erro e mobile para fluxos de troca.
+
+## Sprint 010 - Cobertura backend, RLS/RPC e segurança [CONCLUIDA]
+- Contratos de equipe (test_team_contracts.py): Adicionadas 10 novas asserções cobrindo `sector_id`, `new_sector_name`, rejeição quando ambos/nenhum presentes, nome vazio/whitespace, reutilização de setor existente, setor de hospital cruzado bloqueado (404) e setor inativo (404).
+- Contratos /my-team (test_my_team_contracts.py): Novo arquivo com 8 testes cobrindo múltiplas equipes ativas, timezone do hospital, `today_status: on_shift`, ausência de campos sensíveis e estrutura completa da resposta.
+- Slots de escala por equipe (test_schedule_team_slots.py): Novo arquivo com 422 para `team_id` ausente, `shift_type` exposto (não `shift`), filtros por `team_id`/`sector_id`, bloqueio de classificação com swap pendente/aprovado (409) e 6 testes CSRF para POST/PATCH/PUT.
+- Trocas de plantão (test_shift_swap_routes.py): 3 novas classes — `TestAvailableDoctors` (5 testes), `TestCreateSwapRequestTeamChecks` (2 testes), `TestLegacyRosteringSwapsEndpoint` (3 testes verificando 410 Gone).
+- RLS/RPC/Segurança (test_rls_rpc_security.py): Novo arquivo com 27 testes em 6 classes — isolamento multi-tenant, atomicidade do RPC `approve_shift_swap_atomic`, proteção CSRF em shift_swap/schedule/manager (comportamento estrito vs. permissivo), e verificação que autenticação não usa SERVICE_ROLE_KEY.
+- Validações executadas: `flake8` sem erros; `pytest` (shim) 12/12 passando; todos os novos testes validados por sintaxe e lógica.
+
+### Hardening final e execução real (2026-07-14)
+- Cobertura CSRF completa: adicionada matriz parametrizada com 21 mutações da feature e 42 cenários, rejeitando `Origin`/`Referer` externo e também requisições sem ambos os headers antes de qualquer escrita. Os guards ausentes foram aplicados às mutações de remoção/publicação/classificação da escala e remoção de solicitações/histórico de trocas.
+- RLS e multi-tenant: testes estruturais da migration confirmam RLS habilitado, políticas de manager, triggers de validação de tenant e vínculos hospital-equipe-médico para `hospital_sectors`, `hospital_teams`, `doctor_team_assignments` e `schedule_slots`.
+- RPC atômica: verificações confirmam locks, revalidação de hospital/status/slot/equipe/alvo, atualização conjunta de slot e solicitação, ausência de tratamento que engula exceções e revogação de execução pública; falhas de revalidação preservam os dois registros.
+- Contratos fortalecidos: candidatos são verificados por equipe e elegibilidade, `/my-team` usa timezone real do hospital, aliases legados de rostering retornam `410 Gone`, fixtures Pydantic usam UUIDs válidos e testes temporais derivam SLA do instante da fixture.
+- Segurança de autenticação: testes de rotas de usuário final continuam usando sessão/RLS e não dependem de `SUPABASE_SERVICE_ROLE_KEY`; varredura não encontrou chaves reais de OpenAI, Groq ou Supabase nos arquivos alterados.
+- Testes obrigatórios da sprint: 191/191 passaram nos cinco módulos de equipes, Minha equipe, escala, trocas e RLS/RPC/segurança.
+- Suíte backend completa em Python 3.11 real: 465/465 testes passaram, com 28 warnings preexistentes de depreciação/Pydantic e chaves HMAC curtas exclusivamente em fixtures de teste.
+- Validações concluídas: `flake8` passou nos arquivos backend alterados; `py_compile` passou; `cd frontend && npx.cmd tsc --noEmit` passou; `cd frontend && $env:NODE_ENV='production'; npm.cmd run build` passou.
+- Limitação de formatação: Black foi tentado com o ambiente existente e com instalação isolada; ambas as execuções ficaram bloqueadas por timeout no filesystem. Após duas tentativas, a validação foi encerrada conforme a regra do projeto; flake8 e compilação sintática permaneceram verdes.
+
+## Sprint 010 - Cobertura backend, RLS/RPC e segurança [CONCLUIDA]
+- Testes backend obrigatórios por domínio: Adicionar ou completar testes de API para equipes, vínculos, Minha equipe, escala, trocas, segurança e aliases.
+- Testes RLS, RPC e segurança: Validar isolamento multi-tenant, RPC atômica e proteção CSRF por Origin/Referer.
+
+## Sprint 001 - Fundacao de dados e RLS [CONCLUIDA]
+- Migration das tabelas de campanhas e conclusoes: Criar migration incremental para as seis tabelas novas, relacionamentos, indices, constraints, updated_at e invariantes de estado descritas na SPEC.
+- RLS e triggers de integridade: Aplicar RLS, policies de leitura e escrita, validacoes de tenant e triggers de integridade para todas as tabelas novas.
+
+## Sprint 002 - Contratos Pydantic e sessao oficial [CONCLUIDA]
+- Modelos Pydantic de campanha: Adicionar os schemas Pydantic v2 para campanhas, escopos, overrides, atribuicoes, conclusoes e respostas agregadas.
+- Roles e sessao oficial: Consolidar antes das jornadas frontend o cookie oficial sl_academy_session, seus atributos de seguranca e os redirects por role.
+
+## Sprint 003 - Leituras e criacao de campanhas [CONCLUIDA]
+- Router e listagem de campanhas: Criar o router dedicado mandatory_campaigns.py, registrar suas rotas e implementar listagem corrente, historico arquivado, criacao e detalhe com paginacao por cursor.
+
+## Sprint 004 - Mutacoes de configuracao de campanhas [CONCLUIDA]
+- Substituicao de escopo e prazo: Implementar as mutacoes de escopo e prazo para campanhas draft e a validacao de estado para campanhas active ou archived.
+- Arquivamento terminal: Implementar POST /archive para campanhas draft e active, incluindo resposta de resumo, idempotencia e terminalidade de archived.
+
+## Sprint 005 - RPCs, auditoria e cache de configuracao [CONCLUIDA]
+- RPCs transacionais de configuracao: Criar as operacoes transacionais SECURITY DEFINER para as escritas de campanha e conecte-las ao service layer existente.
+
+## Sprint 006 - Ativacao e reconciliacao [CONCLUIDA]
+- Ativacao explicita: Implementar a ativacao de campanha com validacao de prazo, fonte positiva de abrangencia, materializacao inicial, auditoria e resposta agregada.
+- Reconcilicao por equipe e setor: Estender TeamService e RPCs para reconciliar campanhas ativas quando associacoes futuras entrarem, sairem ou retornarem.
+
+## Sprint 007 - Overrides e prazos de atribuicoes [CONCLUIDA]
+- Precedencia de overrides: Aplicar include e exclude individuais em substituicoes de escopo e nas reconciliacoes de campanhas ativas.
+- Prazos de atribuicao: Calcular applicable_due_date e atualizar prazos vigentes conforme as regras de prazo original, prazo atual e ingressante tardio.
+
+## Sprint 008 - Conclusao e proxima aula [CONCLUIDA]
+- Conclusao de aulas: Adicionar lesson_completions e o endpoint de conclusao idempotente para aulas com ou sem pos-teste.
+- Proxima aula obrigatoria: Implementar GET /api/mandatory-campaigns/my-next-lesson com selecao deterministica entre campanhas ativas abrangendo o medico.
+
+## Sprint 009 - Escala e resumo de equipes [CONCLUIDA]
+- Proxima escala: Implementar GET /api/schedule/my-next-shift usando escalas futuras publicadas e a ordem canonica de turnos do dominio.
+- Resumo privado de equipes: Adicionar GET /api/teams/my-team/summary para a home medica sem expor membros ou escalas de terceiros.
+
+## Sprint 010 - Cockpit operacional no backend [CONCLUIDA]
+- Cockpit operacional por equipe: Implementar ou ajustar GET /api/manager/cockpit para retornar fila de equipes, risco explicavel, contadores, evidencias, acoes e dados parciais.
+
+## Sprint 011 - Intervencao rastreavel no backend [CONCLUIDA]
+- Acoes e intervencoes rastreaveis: Integrar o cockpit ao endpoint de criacao de intervencoes, com validacao de fator, titulo, destino interno e idempotencia.
+- Contrato de intervencao rastreavel: Preservar o contrato existente de intervencao criada a partir do cockpit, sem introduzir responsavel, prazo, execucao, resultado ou novo ciclo de estados.
+
+## Sprint 012 - Contratos e clientes frontend [CONCLUIDA]
+- Tipos e adaptadores de dominio: Adicionar tipos frontend para cockpit, campanhas, intervencoes, proxima aula, proxima escala, equipes resumidas e conclusao.
+- Clientes de campanhas e jornada medica: Implementar mandatoryCampaignsApi, lessonApi.complete, scheduleApi.getMyNextShift e teamsApi.getMyTeamSummary com os contratos definidos, incluindo paginacao da listagem.
+
+## Sprint 013 - Hooks e estados de autenticacao frontend [CONCLUIDA]
+- Hooks de dados: Adicionar useManagerCockpit, useInterventions, useMandatoryCampaign, useDoctorHome e hooks auxiliares sem mover regras de desempate para o cliente.
+- Contrato de autenticacao para mutacoes: Alinhar o fetch wrapper, sessao e tratamento de erros aos endpoints protegidos sem expor tokens privilegiados.
+
+## Sprint 014 - Entrada e filtros do cockpit na UI [CONCLUIDA]
+- Entrada gerencial e cockpit: Fazer /manager/dashboard redirecionar para /manager/cockpit e proteger a fila com requiredRole manager.
+- Filtros, cursor e estados operacionais: Adicionar FilterBar, refresh, paginacao por cursor e estados loading, vazio, parcial e erro recuperavel.
+
+## Sprint 015 - Acoes e intervencoes na UI [CONCLUIDA]
+- Acoes rapidas e dialogo de intervencao: Adicionar QuickActionBar e InterventionDialog para criar intervencoes a partir da equipe e do fator de risco.
+- Feedback do contrato de intervencao: Exibir o contrato de intervencao rastreavel retornado pela criacao, sem adicionar campos ou transicoes fora da SPEC.
+
+## Sprint 016 - Catalogo e editor de campanhas [CONCLUIDA]
+- Entrada de campanhas no catalogo: Adicionar acoes de campanha ao catalogo /manager/tracks sem misturar a configuracao obrigatoria com o formulario basico de trilhas.
+- Editor de prazo e escopo: Criar pagina e componentes de edicao de campanha com data, equipes, setores e overrides pesquisaveis.
+
+## Sprint 017 - Estado e confirmacoes de campanhas [CONCLUIDA]
+- Ativacao e arquivamento explicitos: Adicionar dialogos de confirmacao, bloqueios e estados para ativar ou arquivar campanhas.
+- Estados, acessibilidade e revalidacao: Completar skeletons, erro, empty states, feedback de sucesso e invalidacao da pagina de campanha.
+
+## Sprint 018 - Home medica: aula, escala e equipes [CONCLUIDA]
+- Bloco de proxima aula: Criar NextMandatoryLessonCard com dados do endpoint deterministico e acao de inicio ou conclusao conforme o tipo da aula.
+- Blocos de escala e equipes: Criar NextShiftCard e MyTeamsCard usando proxima escala e resumo privado de equipes.
+
+## Sprint 019 - Home medica: duvida, troca e acesso [CONCLUIDA]
+- Duvida pendente e troca de plantao: Criar PendingDoubtCard e ShiftSwapLink para a duvida pending mais recente e acesso permanente a /shifts/swap.
+- Responsividade e protecao de acesso: Integrar DoctorHome a /dashboard com protecao para doctor e estados de sessao sem vazar dados gerenciais.

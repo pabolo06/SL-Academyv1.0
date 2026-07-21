@@ -5,6 +5,7 @@
 
 import { UserProfile } from '@/types';
 import { API_URL } from './config';
+import { cacheClear } from './cache';
 
 /**
  * Get current user session (client-side) via backend session cookie.
@@ -55,6 +56,7 @@ export async function logout(): Promise<void> {
     // Clear the Vercel-domain presence cookie regardless of backend response
     const secure = window.location.protocol === 'https:' ? '; secure' : '';
     document.cookie = `sl_session_presence=; path=/; max-age=0; samesite=lax${secure}`;
+    cacheClear();
   }
 }
 

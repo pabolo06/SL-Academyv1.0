@@ -1,4 +1,4 @@
-﻿'use client';
+'use client';
 
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -13,12 +13,9 @@ import { API_URL } from '@/lib/config';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
-const roleLabel = (role: string) =>
-  role === 'admin' ? 'Admin' : role === 'manager' ? 'Gestor' : 'Médico';
+const roleLabel = (role: string) => (role === 'manager' ? 'Gestor' : 'Médico');
 const roleBadge = (role: string) =>
-  role === 'admin'
-    ? 'bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300'
-    : role === 'manager'
+  role === 'manager'
     ? 'bg-violet-100 dark:bg-violet-900/30 text-violet-700 dark:text-violet-300'
     : 'bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300';
 
@@ -91,7 +88,7 @@ function InviteModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (
       >
         <div className="flex items-center justify-between mb-6">
           <h3 className="text-xl font-black text-[#041329] dark:text-white">
-            {inviteLink ? 'Convite Gerado' : 'Convidar profissional'}
+            {inviteLink ? 'Convite Gerado' : 'Convidar Utilizador'}
           </h3>
           <button onClick={onClose} className="text-[#76849f] hover:text-[#041329] dark:hover:text-white transition-colors">
             <X size={20} />
@@ -105,7 +102,7 @@ function InviteModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (
               <div>
                 <p className="text-sm font-bold text-emerald-700 dark:text-emerald-300">Convite criado para {inviteEmail}</p>
                 <p className="text-xs text-emerald-700/80 dark:text-emerald-400 mt-1">
-                  Copie o link abaixo e envie ao profissional. Ao acessar, ele poderá definir uma senha e entrar na plataforma.
+                  Copie o link abaixo e envie ao usuário. Ao acessar, ele poderá definir uma senha e entrar na plataforma.
                 </p>
               </div>
             </div>
@@ -207,7 +204,7 @@ function InviteModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (
           )}
 
           <p className="text-xs text-[#76849f] dark:text-[#b9c7e4] leading-relaxed">
-            Será gerado um link de convite para você copiar e enviar ao profissional (WhatsApp, e-mail pessoal, etc).
+            Será gerado um link de convite para você copiar e enviar ao usuário (WhatsApp, e-mail pessoal, etc).
           </p>
 
           <div className="flex gap-3 pt-2">
@@ -224,7 +221,7 @@ function InviteModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (
               className="flex-1 py-3 rounded-xl bg-[#00dce5] text-[#041329] text-sm font-bold hover:bg-[#00c4cc] transition-colors disabled:opacity-60 flex items-center justify-center gap-2"
             >
               {loading ? <Loader2 size={16} className="animate-spin" /> : <UserPlus size={16} />}
-              {loading ? 'Convidando...' : 'Gerar link de convite'}
+              {loading ? 'Convidando...' : 'Gerar Link de Convite'}
             </button>
           </div>
         </form>
@@ -237,7 +234,8 @@ function InviteModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (
 // ─── Edit Modal ───────────────────────────────────────────────────────────────
 
 function EditModal({ user, onClose, onSuccess }: { user: User; onClose: () => void; onSuccess: () => void }) {
-  const [role, setRole] = useState<User['role']>(user.role);
+  const initialRole = user.role === 'doctor' ? 'doctor' : 'manager';
+  const [role, setRole] = useState<'manager' | 'doctor'>(initialRole);
   const [isFocal, setIsFocal] = useState(user.is_focal_point);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -265,7 +263,7 @@ function EditModal({ user, onClose, onSuccess }: { user: User; onClose: () => vo
         className="bg-white dark:bg-[#0d1c32] rounded-3xl p-8 w-full max-w-md border border-transparent dark:border-[#00dce5]/20 shadow-2xl"
       >
         <div className="flex items-center justify-between mb-6">
-          <h3 className="text-xl font-black text-[#041329] dark:text-white">Editar profissional</h3>
+          <h3 className="text-xl font-black text-[#041329] dark:text-white">Editar Utilizador</h3>
           <button onClick={onClose} className="text-[#76849f] hover:text-[#041329] dark:hover:text-white transition-colors">
             <X size={20} />
           </button>
@@ -279,7 +277,7 @@ function EditModal({ user, onClose, onSuccess }: { user: User; onClose: () => vo
             </div>
             <div>
               <p className="font-semibold text-[#041329] dark:text-white text-sm">{user.full_name}</p>
-              <p className="text-xs text-[#76849f] dark:text-[#b9c7e4]">{user.email ?? 'Email não informado'}</p>
+              <p className="text-xs text-[#76849f] dark:text-[#b9c7e4]">{user.email}</p>
             </div>
           </div>
 
@@ -288,8 +286,8 @@ function EditModal({ user, onClose, onSuccess }: { user: User; onClose: () => vo
             <label className="block text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide mb-2">
               Papel
             </label>
-            <div className="grid grid-cols-3 gap-3">
-              {(['doctor', 'manager', 'admin'] as const).map(r => (
+            <div className="grid grid-cols-2 gap-3">
+              {(['doctor', 'manager'] as const).map(r => (
                 <button
                   key={r}
                   onClick={() => setRole(r)}
@@ -464,7 +462,7 @@ function DeleteConfirm({ user, onClose, onSuccess }: { user: User; onClose: () =
         <div className="w-12 h-12 rounded-full bg-red-100 dark:bg-red-900/30 flex items-center justify-center mx-auto mb-4">
           <Trash2 size={22} className="text-red-500" />
         </div>
-        <h3 className="text-lg font-black text-[#041329] dark:text-white text-center mb-2">Remover profissional?</h3>
+        <h3 className="text-lg font-black text-[#041329] dark:text-white text-center mb-2">Remover utilizador?</h3>
         <p className="text-sm text-[#76849f] dark:text-[#b9c7e4] text-center mb-6">
           <span className="font-semibold text-[#041329] dark:text-white">{user.full_name}</span> perderá acesso à plataforma. Esta ação pode ser revertida pelo suporte.
         </p>
@@ -527,11 +525,11 @@ function DoctorTeamAssignmentControl({
     setSelectedTeamId(user.primary_team?.id ?? '');
   }, [user.primary_team?.id]);
 
-  const activeTeams = useMemo(() => teams.filter(team => team.is_active), [teams]);
+  const activeTeams = useMemo(() => teams.filter(team => team.isActive), [teams]);
   const currentInactiveTeam = useMemo(
     () =>
       user.primary_team
-        ? teams.find(team => team.id === user.primary_team?.id && !team.is_active)
+        ? teams.find(team => team.id === user.primary_team?.id && !team.isActive)
         : undefined,
     [teams, user.primary_team]
   );
@@ -546,13 +544,13 @@ function DoctorTeamAssignmentControl({
       if (nextTeamId) {
         await teamsApi.assignDoctor(
           nextTeamId,
-          user.id,
+          { doctorId: user.id, role: 'member', isPrimary: true },
           makeIdempotencyKey('doctor-team-assignment')
         );
         const nextTeam = teams.find(team => team.id === nextTeamId);
         onChanged(user.id, nextTeam ? { id: nextTeam.id, name: nextTeam.name } : null);
       } else if (previousTeamId) {
-        await teamsApi.removeDoctor(
+          await teamsApi.removePrimaryDoctor(
           previousTeamId,
           user.id,
           makeIdempotencyKey('doctor-team-assignment-remove')
@@ -674,8 +672,6 @@ export function UsersTable({
     });
     return list;
   }, [users, roleFilter, search, sortField, sortAsc]);
-  const hasActiveFilters =
-    search.trim().length > 0 || roleFilter !== 'all' || selectedTeamId !== 'all';
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PER_PAGE));
   const paginated = filtered.slice((page - 1) * PER_PAGE, page * PER_PAGE);
@@ -720,13 +716,13 @@ export function UsersTable({
       >
         {/* Header */}
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-7">
-          <h3 className="text-2xl font-black text-[#041329] dark:text-white tracking-tight">Equipe Hospitalar</h3>
+          <h3 className="text-2xl font-black text-[#041329] dark:text-white tracking-tight">Lista de Utilizadores</h3>
           <button
             onClick={() => setModal({ type: 'invite' })}
             className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#00dce5] text-[#041329] text-sm font-bold rounded-xl hover:bg-[#00c4cc] transition-colors"
           >
             <UserPlus size={16} />
-            Convidar profissional
+            Convidar Utilizador
           </button>
         </div>
 
@@ -765,31 +761,21 @@ export function UsersTable({
             {teams.map(team => (
               <option key={team.id} value={team.id}>
                 {team.name}
-                {team.is_active ? '' : ' (inativa)'}
+                {team.isActive ? '' : ' (inativa)'}
               </option>
             ))}
           </select>
         </div>
 
         <p className="text-xs text-[#76849f] dark:text-[#b9c7e4] mb-5">
-          {filtered.length} profissional{filtered.length !== 1 ? 'is' : ''} encontrado{filtered.length !== 1 ? 's' : ''}
+          {filtered.length} utilizador{filtered.length !== 1 ? 'es' : ''} encontrado{filtered.length !== 1 ? 's' : ''}
         </p>
 
         {/* Error */}
         {error && (
-          <div className="flex flex-col sm:flex-row sm:items-center gap-3 p-4 mb-5 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-xl">
-            <div className="flex items-center gap-2 flex-1">
-              <AlertCircle size={16} className="text-red-500 flex-shrink-0" />
-              <p className="text-sm text-red-700 dark:text-red-400">{error}</p>
-            </div>
-            <button
-              type="button"
-              onClick={load}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-white dark:bg-[#041329] border border-red-200 dark:border-red-800 text-xs font-bold text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-900/30 transition-colors"
-            >
-              <Loader2 size={14} className={loading ? 'animate-spin' : ''} />
-              Tentar novamente
-            </button>
+          <div className="flex items-center gap-2 p-4 mb-5 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-xl">
+            <AlertCircle size={16} className="text-red-500 flex-shrink-0" />
+            <p className="text-sm text-red-700 dark:text-red-400">{error}</p>
           </div>
         )}
 
@@ -803,29 +789,10 @@ export function UsersTable({
         ) : paginated.length === 0 ? (
           <div className="py-20 text-center">
             <div className="w-14 h-14 rounded-full bg-[#f7f9fb] dark:bg-[#041329] flex items-center justify-center mx-auto mb-4">
-              {hasActiveFilters ? (
-                <Search size={26} className="text-[#76849f]" />
-              ) : (
-                <UserPlus size={26} className="text-[#76849f]" />
-              )}
+              <Search size={26} className="text-[#76849f]" />
             </div>
-            <p className="font-semibold text-[#041329] dark:text-white">
-              {hasActiveFilters ? 'Nenhum profissional encontrado' : 'Nenhum profissional cadastrado'}
-            </p>
-            <p className="text-sm text-[#76849f] dark:text-[#b9c7e4] mt-1">
-              {hasActiveFilters
-                ? 'Ajuste os filtros para revisar a equipe hospitalar'
-                : 'Convide o primeiro profissional para iniciar a equipe'}
-            </p>
-            {!hasActiveFilters && (
-              <button
-                onClick={() => setModal({ type: 'invite' })}
-                className="mt-5 inline-flex items-center gap-2 px-5 py-2.5 bg-[#00dce5] text-[#041329] text-sm font-bold rounded-xl hover:bg-[#00c4cc] transition-colors"
-              >
-                <UserPlus size={16} />
-                Convidar profissional
-              </button>
-            )}
+            <p className="font-semibold text-[#041329] dark:text-white">Nenhum utilizador encontrado</p>
+            <p className="text-sm text-[#76849f] dark:text-[#b9c7e4] mt-1">Ajuste os filtros ou convide um novo utilizador</p>
           </div>
         ) : (
           <div className="overflow-x-auto rounded-2xl border border-gray-100 dark:border-[#1a3a4f]">
@@ -836,7 +803,7 @@ export function UsersTable({
                     onClick={() => handleSort('full_name')}
                     className="px-3 sm:px-5 py-3.5 text-left text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide cursor-pointer hover:text-[#00dce5] transition-colors"
                   >
-                    Profissional <SortIcon field="full_name" />
+                    Utilizador <SortIcon field="full_name" />
                   </th>
                   <th className="hidden sm:table-cell px-5 py-3.5 text-left text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide">
                     Email
@@ -885,7 +852,7 @@ export function UsersTable({
                       </div>
                     </td>
                     {/* Email */}
-                    <td className="hidden sm:table-cell px-5 py-4 text-sm text-[#76849f] dark:text-[#b9c7e4]">{u.email ?? '-'}</td>
+                    <td className="hidden sm:table-cell px-5 py-4 text-sm text-[#76849f] dark:text-[#b9c7e4]">{u.email}</td>
                     {/* Role */}
                     <td className="px-3 sm:px-5 py-4">
                       <span className={`inline-block px-2.5 py-1 rounded-full text-xs font-semibold ${roleBadge(u.role)}`}>

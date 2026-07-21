@@ -35,6 +35,10 @@ class SessionData(BaseModel):
     role: str
     created_at: datetime
     last_activity: datetime
+    expires_at: datetime
+    hospital_name: Optional[str] = None
+    display_name: Optional[str] = None
+    is_focal_point: Optional[bool] = None
 
 
 class LogoutResponse(BaseModel):

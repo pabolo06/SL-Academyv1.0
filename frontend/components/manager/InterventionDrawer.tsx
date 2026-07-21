@@ -13,7 +13,7 @@ import type {
 type InterventionDraft = Partial<InterventionCreate> & {
   id?: string;
   status?: InterventionStatus;
-  result_note?: string | null;
+  resultNote?: string | null;
 };
 
 interface InterventionDrawerProps {
@@ -23,6 +23,7 @@ interface InterventionDrawerProps {
   draft: InterventionDraft | null;
   onClose: () => void;
   onSaved?: (intervention: EducationalIntervention) => void;
+  allowDueDate?: boolean;
 }
 
 function getErrorMessage(error: unknown): string {
@@ -36,6 +37,7 @@ export function InterventionDrawer({
   draft,
   onClose,
   onSaved,
+  allowDueDate = true,
 }: InterventionDrawerProps) {
   const { createIntervention, updateIntervention } = useInterventions({});
   const [form, setForm] = useState({
@@ -53,9 +55,9 @@ export function InterventionDrawer({
     setForm({
       title: draft.title ?? '',
       description: draft.description ?? '',
-      dueDate: draft.due_date ?? '',
+      dueDate: draft.dueDate ?? '',
       status: draft.status ?? 'open',
-      resultNote: draft.result_note ?? '',
+      resultNote: draft.resultNote ?? '',
     });
     setError(null);
   }, [draft, isOpen]);
@@ -63,7 +65,7 @@ export function InterventionDrawer({
   const canSubmit = useMemo(() => {
     if (!draft) return false;
     if (!form.title.trim()) return false;
-    if (mode === 'create' && !draft.team_id) return false;
+    if (mode === 'create' && !draft.teamId) return false;
     if (form.status === 'completed' && !form.resultNote.trim()) return false;
     return !isSubmitting;
   }, [draft, form.resultNote, form.status, form.title, isSubmitting, mode]);
@@ -81,9 +83,9 @@ export function InterventionDrawer({
       const payload = {
         title: form.title.trim(),
         description: form.description.trim() || undefined,
-        due_date: form.dueDate || undefined,
+        ...(allowDueDate ? { dueDate: form.dueDate || undefined } : {}),
         status: form.status,
-        result_note: form.resultNote.trim() || undefined,
+        resultNote: form.resultNote.trim() || undefined,
       };
 
       const saved =
@@ -95,16 +97,16 @@ export function InterventionDrawer({
             )
           : await createIntervention(
               {
-                team_id: draft.team_id ?? '',
-                doctor_id: draft.doctor_id,
-                track_id: draft.track_id,
-                doubt_id: draft.doubt_id,
-                origin_type: draft.origin_type,
-                origin_factor: draft.origin_factor,
+                teamId: draft.teamId ?? '',
+                doctorId: draft.doctorId,
+                trackId: draft.trackId,
+                doubtId: draft.doubtId,
+                originType: draft.originType,
+                originFactor: draft.originFactor,
                 title: payload.title,
                 description: payload.description,
-                due_date: payload.due_date,
-                responsible_id: draft.responsible_id,
+                ...(allowDueDate ? { dueDate: payload.dueDate } : {}),
+                responsibleId: draft.responsibleId,
               },
               makeIdempotencyKey('intervention-create')
             );
@@ -187,15 +189,17 @@ export function InterventionDrawer({
                   <option value="cancelled">Cancelada</option>
                 </select>
               </label>
-              <label className="block space-y-1 text-sm">
-                <span className="font-bold text-slate-700 dark:text-slate-200">Prazo</span>
-                <input
-                  type="date"
-                  value={form.dueDate}
-                  onChange={(event) => setForm((current) => ({ ...current, dueDate: event.target.value }))}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-950 focus:outline-none focus:ring-2 focus:ring-indigo-300 dark:border-white/10 dark:bg-[#041329] dark:text-white"
-                />
-              </label>
+              {allowDueDate && (
+                <label className="block space-y-1 text-sm">
+                  <span className="font-bold text-slate-700 dark:text-slate-200">Prazo</span>
+                  <input
+                    type="date"
+                    value={form.dueDate}
+                    onChange={(event) => setForm((current) => ({ ...current, dueDate: event.target.value }))}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-950 focus:outline-none focus:ring-2 focus:ring-indigo-300 dark:border-white/10 dark:bg-[#041329] dark:text-white"
+                  />
+                </label>
+              )}
             </div>
 
             <label className="block space-y-1 text-sm">

@@ -27,6 +27,11 @@ export function cacheInvalidatePrefix(prefix: string): void {
   }
 }
 
+/** Remove every in-memory response cache during logout or user switching. */
+export function cacheClear(): void {
+  _store.clear();
+}
+
 /** TTL presets (ms) */
 export const TTL = {
   DOCTORS:       5 * 60_000, // 5 min  — list rarely changes

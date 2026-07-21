@@ -1,0 +1,887 @@
+{
+  "project": {
+    "id": "8e0610091f58fe3b06e2ccb8a083863f",
+    "name": "Equipes, Minha equipe e trocas de plantao",
+    "description": "Implementar escopo ampliado de equipes na escala do Oslo/SL Academy. Incluir página \"Minha equipe\" para médicos com contexto seguro de equipe; endpoint genérico de teams/equipes; setor real vinculado à equipe/escala; suporte a múltiplas equipes simultâneas por usuário quando aplicável; escala de hoje da equipe; e troca de plantão com elegibilidade/revalidação por equipe. O discovery deve tratar isso como feature maior, com provável mudança de schema, contratos backend/frontend e RLS/multi-tenant. Manter IA fora do fluxo decisório médico. Respeitar hospital_id em toda operação e isolamento Supabase RLS.",
+    "path": "C:\\Users\\pablo\\dev\\Oslo",
+    "stack": [],
+    "config": {
+      "max_rounds_per_sprint": 3,
+      "use_playwright": false,
+      "evaluator_agent_id": "harness-evaluator",
+      "planner_agent_id": "harness-planner"
+    }
+  },
+  "sprints": [
+    {
+      "id": "sprint-001",
+      "index": 0,
+      "name": "Base de banco, RLS e contratos persistentes",
+      "description": "Criar a fundação de persistência para setores, equipes, vínculos médico-equipe, team_id em slots, índices, constraints, RLS, triggers e RPC de aprovação atômica de troca.",
+      "coder_agent_id": "postgres-pro",
+      "stack": [
+        "PostgreSQL",
+        "Supabase",
+        "RLS",
+        "SQL"
+      ],
+      "features": [
+        {
+          "id": "feat-001",
+          "name": "Schema de setores e equipes",
+          "description": "Adicionar tabelas e constraints para setores hospitalares, equipes hospitalares e vínculos médico-equipe conforme a SPEC.",
+          "acceptance_criteria": [
+            "Existe migration em supabase/ criando hospital_sectors, hospital_teams e doctor_team_assignments com todos os campos, foreign keys, checks e índices descritos na SPEC.",
+            "hospital_sectors possui índice único parcial por hospital_id e lower(name) apenas quando deleted_at IS NULL.",
+            "doctor_team_assignments permite múltiplos vínculos ativos por médico em equipes diferentes e impede duplicidade ativa do mesmo par hospital_id, doctor_id e team_id.",
+            "doctor_team_assignments impede mais de um vínculo primário ativo por hospital_id e doctor_id."
+          ]
+        },
+        {
+          "id": "feat-002",
+          "name": "Team_id em escala e seed legado",
+          "description": "Evoluir schedule_slots para carregar team_id como fonte de verdade operacional e criar setor padrão por hospital para dados legados.",
+          "acceptance_criteria": [
+            "schedule_slots possui coluna team_id UUID NULL com foreign key para hospital_teams e índice schedule_slots_team_date_idx quando team_id IS NOT NULL.",
+            "A migration cria setor padrão ativo 'Sem setor classificado' para cada hospital existente sem duplicar setor ativo de mesmo nome normalizado.",
+            "Equipes existentes recebem sector_id do setor padrão do próprio hospital antes de qualquer constraint NOT NULL em hospital_teams.sector_id.",
+            "A migration não renomeia nem remove a coluna física shift de schedule_slots."
+          ]
+        },
+        {
+          "id": "feat-003",
+          "name": "RLS, triggers e RPC transacional",
+          "description": "Adicionar políticas RLS, triggers de validação multi-tenant e rotina transacional para aprovação de troca.",
+          "acceptance_criteria": [
+            "RLS está habilitado nas tabelas hospital_sectors, hospital_teams, doctor_team_assignments, schedule_slots e shift_swap_requests quando aplicável à feature.",
+            "Triggers validam que sector_id, team_id, doctor_id, schedule_id e hospital_id pertencem ao mesmo hospital nos vínculos descritos pela SPEC.",
+            "Existe rotina/RPC approve_shift_swap_atomic que valida hospital, slot, solicitante, alvo, status pendente, team_id do slot e vínculo ativo do alvo antes de atualizar schedule_slots.doctor_id e shift_swap_requests.status na mesma transação.",
+            "Estados finais APPROVED_MANUAL, APPROVED_AUTO, REJECTED e CANCELLED não podem ser alterados por fluxos de decisão da feature."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "supabase/",
+          "backend/core/database.py",
+          "backend/models/schedule.py",
+          "backend/models/shift_swap.py",
+          "backend/api/routes/schedule.py",
+          "backend/api/routes/shift_swap.py",
+          "SPEC_PROGRESS.md"
+        ],
+        "key_interfaces": [
+          "schedule_slots.shift",
+          "shift_swap_requests.status",
+          "hospitals.timezone",
+          "profiles.role"
+        ],
+        "architecture_notes": "Preservar isolamento por hospital_id e Supabase RLS. Não usar migrations destrutivas para renomear shift. Se SPEC_PROGRESS.md não existir, criar com resumo objetivo das decisões e artefatos gerados para os próximos coders."
+      },
+      "dependencies": [],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-002",
+      "index": 1,
+      "name": "Backend de equipes e setores gerenciais",
+      "description": "Implementar modelos, serviços e rotas para contrato genérico de equipes e criação/edição gerencial com setor existente ou setor novo embutido.",
+      "coder_agent_id": "backend-developer",
+      "stack": [
+        "FastAPI",
+        "Python 3.11",
+        "Pydantic v2",
+        "Supabase"
+      ],
+      "features": [
+        {
+          "id": "feat-004",
+          "name": "Modelos Pydantic de equipes e setores",
+          "description": "Criar contratos backend para setores, equipes, membros e payloads gerenciais.",
+          "acceptance_criteria": [
+            "backend/models/teams.py define modelos para setor, equipe, membro, criação de equipe, edição de equipe e resposta de equipe usando Pydantic v2.",
+            "Modelos validam trim obrigatório, tamanho máximo de 160 caracteres para nomes de setor/equipe e tamanho máximo de 1000 caracteres para descrição.",
+            "Criação de equipe rejeita com 422 quando sector_id e new_sector_name são enviados juntos ou quando ambos estão ausentes.",
+            "Criação de equipe rejeita com 422 new_sector_name vazio após trim.",
+            "Edição de equipe aplica a regra do E1 quando houver alteração de setor: exatamente um entre sector_id e new_sector_name deve ser informado; se o setor não for alterado, ambos podem ficar ausentes."
+          ]
+        },
+        {
+          "id": "feat-005",
+          "name": "Serviço de equipes e setores",
+          "description": "Implementar regras de negócio para listar, detalhar, criar e editar equipes com validação de tenant e setor.",
+          "acceptance_criteria": [
+            "Serviço lista até 100 equipes por hospital ordenadas por is_active DESC e name ASC, com sector_name, active_doctors_count e membros ativos.",
+            "Serviço reutiliza setor ativo existente quando new_sector_name normalizado já existe no mesmo hospital, sem criar duplicidade e sem retornar 409.",
+            "Serviço bloqueia setor inexistente, inativo, deletado ou de outro hospital com erro controlado.",
+            "Serviço nunca aceita hospital_id do payload como autoridade; hospital_id vem somente do usuário autenticado.",
+            "Serviço retorna membros ativos por equipe limitados a 200 vínculos, ordenados por is_primary DESC, role e doctor_name ASC, e retorna erro controlado 409 ou 422 quando o teto for excedido sem truncar silenciosamente."
+          ]
+        },
+        {
+          "id": "feat-006",
+          "name": "Rotas principais e alias de edição de equipe",
+          "description": "Expor contratos GET /api/teams, GET /api/teams/{team_id}, POST /api/manager/teams, PUT/PATCH /api/manager/teams/{team_id}.",
+          "acceptance_criteria": [
+            "GET /api/teams retorna o shape { teams: [...] } com campos id, name, description, is_active, sector_id, sector_name, active_doctors_count e members.",
+            "GET /api/teams/{team_id} retorna 403 ou 404 para médico sem vínculo ativo na equipe e não vaza dados de outro hospital.",
+            "POST /api/manager/teams cria equipe no hospital do gestor e retorna 201 com o shape público definido na SPEC.",
+            "PATCH /api/manager/teams/{team_id} executa as mesmas validações e regras de PUT /api/manager/teams/{team_id}."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "SPEC_PROGRESS.md",
+          "backend/api/routes/teams.py",
+          "backend/api/routes/manager.py",
+          "backend/models/teams.py",
+          "backend/services/team_service.py",
+          "backend/middleware/auth.py",
+          "backend/middleware/error_handler.py",
+          "backend/core/config.py"
+        ],
+        "key_interfaces": [
+          "get_current_user",
+          "require_role",
+          "settings.cors_origins_list",
+          "HospitalTeam",
+          "HospitalSector"
+        ],
+        "architecture_notes": "Depende da migration da sprint-001. Usar contratos públicos com shift/snake_case conforme backend existente. Todas as mutações autenticadas por cookie desta sprint devem validar Origin ou Referer antes de escrita."
+      },
+      "dependencies": [
+        "sprint-001"
+      ],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    },
+    {
+      "id": "sprint-003",
+      "index": 2,
+      "name": "Backend de vínculos e Minha equipe",
+      "description": "Implementar vínculos médico-equipe, idempotência, primária única, remoção histórica e endpoint médico agregado /api/teams/my-team.",
+      "coder_agent_id": "backend-developer",
+      "stack": [
+        "FastAPI",
+        "Python 3.11",
+        "Pydantic v2",
+        "Supabase",
+        "Redis"
+      ],
+      "features": [
+        {
+          "id": "feat-007",
+          "name": "Vínculos médico-equipe gerenciais",
+          "description": "Expor criação, atualização e remoção histórica de vínculos entre médicos e equipes.",
+          "acceptance_criteria": [
+            "POST /api/manager/teams/{team_id}/assignments vincula médico ativo do mesmo hospital a equipe ativa sem encerrar vínculos ativos em outras equipes.",
+            "PATCH /api/manager/teams/{team_id}/assignments/{assignment_id} atualiza role e is_primary, e quando is_primary=true deixa no máximo um vínculo primário ativo para o médico no hospital.",
+            "DELETE /api/manager/teams/{team_id}/assignments/{assignment_id} preenche ended_at e não apaga o registro.",
+            "Ao remover vínculo primário, nenhuma outra equipe é promovida automaticamente para primária.",
+            "Tentativa de criar ou manter vínculo operacional em equipe inativa retorna erro controlado com a mensagem: “Esta equipe está inativa e não pode ser usada em novos vínculos ou plantões.”"
+          ]
+        },
+        {
+          "id": "feat-008",
+          "name": "Idempotência e aliases legados de vínculo",
+          "description": "Garantir retry seguro e compatibilidade de rotas legadas de vínculo por doctors.",
+          "acceptance_criteria": [
+            "Tentativa repetida de criar o mesmo vínculo ativo com a mesma Idempotency-Key retorna 200 com o vínculo resultante da primeira execução.",
+            "Tentativa duplicada sem a mesma Idempotency-Key retorna 409 e não cria novo vínculo ativo.",
+            "Rotas existentes /api/manager/teams/{team_id}/doctors/{doctor_id} delegam para as mesmas regras de negócio dos endpoints /assignments.",
+            "Aliases legados não aceitam hospital_id do cliente e não bypassam auth, rate limiting, Origin/Referer, RLS ou idempotência aplicável."
+          ]
+        },
+        {
+          "id": "feat-009",
+          "name": "Endpoint Minha equipe",
+          "description": "Entregar payload agregado para médicos com equipes ativas, composição permitida e escala de hoje por equipe.",
+          "acceptance_criteria": [
+            "GET /api/teams/my-team exige role doctor e retorna date calculada pelo timezone de hospitals.timezone com fallback America/Sao_Paulo.",
+            "Resposta inclui todas as equipes ativas do médico, com my_role, is_primary, members e today_slots por equipe.",
+            "today_status é on_shift quando o membro possui ao menos um slot publicado na data do hospital naquela equipe, independentemente do horário atual.",
+            "Resposta não inclui telefone, email pessoal, métricas educacionais, avaliações, risco, notas internas, aderência, dados de pacientes ou contexto clínico."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "SPEC_PROGRESS.md",
+          "backend/api/routes/teams.py",
+          "backend/api/routes/manager.py",
+          "backend/models/teams.py",
+          "backend/services/team_service.py",
+          "backend/services/idempotency_service.py",
+          "backend/api/routes/schedule.py",
+          "backend/models/schedule.py",
+          "backend/middleware/auth.py"
+        ],
+        "key_interfaces": [
+          "DoctorTeamAssignment",
+          "MyTeamResponse",
+          "Idempotency-Key",
+          "hospitals.timezone",
+          "schedule_slots.team_id"
+        ],
+        "architecture_notes": "Depende das sprints 001 e 002. Reutilizar o contrato de equipe criado na sprint-002. O endpoint Minha equipe deve derivar hospital_id e doctor_id da sessão, não de query ou body."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-004",
+      "index": 3,
+      "name": "Backend de escala por equipe",
+      "description": "Atualizar contratos e rotas de escala para team_id obrigatório em novos slots, filtros por equipe/setor, classificação de legados e normalização shift_type.",
+      "coder_agent_id": "backend-developer",
+      "stack": [
+        "FastAPI",
+        "Python 3.11",
+        "Pydantic v2",
+        "Supabase"
+      ],
+      "features": [
+        {
+          "id": "feat-010",
+          "name": "Contratos de slot com equipe",
+          "description": "Evoluir modelos de schedule para expor team_id, setor derivado e shift_type público.",
+          "acceptance_criteria": [
+            "ScheduleSlotCreate e ScheduleSlotUpdate exigem team_id para criação e edição gerencial de slots.",
+            "Respostas públicas de slot expõem shift_type e não expõem shift como campo público principal.",
+            "Normalização backend mapeia schedule_slots.shift para shift_type nas respostas e shift_type para shift nas escritas.",
+            "notes aceita no máximo 1000 caracteres e retorna 422 quando excede o limite."
+          ]
+        },
+        {
+          "id": "feat-011",
+          "name": "Listagem e filtros de escala",
+          "description": "Atualizar GET /api/schedule para retornar contexto de equipe e permitir filtros por equipe e setor.",
+          "acceptance_criteria": [
+            "GET /api/schedule retorna slots com team_id, team_name, sector_id, sector_name e is_unclassified.",
+            "Filtro team_id retorna apenas slots da equipe informada no hospital do usuário.",
+            "Filtro sector_id retorna apenas slots de equipes daquele setor no hospital do usuário.",
+            "Slots com team_id NULL aparecem com is_unclassified=true e sem setor armazenado manualmente no slot."
+          ]
+        },
+        {
+          "id": "feat-012",
+          "name": "Criação, edição e classificação de slot",
+          "description": "Implementar mutações gerenciais para slots com validação de equipe e bloqueio por troca.",
+          "acceptance_criteria": [
+            "POST /api/schedule/slots retorna 400 ou 422 quando team_id está ausente e não cria slot.",
+            "PUT /api/schedule/slots/{slot_id} exige team_id válido do mesmo hospital para salvar.",
+            "PATCH /api/schedule/slots/{slot_id}/team classifica slot legado ou corrige team_id com validação de tenant.",
+            "PATCH /api/schedule/slots/{slot_id}/team retorna 409 e mantém team_id anterior quando existe solicitação de troca pendente ou aprovada para o slot.",
+            "POST, PUT e PATCH de slots validam Origin ou, quando ausente, Referer contra settings.cors_origins_list antes de executar validações de negócio ou escrita.",
+            "Tentativa de salvar ou classificar plantão com equipe inativa retorna erro controlado com a mensagem: “Esta equipe está inativa e não pode ser usada em novos vínculos ou plantões.”"
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "SPEC_PROGRESS.md",
+          "backend/api/routes/schedule.py",
+          "backend/models/schedule.py",
+          "backend/services/team_service.py",
+          "backend/middleware/auth.py",
+          "backend/middleware/error_handler.py",
+          "backend/tests/test_schedule_team_slots.py"
+        ],
+        "key_interfaces": [
+          "ScheduleSlotCreate",
+          "ScheduleSlotResponse",
+          "shift_type",
+          "schedule_slots.shift",
+          "schedule_slots.team_id"
+        ],
+        "architecture_notes": "Depende das sprints 001, 002 e 003. O setor do plantão é sempre derivado de hospital_teams.sector_id. Não usar schedules como regra de elegibilidade ou segurança operacional."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003"
+      ],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    },
+    {
+      "id": "sprint-005",
+      "index": 4,
+      "name": "Backend de trocas por equipe",
+      "description": "Implementar elegibilidade de candidatos, criação, aprovação, recusa, cancelamento, fila gerencial e desativação das rotas legadas de rostering/swaps.",
+      "coder_agent_id": "backend-developer",
+      "stack": [
+        "FastAPI",
+        "Python 3.11",
+        "Pydantic v2",
+        "Supabase",
+        "Redis"
+      ],
+      "features": [
+        {
+          "id": "feat-013",
+          "name": "Candidatos elegíveis por equipe do slot",
+          "description": "Atualizar available-doctors para usar team_id do slot como fonte de elegibilidade.",
+          "acceptance_criteria": [
+            "GET /api/shift-swap/available-doctors/{slot_id} retorna 409 quando slot não possui team_id.",
+            "Por padrão, candidates contém apenas membros ativos elegíveis da equipe do slot, excluindo o solicitante.",
+            "Com include_blocked=true, candidates inclui também membros ativos bloqueados com eligible=false, is_available=false e blocked_reason quando houver motivo conhecido.",
+            "Candidatos são limitados a 200 membros ativos e ordenados por doctor_name ASC, retornando erro controlado quando o teto for excedido."
+          ]
+        },
+        {
+          "id": "feat-014",
+          "name": "Criação e listagem de solicitações próprias",
+          "description": "Criar troca validando equipe do slot e listar solicitações do médico com equipe e setor.",
+          "acceptance_criteria": [
+            "POST /api/shift-swap/request cria solicitação apenas para slot futuro próprio do médico autenticado.",
+            "Criação bloqueia slot sem equipe, alvo sem vínculo ativo na equipe do slot, alvo de outro hospital e alvo igual ao solicitante.",
+            "reason aceita no máximo 500 caracteres e retorna 422 quando excede o limite.",
+            "GET /api/shift-swap/my-requests retorna solicitações próprias com status público, team_id, team_name, sector_id, sector_name, is_unclassified, slot_date e shift_type.",
+            "POST /api/shift-swap/request valida Origin ou, quando ausente, Referer contra settings.cors_origins_list antes de executar validações de negócio ou escrita."
+          ]
+        },
+        {
+          "id": "feat-015",
+          "name": "Decisão e cancelamento de troca",
+          "description": "Implementar aprovação atômica, recusa, cancelamento próprio e imutabilidade de estados finais.",
+          "acceptance_criteria": [
+            "POST /api/shift-swap/approve/{request_id} revalida equipe, setor, hospital, vínculo ativo do alvo, solicitante, slot e status pendente antes de atualizar slot e solicitação.",
+            "Aprovação retorna status público approved e new_doctor_id igual ao alvo aprovado.",
+            "POST /api/shift-swap/reject/{request_id} recusa solicitação pendente sem alterar schedule_slots.doctor_id.",
+            "POST /api/shift-swap/cancel/{request_id} cancela apenas solicitação própria pendente do médico autenticado.",
+            "POST /api/shift-swap/approve/{request_id}, reject/{request_id} e cancel/{request_id} validam Origin ou, quando ausente, Referer contra settings.cors_origins_list antes de executar validações de negócio ou escrita."
+          ]
+        },
+        {
+          "id": "feat-016",
+          "name": "Fila gerencial e rotas legadas 410",
+          "description": "Expor fila pendente de trocas e desativar endpoints legados de rostering swaps.",
+          "acceptance_criteria": [
+            "GET /api/shift-swap/pending exige manager e retorna até 200 solicitações pendentes do hospital ordenadas por created_at ASC.",
+            "Fila pendente retorna solicitante, alvo, slot, equipe, setor, reason, status público, is_unclassified e shift_type usando consulta agregada ou número fixo de consultas documentado, sem consulta por item da lista.",
+            "decision_reason aceita no máximo 500 caracteres em aprovação e recusa.",
+            "Rotas /api/rostering/swaps retornam 410 Gone com mensagem orientando uso de /api/shift-swap/* e não executam regra de negócio antiga."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "SPEC_PROGRESS.md",
+          "backend/api/routes/shift_swap.py",
+          "backend/models/shift_swap.py",
+          "backend/services/shift_swap_service.py",
+          "backend/services/idempotency_service.py",
+          "backend/api/routes/rostering.py",
+          "backend/models/schedule.py",
+          "backend/services/team_service.py"
+        ],
+        "key_interfaces": [
+          "ShiftSwapRequest",
+          "SwapCandidate",
+          "approve_shift_swap_atomic",
+          "PENDING_MANAGER",
+          "APPROVED_MANUAL",
+          "APPROVED_AUTO",
+          "REJECTED",
+          "CANCELLED"
+        ],
+        "architecture_notes": "Depende das sprints 001, 002, 003 e 004. Persistência deve preservar status técnico existente e API deve mapear para status público pending, approved, rejected e cancelled."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003",
+        "sprint-004"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-006",
+      "index": 5,
+      "name": "Frontend base, tipos e gestão de equipes",
+      "description": "Criar camada TypeScript de API para equipes, tipos compartilhados e tela /manager/teams com setores embutidos e vínculos médicos.",
+      "coder_agent_id": "nextjs-developer",
+      "stack": [
+        "Next.js 14",
+        "React",
+        "TypeScript",
+        "Tailwind CSS",
+        "SWR"
+      ],
+      "features": [
+        {
+          "id": "feat-017",
+          "name": "Tipos e cliente de equipes",
+          "description": "Adicionar tipos TypeScript e funções de API para contratos de equipes, setores e vínculos.",
+          "acceptance_criteria": [
+            "types/index.ts exporta HospitalSector, HospitalTeam, DoctorTeamAssignment, MyTeamResponse e tipos de criação/edição usados pela UI.",
+            "lib/api/teams.ts implementa listTeams, getTeam, getMyTeam, createTeam, updateTeam, assignDoctor, updateAssignment e removeAssignment consumindo os endpoints principais da SPEC.",
+            "Funções de API usam credentials: 'include' por meio do wrapper existente e não enviam hospital_id em nenhum payload.",
+            "Mapeamento frontend converte snake_case da API para camelCase nos tipos consumidos pela UI."
+          ]
+        },
+        {
+          "id": "feat-018",
+          "name": "Página gerencial de equipes",
+          "description": "Implementar /manager/teams como destino principal de gestão de equipes, setores embutidos e seleção de equipe.",
+          "acceptance_criteria": [
+            "/manager/teams exige sessão de manager conforme padrão de rotas protegidas existente.",
+            "Página mostra loading skeleton para lista de equipes e painel de membros enquanto dados carregam.",
+            "Estado vazio exibe exatamente: “Nenhuma equipe cadastrada. Crie a primeira equipe para organizar setores e vínculos médicos.”",
+            "Lista exibe nome da equipe, setor, status ativo/inativo, contagem de médicos ativos e destaque visual da equipe selecionada."
+          ]
+        },
+        {
+          "id": "feat-019",
+          "name": "Formulário e painel de membros",
+          "description": "Permitir criar/editar equipe com setor e gerenciar vínculos médicos na mesma tela.",
+          "acceptance_criteria": [
+            "Formulário permite informar exatamente setor existente ou novo setor, e mostra erro inline para nome de equipe em branco antes do envio.",
+            "Sucesso ao salvar equipe exibe exatamente: “Equipe salva com sucesso.”",
+            "Painel de membros exibe estado vazio para equipe sem membros, papel operacional, destaque primário e ações de alterar/remover vínculo.",
+            "Sucessos de vínculo exibem exatamente: “Médico vinculado à equipe.” e “Vínculo encerrado com sucesso.”"
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "SPEC_PROGRESS.md",
+          "frontend/app/manager/users/page.tsx",
+          "frontend/components/DashboardLayout.tsx",
+          "frontend/components/teams/TeamsPanel.tsx",
+          "frontend/lib/api/",
+          "frontend/types/index.ts",
+          "frontend/app/manager/teams/page.tsx"
+        ],
+        "key_interfaces": [
+          "HospitalTeam",
+          "DoctorTeamAssignment",
+          "teamsApi",
+          "DashboardLayout",
+          "oslo_session"
+        ],
+        "architecture_notes": "Depende das sprints 001, 002 e 003 para contratos backend. O frontend novo deve consumir endpoints principais, não aliases legados. Abaixo de md, /manager/teams deve virar coluna única e drawer/modal de formulário deve ocupar tela cheia."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-007",
+      "index": 6,
+      "name": "Frontend Minha equipe médica",
+      "description": "Implementar /my-team para médicos com equipes ativas, composição permitida, escala de hoje por equipe e ausência de dados sensíveis.",
+      "coder_agent_id": "nextjs-developer",
+      "stack": [
+        "Next.js 14",
+        "React",
+        "TypeScript",
+        "Tailwind CSS",
+        "SWR"
+      ],
+      "features": [
+        {
+          "id": "feat-020",
+          "name": "Página /my-team protegida",
+          "description": "Criar rota médica Minha equipe usando o contrato getMyTeam.",
+          "acceptance_criteria": [
+            "/my-team exige sessão de doctor conforme padrão de rotas protegidas existente.",
+            "Página chama teamsApi.getMyTeam e renderiza date retornada pela API, sem calcular hoje pelo navegador como fonte de verdade.",
+            "Enquanto carrega, mostra skeleton por card de equipe.",
+            "Quando não houver equipe ativa, exibe exatamente: “Você ainda não possui equipes ativas neste hospital.”"
+          ]
+        },
+        {
+          "id": "feat-021",
+          "name": "Cards de equipe e membros",
+          "description": "Mostrar equipes ativas do médico, primária como destaque e composição operacional permitida.",
+          "acceptance_criteria": [
+            "Cada card mostra teamName, sectorName, myRole, indicador de primária quando isPrimary=true e lista de membros permitidos.",
+            "Membros exibem doctorName, role e todayStatus quando fornecido.",
+            "A equipe primária aparece como destaque ou primeira ordenação, sem esconder outras equipes ativas.",
+            "A UI não renderiza telefone, email pessoal, métricas, risco, avaliações, notas internas, dados de pacientes ou contexto clínico."
+          ]
+        },
+        {
+          "id": "feat-022",
+          "name": "Escala de hoje por equipe",
+          "description": "Exibir today_slots agrupados por equipe com status do plantão.",
+          "acceptance_criteria": [
+            "Cada todaySlot mostra doctorName, slotDate, shiftType, startTime, endTime e indicação quando isMine=true.",
+            "Slots sem horário não quebram layout e ainda exibem shiftType e doctorName.",
+            "Abaixo de md, cards são renderizados em coluna única.",
+            "Textos longos de equipe, setor e nomes quebram ou truncam sem sobrepor botões ou badges."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "SPEC_PROGRESS.md",
+          "frontend/app/my-team/page.tsx",
+          "frontend/components/DashboardLayout.tsx",
+          "frontend/components/my-team/",
+          "frontend/lib/api/teams.ts",
+          "frontend/types/index.ts"
+        ],
+        "key_interfaces": [
+          "MyTeamResponse",
+          "MyTeamCard",
+          "TeamMembersList",
+          "TodayTeamSchedule",
+          "teamsApi.getMyTeam"
+        ],
+        "architecture_notes": "Depende das sprints 001, 002, 003 e 006. Manter termos visíveis em português: Equipe, Setor e Minha equipe. Não criar CRUD de setores nesta tela."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003",
+        "sprint-006"
+      ],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    },
+    {
+      "id": "sprint-008",
+      "index": 7,
+      "name": "Frontend de escala com equipe e setor",
+      "description": "Atualizar camada API e página /manager/schedule para team_id obrigatório, filtros por equipe/setor e classificação de slots legados.",
+      "coder_agent_id": "nextjs-developer",
+      "stack": [
+        "Next.js 14",
+        "React",
+        "TypeScript",
+        "Tailwind CSS",
+        "SWR"
+      ],
+      "features": [
+        {
+          "id": "feat-023",
+          "name": "Cliente e tipos de escala",
+          "description": "Atualizar tipos e funções frontend para contratos de escala por equipe.",
+          "acceptance_criteria": [
+            "types/index.ts exporta ScheduleSlot com teamId, teamName, sectorId, sectorName, shiftType e isUnclassified.",
+            "lib/api/schedule.ts implementa getSchedule, addSlot, updateSlot e classifySlotTeam conforme a SPEC.",
+            "Mapeamento frontend converte shift_type para shiftType e nunca exige campo público shift na UI.",
+            "classifySlotTeam trata 409 mantendo a equipe anterior no estado local e expondo erro controlado para a tela."
+          ]
+        },
+        {
+          "id": "feat-024",
+          "name": "Filtros e visualização por equipe/setor",
+          "description": "Atualizar /manager/schedule para contexto operacional de equipe e setor.",
+          "acceptance_criteria": [
+            "Tela possui filtros por equipe e setor usando dados de teamsApi.listTeams ou contrato equivalente disponível.",
+            "GET de escala envia startDate, endDate e opcionalmente teamId e sectorId como query params conforme SPEC.",
+            "Slots exibem equipe, setor, médico, data, shiftType, horários, notas e indicador de pendente quando isUnclassified=true.",
+            "Abaixo de md, filtros ficam empilhados e o Kanban pode usar scroll horizontal sem sobrepor controles."
+          ]
+        },
+        {
+          "id": "feat-025",
+          "name": "Editor de slot e classificação legado",
+          "description": "Exigir equipe em novos slots/editados e permitir classificar slot legado com bloqueio de troca.",
+          "acceptance_criteria": [
+            "Novo slot não pode ser salvo sem equipe e mostra erro de validação antes do envio.",
+            "Edição de slot exige teamId válido para salvar.",
+            "Slot legado sem equipe exibe ação de classificação para gestor e mensagem: “Este plantão precisa ser classificado com uma equipe antes de permitir troca.”",
+            "Sucesso ao classificar exibe exatamente: “Plantão classificado com equipe.”",
+            "Abaixo de md, o editor de slot usa drawer/modal em tela cheia e mantém campos e ações principais acessíveis sem sobreposição."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "SPEC_PROGRESS.md",
+          "frontend/app/manager/schedule/page.tsx",
+          "frontend/components/KanbanBoard.tsx",
+          "frontend/lib/api/schedule.ts",
+          "frontend/lib/api/teams.ts",
+          "frontend/types/index.ts",
+          "frontend/components/DashboardLayout.tsx"
+        ],
+        "key_interfaces": [
+          "ScheduleSlot",
+          "scheduleApi.getSchedule",
+          "scheduleApi.addSlot",
+          "scheduleApi.updateSlot",
+          "scheduleApi.classifySlotTeam",
+          "teamsApi.listTeams"
+        ],
+        "architecture_notes": "Depende das sprints 001, 002, 003, 004 e 006. O frontend deve exibir shiftType, nunca depender de renomear coluna física do banco."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003",
+        "sprint-004",
+        "sprint-006"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-009",
+      "index": 8,
+      "name": "Frontend de trocas de plantão",
+      "description": "Implementar fluxo médico de solicitação/cancelamento de troca e fila gerencial de aprovação/recusa com equipe e setor.",
+      "coder_agent_id": "nextjs-developer",
+      "stack": [
+        "Next.js 14",
+        "React",
+        "TypeScript",
+        "Tailwind CSS",
+        "SWR"
+      ],
+      "features": [
+        {
+          "id": "feat-026",
+          "name": "Cliente e tipos de trocas",
+          "description": "Criar camada de API e tipos frontend para candidatos e solicitações de troca.",
+          "acceptance_criteria": [
+            "types/index.ts exporta SwapCandidate, SwapCandidatesResponse e ShiftSwapRequest com campos camelCase definidos na SPEC.",
+            "lib/api/shift_swap.ts implementa getAvailableDoctors, createRequest, getMyRequests, getPending, approve, reject e cancel.",
+            "getAvailableDoctors envia include_blocked=true quando solicitado e mapeia is_available para isAvailable.",
+            "Todas as funções usam credentials: 'include' por meio do wrapper existente e não enviam hospital_id."
+          ]
+        },
+        {
+          "id": "feat-027",
+          "name": "Fluxo médico /shifts/swap",
+          "description": "Permitir médico solicitar e cancelar troca usando candidatos filtrados pela equipe do slot.",
+          "acceptance_criteria": [
+            "/shifts/swap mostra candidatos retornados por equipe do slot e não permite solicitar troca sem targetId válido.",
+            "Quando não houver candidatos elegíveis, exibe exatamente: “Não há substitutos elegíveis para a equipe deste plantão.”",
+            "Erro de slot sem equipe exibe exatamente: “Este plantão precisa ser classificado com uma equipe antes de permitir troca.”",
+            "Sucessos exibem exatamente: “Solicitação de troca enviada.” e “Solicitação cancelada.”",
+            "/shifts/swap lista solicitações próprias retornadas por shiftSwapApi.getMyRequests e permite cancelar apenas solicitações próprias pendentes.",
+            "Após cancelamento de solicitação própria pendente, a lista local é atualizada sem depender de rota legada de rostering/swaps."
+          ]
+        },
+        {
+          "id": "feat-028",
+          "name": "Fila gerencial /manager/shift-swaps",
+          "description": "Criar tela de fila de trocas pendentes com aprovação e recusa.",
+          "acceptance_criteria": [
+            "/manager/shift-swaps exige sessão de manager conforme padrão de rotas protegidas existente.",
+            "Fila vazia exibe exatamente: “Não há solicitações de troca pendentes.”",
+            "Cada solicitação mostra requesterName, targetName, slotDate, shiftType, teamName, sectorName, reason e ações aprovar/recusar.",
+            "Sucessos exibem exatamente: “Troca aprovada com sucesso.” e “Troca recusada.”"
+          ]
+        },
+        {
+          "id": "feat-029",
+          "name": "Estados responsivos e bloqueados",
+          "description": "Garantir estados de loading, erro e mobile para fluxos de troca.",
+          "acceptance_criteria": [
+            "/manager/shift-swaps mostra skeleton de linhas enquanto carrega.",
+            "Em telas abaixo de md, tabelas de /shifts/swap e /manager/shift-swaps viram cards/listas com ações principais visíveis sem depender de hover.",
+            "Quando candidato bloqueado tiver blockedReason, a UI exibe esse texto; quando ausente, exibe exatamente: “Este médico não está elegível para esta troca.”",
+            "Textos longos de equipe, setor e motivo truncam ou quebram sem sobrepor botões ou badges."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "SPEC_PROGRESS.md",
+          "frontend/app/shifts/swap/page.tsx",
+          "frontend/app/manager/shift-swaps/page.tsx",
+          "frontend/components/shift-swaps/",
+          "frontend/lib/api/shift_swap.ts",
+          "frontend/lib/api/schedule.ts",
+          "frontend/types/index.ts",
+          "frontend/components/DashboardLayout.tsx"
+        ],
+        "key_interfaces": [
+          "SwapCandidate",
+          "SwapCandidatesResponse",
+          "ShiftSwapRequest",
+          "shiftSwapApi",
+          "SwapCandidateList",
+          "ManagerSwapQueue",
+          "SwapDecisionDialog"
+        ],
+        "architecture_notes": "Depende das sprints 001 a 006 e da sprint 008 para tipos de slots. Rotas legadas de rostering/swaps não devem ser consumidas pelo frontend novo."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003",
+        "sprint-004",
+        "sprint-005",
+        "sprint-006",
+        "sprint-008"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-010",
+      "index": 9,
+      "name": "Cobertura backend, RLS/RPC e segurança",
+      "description": "Completar testes backend obrigatórios por domínio, validar isolamento multi-tenant, RPC atômica, proteção CSRF por Origin/Referer e compatibilidade de aliases.",
+      "coder_agent_id": "backend-developer",
+      "stack": [
+        "FastAPI",
+        "Python 3.11",
+        "Pytest",
+        "Supabase",
+        "RLS"
+      ],
+      "features": [
+        {
+          "id": "feat-030",
+          "name": "Testes backend obrigatórios por domínio",
+          "description": "Adicionar ou completar testes de API para equipes, vínculos, Minha equipe, escala, trocas, segurança e aliases.",
+          "acceptance_criteria": [
+            "backend/tests/test_team_contracts.py cobre criação com sector_id, criação com new_sector_name, rejeição de ambos presentes, ambos ausentes, nome normalizado vazio, reutilização de setor e bloqueio de setor de outro hospital/inativo.",
+            "backend/tests/test_my_team_contracts.py cobre múltiplas equipes ativas, timezone do hospital, today_status on_shift e ausência de campos sensíveis.",
+            "backend/tests/test_schedule_team_slots.py cobre team_id obrigatório, shift_type público, filtros team_id/sector_id, classificação de legado e 409 por troca pendente ou aprovada.",
+            "backend/tests/test_shift_swap_routes.py cobre candidatos por equipe, include_blocked, slot sem equipe, alvo inelegível, aprovação, recusa, cancelamento, estados finais imutáveis e /api/rostering/swaps retornando 410."
+          ]
+        },
+        {
+          "id": "feat-031",
+          "name": "Testes RLS, RPC e segurança",
+          "description": "Validar isolamento multi-tenant, RPC atômica e proteção CSRF por Origin/Referer.",
+          "acceptance_criteria": [
+            "Testes ou verificações de banco confirmam que setores, equipes, vínculos e slots não podem cruzar hospital_id.",
+            "Teste da RPC approve_shift_swap_atomic confirma que solicitação e slot são atualizados juntos quando válido e permanecem inalterados quando a revalidação falha.",
+            "Todas as mutações POST, PATCH, PUT e DELETE da feature têm teste rejeitando Origin ou Referer fora de settings.cors_origins_list antes de escrita, incluindo o caso em que Origin está ausente e não há Referer.",
+            "Nenhum teste de rota pública depende de SUPABASE_SERVICE_ROLE_KEY para simular autorização do usuário final."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "SPEC_PROGRESS.md",
+          "backend/tests/test_team_contracts.py",
+          "backend/tests/test_my_team_contracts.py",
+          "backend/tests/test_schedule_team_slots.py",
+          "backend/tests/test_shift_swap_routes.py",
+          "supabase/",
+          "backend/api/routes/teams.py",
+          "backend/api/routes/schedule.py",
+          "backend/api/routes/shift_swap.py"
+        ],
+        "key_interfaces": [
+          "pytest",
+          "settings.cors_origins_list",
+          "Idempotency-Key",
+          "approve_shift_swap_atomic",
+          "SUPABASE_SERVICE_ROLE_KEY",
+          "SPEC_PROGRESS.md"
+        ],
+        "architecture_notes": "Depende de todas as sprints funcionais anteriores. Esta sprint pode corrigir gaps backend necessários para os testes passarem, mas não deve ampliar escopo além da SPEC. Respeitar a regra dos 2 attempts para debugging."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003",
+        "sprint-004",
+        "sprint-005",
+        "sprint-006",
+        "sprint-007",
+        "sprint-008",
+        "sprint-009"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-011",
+      "index": 10,
+      "name": "Cobertura frontend, typecheck e verificação final",
+      "description": "Completar testes frontend obrigatórios, validar contratos TypeScript, executar verificações finais e registrar progresso final sem misturar ajustes backend/RLS já cobertos na sprint anterior.",
+      "coder_agent_id": "nextjs-developer",
+      "stack": [
+        "Next.js 14",
+        "TypeScript",
+        "Testing Library",
+        "SWR"
+      ],
+      "features": [
+        {
+          "id": "feat-032",
+          "name": "Testes frontend e typecheck",
+          "description": "Cobrir estados principais de UI e contratos TypeScript das telas novas e alteradas.",
+          "acceptance_criteria": [
+            "Testes frontend cobrem /manager/teams com loading, vazio, erro de setor inválido, sucesso de salvar equipe e layout mobile abaixo de md; se a infraestrutura de teste responsivo não existir, o bloqueio deve ser registrado em SPEC_PROGRESS.md com arquivo e erro exato.",
+            "Testes frontend cobrem /my-team com skeleton, vazio obrigatório, múltiplas equipes e ausência de dados sensíveis renderizados.",
+            "Testes frontend cobrem /manager/schedule bloqueando salvar sem equipe, slot legado pendente, 409 de classificação sem alterar estado local e shiftType exibido.",
+            "Testes frontend cobrem /shifts/swap e /manager/shift-swaps com vazio obrigatório, sucesso de solicitar/cancelar/aprovar/recusar e cards/listas mobile; se a infraestrutura de teste responsivo não existir, o bloqueio deve ser registrado em SPEC_PROGRESS.md com arquivo e erro exato."
+          ]
+        },
+        {
+          "id": "feat-033",
+          "name": "Verificação final e progresso",
+          "description": "Executar verificações automáticas e registrar o estado final da implementação para o harness.",
+          "acceptance_criteria": [
+            "backend/.venv311/Scripts/python.exe -m pytest tests/ -v executa ou o bloqueio ambiental é registrado em SPEC_PROGRESS.md com erro exato.",
+            "frontend npx tsc --noEmit executa sem erro ou o bloqueio ambiental é registrado em SPEC_PROGRESS.md com erro exato.",
+            "Arquivos Python alterados passam por black/isort/flake8 conforme AGENTS.md ou exceções são registradas com erro exato.",
+            "SPEC_PROGRESS.md lista sprints concluídas, arquivos principais alterados, testes executados e pendências reais sem marcar como concluído domínio não coberto."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "SPEC_PROGRESS.md",
+          "frontend/e2e/",
+          "frontend/__tests__/",
+          "frontend/app/manager/teams/page.tsx",
+          "frontend/app/my-team/page.tsx",
+          "frontend/app/manager/schedule/page.tsx",
+          "frontend/app/shifts/swap/page.tsx",
+          "frontend/app/manager/shift-swaps/page.tsx",
+          "frontend/lib/api/teams.ts",
+          "frontend/lib/api/schedule.ts",
+          "frontend/lib/api/shift_swap.ts",
+          "frontend/types/index.ts"
+        ],
+        "key_interfaces": [
+          "npx tsc --noEmit",
+          "npm run test:ci",
+          "DashboardLayout",
+          "teamsApi",
+          "scheduleApi",
+          "shiftSwapApi",
+          "SPEC_PROGRESS.md"
+        ],
+        "architecture_notes": "Depende da sprint-010 e de todas as sprints funcionais. O frontend novo deve consumir endpoints principais, manter credentials include e registrar bloqueios ambientais com erro exato em SPEC_PROGRESS.md."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003",
+        "sprint-004",
+        "sprint-005",
+        "sprint-006",
+        "sprint-007",
+        "sprint-008",
+        "sprint-009",
+        "sprint-010"
+      ],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    }
+  ],
+  "metadata": {
+    "version": 1,
+    "created_at": "2026-07-13T18:38:32.656Z",
+    "total_sprints": 11,
+    "total_features": 33
+  }
+}

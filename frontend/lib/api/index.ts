@@ -16,3 +16,4 @@ export { cockpitApi } from './cockpit';
 export { managerApi } from './manager';
 export { teamsApi } from './teams';
 export { interventionsApi } from './interventions';
+export { mandatoryCampaignsApi } from './mandatory_campaigns';

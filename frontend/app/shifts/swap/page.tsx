@@ -2,17 +2,22 @@
 
 export const dynamic = 'force-dynamic';
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  ArrowLeftRight, Calendar, User, CheckCircle, XCircle,
-  Clock, Loader, AlertCircle, Send, Trash2,
+  AlertCircle,
+  ArrowLeftRight,
+  Calendar,
+  CheckCircle,
+  Loader,
+  Send,
+  User,
+  XCircle,
 } from 'lucide-react';
-import { motion, AnimatePresence } from 'framer-motion';
 import { DashboardLayout } from '@/components/DashboardLayout';
-import { useAuth } from '@/lib/hooks/useAuth';
-import { scheduleApi, shiftSwapApi } from '@/lib/api';
-import { Doctor, ScheduleSlot, ShiftSwapRequest, SwapStatus } from '@/types';
 import { useToast } from '@/components/Toast';
+import { scheduleApi, shiftSwapApi } from '@/lib/api';
+import { ApiError } from '@/lib/api/client';
+import { ScheduleSlot, ShiftSwapRequest, SwapCandidate, SwapStatus } from '@/types';
 
 const SHIFT_LABELS: Record<string, string> = {
   morning: 'Manhã',
@@ -20,594 +25,416 @@ const SHIFT_LABELS: Record<string, string> = {
   night: 'Noite',
 };
 
-const SHIFT_COLORS: Record<string, string> = {
-  morning: '#E9C349',
-  afternoon: '#ba1a1a',
-  night: '#00dce5',
-};
-
-const PENDING_STATUSES: SwapStatus[] = ['PENDING_PEER', 'PENDING_MANAGER'];
-
-const STATUS_STYLES: Record<SwapStatus, string> = {
-  PENDING_PEER:    'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400',
-  PENDING_MANAGER: 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400',
-  APPROVED_MANUAL: 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400',
-  APPROVED_AUTO:   'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400',
-  REJECTED:        'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400',
-  CANCELLED:       'bg-slate-100 text-slate-500 dark:bg-slate-700/30 dark:text-slate-400',
-};
-
 const STATUS_LABELS: Record<SwapStatus, string> = {
-  PENDING_PEER:    'Aguard. par',
+  pending: 'Pendente',
+  approved: 'Aprovada',
+  rejected: 'Recusada',
+  cancelled: 'Cancelada',
+  PENDING_PEER: 'Pendente',
   PENDING_MANAGER: 'Pendente',
   APPROVED_MANUAL: 'Aprovada',
-  APPROVED_AUTO:   'Auto-aprovada',
-  REJECTED:        'Rejeitada',
-  CANCELLED:       'Cancelada',
+  APPROVED_AUTO: 'Aprovada',
+  REJECTED: 'Recusada',
+  CANCELLED: 'Cancelada',
 };
 
-function StatusIcon({ status }: { status: SwapStatus }) {
-  if (status === 'APPROVED_MANUAL' || status === 'APPROVED_AUTO') return <CheckCircle size={14} />;
-  if (status === 'REJECTED' || status === 'CANCELLED') return <XCircle size={14} />;
-  return <Clock size={14} />;
+function isPendingStatus(status: SwapStatus) {
+  return status === 'pending' || status === 'PENDING_PEER' || status === 'PENDING_MANAGER';
 }
 
-function formatSlotDate(dateStr: string) {
-  const [y, m, d] = dateStr.split('-').map(Number);
-  return new Date(y, m - 1, d).toLocaleDateString('pt-BR', {
-    weekday: 'long',
-    day: '2-digit',
-    month: 'long',
-    year: 'numeric',
-  });
+function formatDate(date: string) {
+  return new Date(`${date}T12:00:00`).toLocaleDateString('pt-BR');
+}
+
+function formatSlot(slot: Pick<ScheduleSlot, 'slotDate' | 'shiftType'>) {
+  return `${formatDate(slot.slotDate)} · ${SHIFT_LABELS[slot.shiftType] ?? slot.shiftType}`;
+}
+
+function formatRequestSlot(request: ShiftSwapRequest) {
+  if (!request.slotDate) return `Plantão ...${request.slotId.slice(-8)}`;
+  const shift = request.shiftType ?? request.slotShift;
+  return `${formatDate(request.slotDate)} · ${shift ? SHIFT_LABELS[shift] ?? shift : 'Turno não informado'}`;
+}
+
+function CandidateCard({
+  candidate,
+  isSelected,
+  onSelect,
+}: {
+  candidate: SwapCandidate;
+  isSelected: boolean;
+  onSelect: () => void;
+}) {
+  const isBlocked = !candidate.eligible || !candidate.isAvailable;
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      disabled={isBlocked}
+      className={`w-full rounded-2xl border p-4 text-left transition ${
+        isSelected
+          ? 'border-[#00dce5] bg-[#00dce5]/10'
+          : 'border-slate-200 bg-white hover:border-slate-300 dark:border-white/10 dark:bg-[#041329]'
+      } ${isBlocked ? 'cursor-not-allowed opacity-70' : ''}`}
+    >
+      <div className="flex items-start gap-3">
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-100 dark:bg-white/10">
+          <User size={18} className="text-[#041329] dark:text-white" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-black text-[#041329] dark:text-white">
+            {candidate.doctorName}
+          </p>
+          {isBlocked ? (
+            <p className="mt-1 break-words text-xs font-semibold text-[#ba1a1a]">
+              {candidate.blockedReason ?? 'Este médico não está elegível para esta troca.'}
+            </p>
+          ) : (
+            <p className="mt-1 text-xs font-bold uppercase tracking-widest text-emerald-600">
+              Elegível para troca
+            </p>
+          )}
+        </div>
+        {isSelected && <CheckCircle size={18} className="shrink-0 text-[#00dce5]" />}
+      </div>
+    </button>
+  );
 }
 
 export default function ShiftSwapPage() {
-  const { user } = useAuth();
   const { showToast } = useToast();
 
-  // Form state
   const [slots, setSlots] = useState<ScheduleSlot[]>([]);
   const [selectedSlot, setSelectedSlot] = useState<ScheduleSlot | null>(null);
-  const [availableDoctors, setAvailableDoctors] = useState<Doctor[]>([]);
-  const [selectedTarget, setSelectedTarget] = useState<Doctor | null>(null);
+  const [candidates, setCandidates] = useState<SwapCandidate[]>([]);
+  const [selectedCandidate, setSelectedCandidate] = useState<SwapCandidate | null>(null);
   const [reason, setReason] = useState('');
-  const [isSubmitting, setIsSubmitting] = useState(false);
-
-  // Loading / error states
-  const [slotsLoading, setSlotsLoading] = useState(true);
-  const [slotsError, setSlotsError] = useState<string | null>(null);
-  const [doctorsLoading, setDoctorsLoading] = useState(false);
-  const [doctorsError, setDoctorsError] = useState<string | null>(null);
-
-  // History
   const [requests, setRequests] = useState<ShiftSwapRequest[]>([]);
-  const [historyLoading, setHistoryLoading] = useState(true);
-  const [historyError, setHistoryError] = useState<string | null>(null);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
-  const [clearingAll, setClearingAll] = useState(false);
+  const [isLoadingSlots, setIsLoadingSlots] = useState(true);
+  const [isLoadingCandidates, setIsLoadingCandidates] = useState(false);
+  const [isLoadingRequests, setIsLoadingRequests] = useState(true);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [actionId, setActionId] = useState<string | null>(null);
+  const [slotsError, setSlotsError] = useState<string | null>(null);
+  const [candidatesError, setCandidatesError] = useState<string | null>(null);
+  const [requestsError, setRequestsError] = useState<string | null>(null);
 
   const today = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  const eligibleCandidates = candidates.filter((candidate) => candidate.eligible && candidate.isAvailable);
 
   const loadSlots = useCallback(async () => {
-    if (!user || user.role !== 'doctor') return;
-    setSlotsLoading(true);
+    setIsLoadingSlots(true);
     setSlotsError(null);
     try {
-      const data = await scheduleApi.getMyShifts();
-      const future = data.filter((s) => s.slotDate > today);
-      setSlots(future);
-    } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : 'Erro ao carregar plantões';
-      setSlotsError(msg);
+      const shifts = await scheduleApi.getMyShifts();
+      setSlots(shifts.filter((slot) => slot.slotDate >= today));
+    } catch (error: unknown) {
+      setSlotsError(error instanceof Error ? error.message : 'Erro ao carregar plantões.');
     } finally {
-      setSlotsLoading(false);
+      setIsLoadingSlots(false);
     }
-  }, [user, today]);
+  }, [today]);
 
-  const loadHistory = useCallback(async () => {
-    setHistoryLoading(true);
-    setHistoryError(null);
+  const loadRequests = useCallback(async () => {
+    setIsLoadingRequests(true);
+    setRequestsError(null);
     try {
-      const data = await shiftSwapApi.getMyRequests();
-      setRequests(data);
-    } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : 'Erro ao carregar histórico';
-      setHistoryError(msg);
+      setRequests(await shiftSwapApi.getMyRequests());
+    } catch (error: unknown) {
+      setRequestsError(error instanceof Error ? error.message : 'Erro ao carregar solicitações.');
     } finally {
-      setHistoryLoading(false);
+      setIsLoadingRequests(false);
     }
   }, []);
 
   useEffect(() => {
     loadSlots();
-    loadHistory();
-  }, [loadSlots, loadHistory]);
+    loadRequests();
+  }, [loadRequests, loadSlots]);
 
   const handleSelectSlot = async (slot: ScheduleSlot) => {
     setSelectedSlot(slot);
-    setSelectedTarget(null);
-    setAvailableDoctors([]);
-    setDoctorsError(null);
-    setDoctorsLoading(true);
+    setSelectedCandidate(null);
+    setCandidates([]);
+    setCandidatesError(null);
+
+    if (!slot.teamId) {
+      setCandidatesError('Este plantão precisa ser classificado com uma equipe antes de permitir troca.');
+      return;
+    }
+
+    setIsLoadingCandidates(true);
     try {
-      const doctors = await shiftSwapApi.getAvailableDoctors(slot.id);
-      setAvailableDoctors(doctors);
-    } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : 'Erro ao buscar médicos disponíveis';
-      setDoctorsError(msg);
+      const response = await shiftSwapApi.getAvailableDoctors(slot.id, { includeBlocked: true });
+      setCandidates(response.candidates);
+    } catch (error: unknown) {
+      if (error instanceof ApiError && error.status === 409) {
+        setCandidatesError('Este plantão precisa ser classificado com uma equipe antes de permitir troca.');
+      } else {
+        setCandidatesError(error instanceof Error ? error.message : 'Erro ao buscar candidatos.');
+      }
     } finally {
-      setDoctorsLoading(false);
+      setIsLoadingCandidates(false);
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedSlot || !selectedTarget) return;
-
-    // Duplicate request guard
-    const hasPending = requests.some(
-      (r) => r.slotId === selectedSlot.id && PENDING_STATUSES.includes(r.status)
-    );
-    if (hasPending) {
-      showToast('error', 'Solicitação duplicada', 'Já existe uma solicitação pendente para este plantão');
+  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (
+      !selectedSlot ||
+      !selectedCandidate?.doctorId ||
+      !selectedCandidate.eligible ||
+      !selectedCandidate.isAvailable
+    ) {
       return;
     }
 
     setIsSubmitting(true);
     try {
-      await shiftSwapApi.createRequest({
-        slot_id: selectedSlot.id,
-        target_id: selectedTarget.id,
+      const request = await shiftSwapApi.createRequest({
+        slotId: selectedSlot.id,
+        targetId: selectedCandidate.doctorId,
         reason: reason.trim() || undefined,
       });
-      showToast('success', 'Solicitação enviada', 'Sua solicitação de troca foi enviada com sucesso.');
+      setRequests((current) => [request, ...current]);
       setSelectedSlot(null);
-      setSelectedTarget(null);
-      setAvailableDoctors([]);
+      setSelectedCandidate(null);
+      setCandidates([]);
       setReason('');
-      await loadHistory();
-    } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : 'Falha ao enviar solicitação';
-      showToast('error', 'Erro ao enviar', msg);
+      showToast('success', 'Solicitação de troca enviada.');
+    } catch (error: unknown) {
+      showToast('error', 'Erro ao enviar solicitação', error instanceof Error ? error.message : undefined);
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  const handleWithdraw = async (id: string) => {
+  const handleCancel = async (requestId: string) => {
+    setActionId(requestId);
     try {
-      await shiftSwapApi.withdraw(id);
-      showToast('success', 'Solicitação cancelada', 'A solicitação foi retirada com sucesso.');
-      setRequests((prev) => prev.filter((r) => r.id !== id));
-    } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : 'Falha ao cancelar solicitação';
-      showToast('error', 'Erro', msg);
-    }
-  };
-
-  const handleDelete = async (id: string) => {
-    setDeletingId(id);
-    try {
-      await shiftSwapApi.deleteHistory(id);
-      setRequests((prev) => prev.filter((r) => r.id !== id));
-    } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : 'Falha ao excluir';
-      showToast('error', 'Erro ao excluir', msg);
+      const cancelled = await shiftSwapApi.cancel(requestId);
+      setRequests((current) =>
+        current.map((request) => (request.id === requestId ? cancelled : request))
+      );
+      showToast('success', 'Solicitação cancelada.');
+    } catch (error: unknown) {
+      showToast('error', 'Erro ao cancelar solicitação', error instanceof Error ? error.message : undefined);
     } finally {
-      setDeletingId(null);
+      setActionId(null);
     }
   };
-
-  const handleClearCompleted = async () => {
-    const completed = requests.filter((r) => !PENDING_STATUSES.includes(r.status));
-    if (completed.length === 0) return;
-    setClearingAll(true);
-    const results = await Promise.allSettled(
-      completed.map((r) => shiftSwapApi.deleteHistory(r.id))
-    );
-    const failed = results.filter((r) => r.status === 'rejected').length;
-    setRequests((prev) => prev.filter((r) => PENDING_STATUSES.includes(r.status)));
-    if (failed > 0) {
-      showToast('error', 'Erro parcial', `${failed} registro(s) não puderam ser removidos.`);
-    }
-    setClearingAll(false);
-  };
-
-  const completedCount = requests.filter((r) => !PENDING_STATUSES.includes(r.status)).length;
 
   return (
     <DashboardLayout requiredRole="doctor">
-      <div className="max-w-7xl mx-auto pb-24">
-
-        {/* Header */}
-        <motion.div
-          initial={{ opacity: 0, x: -20 }}
-          animate={{ opacity: 1, x: 0 }}
-          transition={{ duration: 0.5 }}
-          className="mb-8 md:mb-12 space-y-4"
-        >
-          <div className="flex items-center gap-3">
-            <div className="w-1.5 h-6 bg-[#E9C349] rounded-full shadow-[0_0_10px_rgba(233,195,73,0.5)]" />
-            <span className="text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-widest flex items-center gap-2">
-              <ArrowLeftRight size={14} /> Troca de Plantão
-            </span>
+      <div className="mx-auto max-w-7xl pb-20">
+        <header className="mb-8 space-y-3">
+          <div className="flex items-center gap-3 text-xs font-bold uppercase tracking-widest text-[#76849f]">
+            <ArrowLeftRight size={16} />
+            Troca de Plantão
           </div>
-          <h1 className="text-5xl md:text-6xl font-black text-[#041329] dark:text-white tracking-tighter">
-            Solicitar <span className="text-[#E9C349]">Troca</span>
+          <h1 className="text-4xl font-black tracking-tight text-[#041329] dark:text-white md:text-5xl">
+            Solicitar troca
           </h1>
-          <p className="text-sm font-semibold text-[#44474d] dark:text-slate-300 leading-relaxed max-w-2xl">
-            Selecione um dos seus plantões futuros e indique o médico com quem deseja realizar a troca. A solicitação será enviada para aprovação gerencial.
+          <p className="max-w-2xl text-sm font-semibold leading-relaxed text-[#44474d] dark:text-slate-300">
+            Selecione um plantão futuro e escolha um substituto elegível da equipe vinculada ao slot.
           </p>
-        </motion.div>
+        </header>
 
-        <div className="grid grid-cols-1 xl:grid-cols-2 gap-8">
-
-          {/* LEFT COLUMN: Form */}
-          <div className="space-y-6">
-
-            {/* Step 1: Select slot */}
-            <motion.div
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.05 }}
-              className="bg-white dark:bg-[#0d1c32] rounded-[2rem] md:rounded-[2.5rem] p-6 md:p-10 shadow-[0_20px_40px_-15px_rgba(4,19,41,0.04)] dark:shadow-none border border-transparent dark:border-white/5"
-            >
-              <div className="flex items-center gap-4 mb-6">
-                <div className="w-10 h-10 rounded-2xl bg-[#E9C349] flex items-center justify-center">
-                  <span className="text-sm font-black text-[#041329]">1</span>
-                </div>
-                <div>
-                  <h2 className="text-base font-black text-[#041329] dark:text-white tracking-tight">Escolha o plantão</h2>
-                  <p className="text-xs font-bold text-[#76849f] dark:text-slate-400 uppercase tracking-widest">Seus turnos futuros</p>
-                </div>
-              </div>
-
-              {slotsLoading ? (
-                <div className="flex items-center justify-center py-12 gap-3">
-                  <Loader size={24} className="text-[#E9C349] animate-spin" />
-                  <span className="text-xs font-black text-[#76849f] dark:text-slate-400 uppercase tracking-widest">Carregando plantões...</span>
+        <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_420px]">
+          <form onSubmit={handleSubmit} className="space-y-6">
+            <section className="rounded-2xl bg-white p-5 shadow-sm dark:bg-[#0d1c32] md:p-6">
+              <h2 className="mb-4 text-base font-black text-[#041329] dark:text-white">
+                Plantões disponíveis
+              </h2>
+              {isLoadingSlots ? (
+                <div className="space-y-3">
+                  {[0, 1, 2].map((item) => (
+                    <div key={item} className="h-16 animate-pulse rounded-2xl bg-slate-100 dark:bg-white/10" />
+                  ))}
                 </div>
               ) : slotsError ? (
-                <div className="flex items-center gap-4 p-5 bg-[#ba1a1a]/5 border border-[#ba1a1a]/20 rounded-2xl">
-                  <AlertCircle size={20} className="text-[#ba1a1a] flex-shrink-0" />
-                  <div className="flex-1 min-w-0">
-                    <span className="text-sm font-semibold text-[#ba1a1a]">{slotsError}</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={loadSlots}
-                    className="flex-shrink-0 px-4 py-2 bg-[#ba1a1a] text-white rounded-xl text-xs font-black uppercase tracking-widest hover:opacity-90 transition-all"
-                  >
-                    Tentar novamente
-                  </button>
-                </div>
+                <ErrorState message={slotsError} onRetry={loadSlots} />
               ) : slots.length === 0 ? (
-                <div className="flex flex-col items-center gap-4 py-12 text-center">
-                  <div className="w-16 h-16 bg-[#f7f9fb] dark:bg-[#041329] rounded-2xl flex items-center justify-center">
-                    <Calendar size={28} className="text-[#76849f]" />
-                  </div>
-                  <p className="text-sm font-black text-[#041329] dark:text-white">Nenhum plantão futuro</p>
-                  <p className="text-xs font-semibold text-[#76849f] dark:text-slate-400 max-w-xs">Você não possui plantões futuros disponíveis para solicitar troca.</p>
-                </div>
+                <EmptyState message="Você não possui plantões futuros disponíveis para troca." />
               ) : (
-                <div className="space-y-3 max-h-80 overflow-y-auto pr-1">
-                  {slots.map((slot) => {
-                    const color = SHIFT_COLORS[slot.shift] ?? '#76849f';
-                    const label = SHIFT_LABELS[slot.shift] ?? slot.shift;
-                    const isSelected = selectedSlot?.id === slot.id;
-                    return (
-                      <button
-                        key={slot.id}
-                        type="button"
-                        onClick={() => handleSelectSlot(slot)}
-                        className={`w-full text-left flex items-center gap-4 p-4 rounded-2xl border transition-all ${
-                          isSelected
-                            ? 'border-[#E9C349]/50 bg-[#E9C349]/10 dark:bg-[#E9C349]/5'
-                            : 'border-transparent bg-[#f7f9fb] dark:bg-[#041329] hover:border-slate-200 dark:hover:border-white/10'
-                        }`}
-                      >
-                        <div
-                          className="w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0"
-                          style={{ backgroundColor: `${color}20`, color }}
-                        >
-                          <Calendar size={18} />
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-black text-[#041329] dark:text-white truncate capitalize">
-                            {formatSlotDate(slot.slotDate)}
+                <div className="grid gap-3 md:grid-cols-2">
+                  {slots.map((slot) => (
+                    <button
+                      key={slot.id}
+                      type="button"
+                      onClick={() => handleSelectSlot(slot)}
+                      className={`rounded-2xl border p-4 text-left transition ${
+                        selectedSlot?.id === slot.id
+                          ? 'border-[#E9C349] bg-[#E9C349]/10'
+                          : 'border-slate-200 bg-[#f7f9fb] hover:border-slate-300 dark:border-white/10 dark:bg-[#041329]'
+                      }`}
+                    >
+                      <div className="flex items-start gap-3">
+                        <Calendar size={18} className="mt-0.5 shrink-0 text-[#E9C349]" />
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-black text-[#041329] dark:text-white">
+                            {formatSlot(slot)}
                           </p>
-                          <p className="text-xs font-bold uppercase tracking-widest" style={{ color }}>
-                            {label}
+                          <p className="mt-1 truncate text-xs font-semibold text-[#76849f]">
+                            {slot.teamName ?? 'Sem equipe'} · {slot.sectorName ?? 'Sem setor'}
                           </p>
                         </div>
-                        {isSelected && (
-                          <CheckCircle size={18} className="text-[#E9C349] flex-shrink-0" />
-                        )}
-                      </button>
-                    );
-                  })}
+                      </div>
+                    </button>
+                  ))}
                 </div>
               )}
-            </motion.div>
+            </section>
 
-            {/* Step 2: Select doctor */}
-            <AnimatePresence>
-              {selectedSlot && (
-                <motion.div
-                  initial={{ opacity: 0, y: 20 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -10 }}
-                  transition={{ delay: 0.05 }}
-                  className="bg-white dark:bg-[#0d1c32] rounded-[2rem] md:rounded-[2.5rem] p-6 md:p-10 shadow-[0_20px_40px_-15px_rgba(4,19,41,0.04)] dark:shadow-none border border-transparent dark:border-white/5"
-                >
-                  <div className="flex items-center gap-4 mb-6">
-                    <div className="w-10 h-10 rounded-2xl bg-[#00dce5] flex items-center justify-center">
-                      <span className="text-sm font-black text-[#041329]">2</span>
-                    </div>
-                    <div>
-                      <h2 className="text-base font-black text-[#041329] dark:text-white tracking-tight">Escolha o médico</h2>
-                      <p className="text-xs font-bold text-[#76849f] dark:text-slate-400 uppercase tracking-widest">Disponíveis para troca</p>
-                    </div>
+            {selectedSlot && (
+              <section className="rounded-2xl bg-white p-5 shadow-sm dark:bg-[#0d1c32] md:p-6">
+                <h2 className="mb-4 text-base font-black text-[#041329] dark:text-white">
+                  Substitutos elegíveis
+                </h2>
+                {isLoadingCandidates ? (
+                  <div className="flex items-center gap-3 py-8 text-sm font-bold text-[#76849f]">
+                    <Loader size={18} className="animate-spin text-[#00dce5]" />
+                    Carregando candidatos...
                   </div>
-
-                  {doctorsLoading ? (
-                    <div className="flex items-center justify-center py-10 gap-3">
-                      <Loader size={22} className="text-[#00dce5] animate-spin" />
-                      <span className="text-xs font-black text-[#76849f] dark:text-slate-400 uppercase tracking-widest">Buscando médicos...</span>
-                    </div>
-                  ) : doctorsError ? (
-                    <div className="flex items-center gap-4 p-5 bg-[#ba1a1a]/5 border border-[#ba1a1a]/20 rounded-2xl">
-                      <AlertCircle size={20} className="text-[#ba1a1a] flex-shrink-0" />
-                      <span className="text-sm font-semibold text-[#ba1a1a]">{doctorsError}</span>
-                    </div>
-                  ) : availableDoctors.length === 0 ? (
-                    <div className="flex flex-col items-center gap-4 py-10 text-center">
-                      <div className="w-14 h-14 bg-[#f7f9fb] dark:bg-[#041329] rounded-2xl flex items-center justify-center">
-                        <User size={24} className="text-[#76849f]" />
+                ) : candidatesError ? (
+                  <div className="rounded-2xl border border-[#ba1a1a]/20 bg-[#ba1a1a]/5 p-4 text-sm font-bold text-[#ba1a1a]">
+                    {candidatesError}
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {eligibleCandidates.length === 0 && (
+                      <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm font-bold text-amber-800 dark:border-amber-900/40 dark:bg-amber-900/20 dark:text-amber-300">
+                        Não há substitutos elegíveis para a equipe deste plantão.
                       </div>
-                      <p className="text-sm font-black text-[#041329] dark:text-white">Nenhum médico disponível</p>
-                      <p className="text-xs font-semibold text-[#76849f] dark:text-slate-400 max-w-xs">Não há médicos disponíveis para troca neste plantão.</p>
-                    </div>
-                  ) : (
-                    <div className="space-y-3 max-h-64 overflow-y-auto pr-1">
-                      {availableDoctors.map((doc) => {
-                        const isSelected = selectedTarget?.id === doc.id;
-                        return (
-                          <button
-                            key={doc.id}
-                            type="button"
-                            onClick={() => setSelectedTarget(doc)}
-                            className={`w-full text-left flex items-center gap-4 p-4 rounded-2xl border transition-all ${
-                              isSelected
-                                ? 'border-[#00dce5]/50 bg-[#00dce5]/10 dark:bg-[#00dce5]/5'
-                                : 'border-transparent bg-[#f7f9fb] dark:bg-[#041329] hover:border-slate-200 dark:hover:border-white/10'
-                            }`}
-                          >
-                            <div className="w-10 h-10 rounded-xl bg-[#041329]/10 dark:bg-white/10 flex items-center justify-center flex-shrink-0">
-                              <User size={18} className="text-[#041329] dark:text-white" />
-                            </div>
-                            <span className="flex-1 text-sm font-black text-[#041329] dark:text-white truncate">
-                              {doc.fullName}
-                            </span>
-                            {isSelected && (
-                              <CheckCircle size={18} className="text-[#00dce5] flex-shrink-0" />
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </motion.div>
-              )}
-            </AnimatePresence>
-
-            {/* Step 3: Reason + Submit */}
-            <AnimatePresence>
-              {selectedSlot && selectedTarget && (
-                <motion.form
-                  initial={{ opacity: 0, y: 20 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -10 }}
-                  onSubmit={handleSubmit}
-                  className="bg-white dark:bg-[#0d1c32] rounded-[2rem] md:rounded-[2.5rem] p-6 md:p-10 shadow-[0_20px_40px_-15px_rgba(4,19,41,0.04)] dark:shadow-none border border-transparent dark:border-white/5 space-y-6"
-                >
-                  <div className="flex items-center gap-4">
-                    <div className="w-10 h-10 rounded-2xl bg-[#041329] dark:bg-white flex items-center justify-center">
-                      <span className="text-sm font-black text-white dark:text-[#041329]">3</span>
-                    </div>
-                    <div>
-                      <h2 className="text-base font-black text-[#041329] dark:text-white tracking-tight">Justificativa</h2>
-                      <p className="text-xs font-bold text-[#76849f] dark:text-slate-400 uppercase tracking-widest">Opcional</p>
-                    </div>
-                  </div>
-
-                  {/* Summary */}
-                  <div className="bg-[#f7f9fb] dark:bg-[#041329] rounded-2xl p-5 space-y-3 border border-transparent dark:border-white/5">
-                    <div className="flex items-center gap-3">
-                      <Calendar size={16} className="text-[#E9C349]" />
-                      <span className="text-xs font-black text-[#041329] dark:text-white uppercase tracking-wider">
-                        {formatSlotDate(selectedSlot.slotDate)} — {SHIFT_LABELS[selectedSlot.shift] ?? selectedSlot.shift}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-3">
-                      <User size={16} className="text-[#00dce5]" />
-                      <span className="text-xs font-black text-[#041329] dark:text-white uppercase tracking-wider">
-                        {selectedTarget.fullName}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="relative">
-                    <textarea
-                      value={reason}
-                      onChange={(e) => setReason(e.target.value)}
-                      placeholder="Motivo da troca (opcional)..."
-                      rows={3}
-                      maxLength={500}
-                      className="w-full px-5 py-4 bg-[#f7f9fb] dark:bg-[#041329] border border-transparent dark:border-white/5 rounded-2xl text-sm font-semibold text-[#041329] dark:text-white placeholder:text-[#76849f] dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 ring-[#E9C349]/50 transition-all resize-none"
-                    />
-                    <span className="absolute bottom-3 right-4 text-[11px] font-bold text-[#76849f] dark:text-slate-500 pointer-events-none">
-                      {reason.length}/500
-                    </span>
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={isSubmitting}
-                    className="w-full flex items-center justify-center gap-3 py-4 bg-[#041329] dark:bg-[#E9C349] text-white dark:text-[#041329] rounded-2xl text-sm font-black uppercase tracking-widest hover:opacity-90 disabled:opacity-50 transition-all shadow-[0_10px_30px_-10px_rgba(4,19,41,0.2)]"
-                  >
-                    {isSubmitting ? (
-                      <Loader size={18} className="animate-spin" />
-                    ) : (
-                      <Send size={18} />
                     )}
-                    {isSubmitting ? 'Enviando...' : 'Enviar Solicitação'}
-                  </button>
-                </motion.form>
-              )}
-            </AnimatePresence>
-          </div>
+                    {candidates.map((candidate) => (
+                      <CandidateCard
+                        key={candidate.doctorId}
+                        candidate={candidate}
+                        isSelected={selectedCandidate?.doctorId === candidate.doctorId}
+                        onSelect={() => setSelectedCandidate(candidate)}
+                      />
+                    ))}
+                  </div>
+                )}
 
-          {/* RIGHT COLUMN: History */}
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.1 }}
-            className="bg-white dark:bg-[#0d1c32] rounded-[2rem] md:rounded-[2.5rem] p-6 md:p-10 shadow-[0_20px_40px_-15px_rgba(4,19,41,0.04)] dark:shadow-none border border-transparent dark:border-white/5 self-start"
-          >
-            <div className="flex items-center justify-between mb-6 gap-3">
-              <div>
-                <h2 className="text-base font-black text-[#041329] dark:text-white tracking-tight">Minhas Solicitações</h2>
-                <p className="text-xs font-bold text-[#76849f] dark:text-slate-400 uppercase tracking-widest">Histórico de trocas</p>
-              </div>
-              <div className="flex items-center gap-2 flex-shrink-0">
-                {requests.length > 0 && (
-                  <span className="px-3 py-1 bg-[#E9C349]/20 text-[#E9C349] text-xs font-black rounded-full">
-                    {requests.length}
+                <label className="mt-5 block">
+                  <span className="text-xs font-black uppercase tracking-widest text-[#76849f]">
+                    Motivo
                   </span>
-                )}
-                {completedCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={handleClearCompleted}
-                    disabled={clearingAll}
-                    title={`Limpar ${completedCount} concluída${completedCount !== 1 ? 's' : ''}`}
-                    className="flex items-center gap-1.5 px-3 py-1.5 bg-[#ba1a1a]/5 hover:bg-[#ba1a1a]/15 border border-[#ba1a1a]/20 text-[#ba1a1a] rounded-xl text-[11px] font-black uppercase tracking-widest transition-all disabled:opacity-50"
-                  >
-                    {clearingAll ? (
-                      <Loader size={12} className="animate-spin" />
-                    ) : (
-                      <Trash2 size={12} />
-                    )}
-                    Limpar
-                  </button>
-                )}
-              </div>
-            </div>
+                  <textarea
+                    value={reason}
+                    onChange={(event) => setReason(event.target.value)}
+                    maxLength={500}
+                    rows={3}
+                    className="mt-2 w-full resize-none rounded-2xl border border-slate-200 bg-[#f7f9fb] px-4 py-3 text-sm font-semibold text-[#041329] outline-none transition focus:border-[#E9C349] dark:border-white/10 dark:bg-[#041329] dark:text-white"
+                    placeholder="Motivo da solicitação"
+                  />
+                </label>
 
-            {historyLoading ? (
-              <div className="flex items-center justify-center py-12 gap-3">
-                <Loader size={22} className="text-[#E9C349] animate-spin" />
-                <span className="text-xs font-black text-[#76849f] dark:text-slate-400 uppercase tracking-widest">Carregando...</span>
-              </div>
-            ) : historyError ? (
-              <div className="flex items-center gap-4 p-5 bg-[#ba1a1a]/5 border border-[#ba1a1a]/20 rounded-2xl">
-                <AlertCircle size={18} className="text-[#ba1a1a] flex-shrink-0" />
-                <div className="flex-1 min-w-0">
-                  <span className="text-sm font-semibold text-[#ba1a1a]">{historyError}</span>
-                </div>
                 <button
-                  type="button"
-                  onClick={loadHistory}
-                  className="flex-shrink-0 px-4 py-2 bg-[#ba1a1a] text-white rounded-xl text-xs font-black uppercase tracking-widest hover:opacity-90 transition-all"
+                  type="submit"
+                  disabled={
+                    !selectedCandidate?.doctorId ||
+                    !selectedCandidate.eligible ||
+                    !selectedCandidate.isAvailable ||
+                    isSubmitting
+                  }
+                  className="mt-5 flex w-full items-center justify-center gap-2 rounded-2xl bg-[#041329] px-5 py-3 text-xs font-black uppercase tracking-widest text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-[#E9C349] dark:text-[#041329]"
                 >
-                  Tentar novamente
+                  {isSubmitting ? <Loader size={16} className="animate-spin" /> : <Send size={16} />}
+                  Enviar solicitação
                 </button>
+              </section>
+            )}
+          </form>
+
+          <aside className="rounded-2xl bg-white p-5 shadow-sm dark:bg-[#0d1c32] md:p-6">
+            <h2 className="mb-4 text-base font-black text-[#041329] dark:text-white">
+              Minhas solicitações
+            </h2>
+            {isLoadingRequests ? (
+              <div className="space-y-3">
+                {[0, 1, 2].map((item) => (
+                  <div key={item} className="h-24 animate-pulse rounded-2xl bg-slate-100 dark:bg-white/10" />
+                ))}
               </div>
+            ) : requestsError ? (
+              <ErrorState message={requestsError} onRetry={loadRequests} />
             ) : requests.length === 0 ? (
-              <div className="flex flex-col items-center gap-4 py-12 text-center">
-                <div className="w-16 h-16 bg-[#f7f9fb] dark:bg-[#041329] rounded-2xl flex items-center justify-center">
-                  <ArrowLeftRight size={28} className="text-[#76849f]" />
-                </div>
-                <p className="text-sm font-black text-[#041329] dark:text-white">Nenhuma solicitação</p>
-                <p className="text-xs font-semibold text-[#76849f] dark:text-slate-400 max-w-xs">Você ainda não realizou nenhuma solicitação de troca de plantão.</p>
-              </div>
+              <EmptyState message="Você ainda não possui solicitações de troca." />
             ) : (
-              <div className="space-y-4">
-                {requests.map((req, idx) => (
-                  <motion.div
-                    key={req.id}
-                    initial={{ opacity: 0, y: 20 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: idx * 0.05 }}
-                    className="p-5 bg-[#f7f9fb] dark:bg-[#041329] rounded-2xl border border-transparent dark:border-white/5 space-y-3"
+              <div className="space-y-3">
+                {requests.map((request) => (
+                  <article
+                    key={request.id}
+                    className="rounded-2xl border border-slate-200 bg-[#f7f9fb] p-4 dark:border-white/10 dark:bg-[#041329]"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-black uppercase tracking-wider ${STATUS_STYLES[req.status]}`}>
-                        <StatusIcon status={req.status} />
-                        {STATUS_LABELS[req.status]}
-                      </span>
-                      <span className="text-[11px] font-bold text-[#76849f] dark:text-slate-400">
-                        {new Date(req.createdAt).toLocaleDateString('pt-BR')}
-                      </span>
-                    </div>
-
-                    <div className="space-y-1.5 text-xs text-[#76849f] dark:text-slate-400 font-semibold">
-                      <div className="flex items-center gap-2">
-                        <Calendar size={12} className="text-[#E9C349] flex-shrink-0" />
-                        <span>Plantão: <span className="font-black text-[#041329] dark:text-white">
-                          {req.slotDate
-                            ? `${new Date(req.slotDate + 'T12:00:00').toLocaleDateString('pt-BR')} · ${SHIFT_LABELS[req.slotShift ?? ''] ?? req.slotShift ?? '—'}`
-                            : `...${req.slotId.slice(-8)}`}
-                        </span></span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <User size={12} className="text-[#00dce5] flex-shrink-0" />
-                        <span>Médico alvo: <span className="font-black text-[#041329] dark:text-white">
-                          {req.targetName ?? `...${req.targetId.slice(-6)}`}
-                        </span></span>
-                      </div>
-                      {req.reason && (
-                        <p className="border-t border-[#e2e8f0] dark:border-white/5 pt-2 mt-2 leading-relaxed line-clamp-2">
-                          {req.reason}
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-black text-[#041329] dark:text-white">
+                          {formatRequestSlot(request)}
                         </p>
-                      )}
+                        <p className="mt-1 truncate text-xs font-semibold text-[#76849f]">
+                          {request.targetName ?? `Médico ...${request.targetId.slice(-6)}`}
+                        </p>
+                      </div>
+                      <span className="shrink-0 rounded-full bg-amber-100 px-2.5 py-1 text-[10px] font-black uppercase tracking-widest text-amber-700">
+                        {STATUS_LABELS[request.status]}
+                      </span>
                     </div>
-
-                    {PENDING_STATUSES.includes(req.status) ? (
+                    {request.reason && (
+                      <p className="mt-3 break-words text-xs font-semibold leading-relaxed text-[#44474d] line-clamp-3 dark:text-slate-300">
+                        {request.reason}
+                      </p>
+                    )}
+                    {isPendingStatus(request.status) && (
                       <button
                         type="button"
-                        onClick={() => handleWithdraw(req.id)}
-                        className="w-full flex items-center justify-center gap-2 py-2.5 mt-1 text-xs font-black uppercase tracking-widest text-[#ba1a1a] bg-[#ba1a1a]/5 hover:bg-[#ba1a1a]/10 border border-[#ba1a1a]/20 rounded-xl transition-all"
+                        onClick={() => handleCancel(request.id)}
+                        disabled={actionId === request.id}
+                        className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl border border-[#ba1a1a]/20 bg-[#ba1a1a]/5 px-4 py-2.5 text-xs font-black uppercase tracking-widest text-[#ba1a1a] transition hover:bg-[#ba1a1a]/10 disabled:opacity-50"
                       >
-                        <XCircle size={14} />
+                        {actionId === request.id ? (
+                          <Loader size={14} className="animate-spin" />
+                        ) : (
+                          <XCircle size={14} />
+                        )}
                         Cancelar
                       </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => handleDelete(req.id)}
-                        disabled={deletingId === req.id}
-                        title="Remover do histórico"
-                        className="flex items-center justify-center gap-1.5 self-end py-1.5 px-3 mt-1 text-[11px] font-black uppercase tracking-widest text-[#76849f] hover:text-[#ba1a1a] bg-transparent hover:bg-[#ba1a1a]/5 rounded-xl transition-all disabled:opacity-50"
-                      >
-                        {deletingId === req.id ? (
-                          <Loader size={12} className="animate-spin" />
-                        ) : (
-                          <Trash2 size={12} />
-                        )}
-                        Remover
-                      </button>
                     )}
-                  </motion.div>
+                  </article>
                 ))}
               </div>
             )}
-          </motion.div>
-
+          </aside>
         </div>
       </div>
     </DashboardLayout>
+  );
+}
+
+function ErrorState({ message, onRetry }: { message: string; onRetry: () => void }) {
+  return (
+    <div className="flex flex-col gap-3 rounded-2xl border border-[#ba1a1a]/20 bg-[#ba1a1a]/5 p-4 md:flex-row md:items-center">
+      <AlertCircle size={18} className="shrink-0 text-[#ba1a1a]" />
+      <p className="min-w-0 flex-1 break-words text-sm font-bold text-[#ba1a1a]">{message}</p>
+      <button
+        type="button"
+        onClick={onRetry}
+        className="rounded-xl bg-[#ba1a1a] px-4 py-2 text-xs font-black uppercase tracking-widest text-white"
+      >
+        Tentar novamente
+      </button>
+    </div>
+  );
+}
+
+function EmptyState({ message }: { message: string }) {
+  return (
+    <div className="flex flex-col items-center justify-center gap-3 rounded-2xl bg-[#f7f9fb] px-4 py-10 text-center dark:bg-[#041329]">
+      <ArrowLeftRight size={24} className="text-[#76849f]" />
+      <p className="max-w-sm text-sm font-black text-[#041329] dark:text-white">{message}</p>
+    </div>
   );
 }

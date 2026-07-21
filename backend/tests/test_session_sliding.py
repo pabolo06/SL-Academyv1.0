@@ -92,6 +92,26 @@ def test_create_session_sets_expires_at():
     assert expires_at > datetime.utcnow(), "expires_at must be in the future"
 
 
+def test_create_session_uses_official_cookie_security_attributes():
+    manager = _make_manager()
+    response = _fake_response()
+
+    manager.create_session(
+        response=response,
+        user_id="user-test",
+        email="test@test.com",
+        hospital_id="hosp-test",
+        role="doctor",
+    )
+
+    kwargs = response.set_cookie.call_args[1]
+    assert kwargs["key"] == "sl_academy_session"
+    assert kwargs["httponly"] is True
+    assert kwargs["secure"] is False
+    assert kwargs["samesite"] == "lax"
+    assert kwargs["path"] == "/"
+
+
 def test_create_session_stores_access_token_in_redis_not_cookie():
     """New encrypted cookies must not serialize the Supabase access token."""
     manager = _make_manager()

@@ -43,8 +43,7 @@ class AuditLogger:
             "ip_address": ip_address,
             "created_at": now,
         }
-        content = json.dumps(payload, sort_keys=True)
-        sig = hmac.new(self._secret, content.encode(), hashlib.sha256).hexdigest()
+        sig = self.sign_payload(payload)
 
         db = Database.get_client()
         db.table("audit_logs_immutable").insert(
@@ -54,6 +53,43 @@ class AuditLogger:
                 "user_agent": user_agent,
             }
         ).execute()
+
+    def sign_payload(self, payload: dict[str, Any]) -> str:
+        """Return the HMAC used by the immutable audit table.
+
+        Mutation RPCs receive the signature and insert the audit row in their
+        own transaction. Keeping signing here avoids duplicating the audit
+        payload format in route handlers.
+        """
+        content = json.dumps(payload, sort_keys=True)
+        return hmac.new(self._secret, content.encode(), hashlib.sha256).hexdigest()
+
+    def build_mutation_signature(
+        self,
+        event_type: str,
+        actor_id: str,
+        hospital_id: str,
+        resource_type: str,
+        resource_id: str,
+        old_value: Optional[Any],
+        new_value: Optional[Any],
+        ip_address: Optional[str],
+        created_at: str,
+    ) -> str:
+        """Build a signature for an audit row inserted by a mutation RPC."""
+        return self.sign_payload(
+            {
+                "event_type": event_type,
+                "actor_id": actor_id,
+                "hospital_id": hospital_id,
+                "resource_type": resource_type,
+                "resource_id": resource_id,
+                "old_value": old_value,
+                "new_value": new_value,
+                "ip_address": ip_address,
+                "created_at": created_at,
+            }
+        )
 
     def verify(self, log_id: str) -> bool:
         """Re-compute HMAC and compare against stored signature."""

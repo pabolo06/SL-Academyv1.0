@@ -1,4 +1,4 @@
-﻿"""
+"""
 SL Academy Platform - AI Routes
 Handles AI-powered recommendations
 """
@@ -371,8 +371,8 @@ async def get_task_status(
     Possible statuses:
     - PENDING:    Task is waiting in the queue
     - PROCESSING: Task is actively running
-    - SUCCESS:    Task completed â€” result in 'result' field
-    - FAILURE:    Task failed â€” error message in 'error' field
+    - SUCCESS:    Task completed — result in 'result' field
+    - FAILURE:    Task failed — error message in 'error' field
     - RETRY:      Task is being retried after transient error
     """
     from utils.celery_status import poll_task
@@ -382,5 +382,5 @@ async def get_task_status(
         owner_user_id=current_user["user_id"],
         owner_hospital_id=current_user["hospital_id"],
     )
-    logger.info(f"Task status polled: {task_id} â†’ {data['status']} (user: {current_user['email']})")
+    logger.info(f"Task status polled: {task_id} → {data['status']} (user: {current_user['email']})")
     return TaskStatusResponse(**data)

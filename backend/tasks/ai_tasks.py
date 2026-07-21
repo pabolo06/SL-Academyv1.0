@@ -226,7 +226,7 @@ def recommend_lessons_task(
         recommendation_items = []
         for rec in recommendations:
             lesson_data = next(
-                (item for item in available_lessons if item["id"] == rec["lesson_id"]),
+                (l for l in available_lessons if l["id"] == rec["lesson_id"]),
                 None,
             )
             if lesson_data:

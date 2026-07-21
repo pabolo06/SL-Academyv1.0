@@ -16,10 +16,9 @@ import os
 import sys
 from collections import Counter
 from datetime import datetime, timedelta, timezone
-from typing import Any, Optional
-from unittest.mock import MagicMock, call, patch
-
-import pytest
+from typing import Optional
+from unittest.mock import MagicMock, patch
+from uuid import NAMESPACE_URL, uuid5
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -36,7 +35,7 @@ with patch("core.database.Database") as _mock_database:
     _mock_database.get_client.return_value = MagicMock()
     _mock_database.get_anon_client.return_value = MagicMock()
 
-    from main import app  # noqa: E402  (needed to bootstrap models/services)
+    import main as _main  # noqa: E402,F401
 
 from api.routes.doubts import (  # noqa: E402
     SLA_BY_CRITICALITY,
@@ -46,11 +45,16 @@ from models.doubts import Criticality  # noqa: E402
 from models.manager import ManagerRiskLevel  # noqa: E402
 from services.educational_risk_service import EducationalRiskService  # noqa: E402
 
-HOSPITAL_ID = "hospital-risk-1"
-TEAM_ID = "team-risk-1"
-DOCTOR_ID = "doctor-risk-1"
-TRACK_ID = "track-risk-1"
-LESSON_ID = "lesson-risk-1"
+
+def _uuid(label: str) -> str:
+    return str(uuid5(NAMESPACE_URL, label))
+
+
+HOSPITAL_ID = _uuid("hospital-risk-1")
+TEAM_ID = _uuid("team-risk-1")
+DOCTOR_ID = _uuid("doctor-risk-1")
+TRACK_ID = _uuid("track-risk-1")
+LESSON_ID = _uuid("lesson-risk-1")
 
 
 # ── SLA calculation tests ─────────────────────────────────────────────────────
@@ -190,7 +194,7 @@ def _make_snapshot(
     doctors_by_id = {d["id"]: d for d in doctors}
     teams_by_id = {t["id"]: t for t in teams}
     tracks_by_id = {t["id"]: t for t in tracks}
-    lessons_by_id = {l["id"]: l for l in lessons}
+    lessons_by_id = {lesson["id"]: lesson for lesson in lessons}
 
     team_doctor_ids: dict = defaultdict(set)
     doctor_team_id: dict = {}
@@ -199,12 +203,14 @@ def _make_snapshot(
         doctor_team_id[a["doctor_id"]] = a["team_id"]
 
     lessons_by_track: dict = defaultdict(list)
-    for l in lessons:
-        lessons_by_track[l["track_id"]].append(l)
+    for lesson in lessons:
+        lessons_by_track[lesson["track_id"]].append(lesson)
 
     attempts_by_doctor: dict = defaultdict(list)
     attempts_by_track: dict = defaultdict(list)
-    latest_activity: dict = {}
+    latest_activity: dict = {
+        doctor["id"]: datetime.now(timezone.utc) for doctor in doctors
+    }
     for att in attempts:
         attempts_by_doctor[att["profile_id"]].append(att)
         track_id = att.get("track_id")
@@ -305,7 +311,7 @@ class TestRiskLevelClassification:
             assignments=[{"doctor_id": DOCTOR_ID, "team_id": TEAM_ID}],
             doubts=[
                 {
-                    "id": "doubt-1",
+                    "id": _uuid("doubt-1"),
                     "profile_id": DOCTOR_ID,
                     "status": "pending",
                     "criticality": "Critica",
@@ -323,7 +329,7 @@ class TestRiskLevelClassification:
         """Multiple signals push score >= 8 → HIGH."""
         critical_doubts = [
             {
-                "id": f"doubt-{i}",
+                "id": _uuid(f"doubt-{i}"),
                 "profile_id": DOCTOR_ID,
                 "status": "pending",
                 "criticality": "Critica",
@@ -436,7 +442,7 @@ class TestOverdueInterventionRiskFactor:
             assignments=[{"doctor_id": DOCTOR_ID, "team_id": TEAM_ID}],
             interventions=[
                 {
-                    "id": "iv-1",
+                    "id": _uuid("iv-1"),
                     "team_id": TEAM_ID,
                     "doctor_id": DOCTOR_ID,
                     "title": "Reforço de protocolo",
@@ -457,7 +463,7 @@ class TestOverdueInterventionRiskFactor:
             assignments=[{"doctor_id": DOCTOR_ID, "team_id": TEAM_ID}],
             interventions=[
                 {
-                    "id": "iv-2",
+                    "id": _uuid("iv-2"),
                     "team_id": TEAM_ID,
                     "doctor_id": DOCTOR_ID,
                     "title": "Concluída",
@@ -479,7 +485,7 @@ class TestOverdueInterventionRiskFactor:
             assignments=[{"doctor_id": DOCTOR_ID, "team_id": TEAM_ID}],
             interventions=[
                 {
-                    "id": "iv-3",
+                    "id": _uuid("iv-3"),
                     "team_id": TEAM_ID,
                     "doctor_id": DOCTOR_ID,
                     "title": "Futuro",
@@ -536,7 +542,7 @@ class TestNoNPlusOneQueries:
         db = _make_db(
             rows={
                 "hospital_teams": [
-                    {"id": f"team-{i}", "name": f"T{i}", "deleted_at": None}
+                    {"id": _uuid(f"team-{i}"), "name": f"T{i}", "deleted_at": None}
                     for i in range(5)
                 ],
                 "profiles": [],
@@ -638,7 +644,7 @@ class TestCriticalDoubtNullCriticalityTreatedAsMedia:
             assignments=[{"doctor_id": DOCTOR_ID, "team_id": TEAM_ID}],
             doubts=[
                 {
-                    "id": "doubt-null",
+                    "id": _uuid("doubt-null"),
                     "profile_id": DOCTOR_ID,
                     "status": "pending",
                     "criticality": None,  # null → Media
@@ -659,7 +665,7 @@ class TestCriticalDoubtNullCriticalityTreatedAsMedia:
             assignments=[{"doctor_id": DOCTOR_ID, "team_id": TEAM_ID}],
             doubts=[
                 {
-                    "id": "doubt-alta",
+                    "id": _uuid("doubt-alta"),
                     "profile_id": DOCTOR_ID,
                     "status": "pending",
                     "criticality": "Alta",

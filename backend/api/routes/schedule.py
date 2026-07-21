@@ -4,25 +4,35 @@ On-call doctor scheduling with Kanban board
 """
 
 import logging
-from datetime import date, datetime, timedelta
-from typing import List
+from datetime import date, datetime, time, timedelta
+from typing import List, Optional
+from urllib.parse import urlparse
 from uuid import UUID
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from supabase import Client
 
+from core.config import settings
 from core.database import get_db
 from models.schedule import (
-    ScheduleCreate,
-    SchedulePublish,
+    NextShiftResponse,
     ScheduleResponse,
     ScheduleSlotCreate,
     ScheduleSlotResponse,
+    ScheduleSlotTeamUpdate,
+    ScheduleSlotUpdate,
 )
+from services.team_service import INACTIVE_TEAM_OPERATION_MESSAGE
+from services.shift_swap_service import _SHIFT_HOURS
 from utils.session import get_current_user
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/schedule", tags=["schedule"])
+
+_SCHEDULE_WITH_SLOTS_SELECT = (
+    "*, " "schedule_slots(id, schedule_id, doctor_id, team_id, slot_date, shift, notes, created_at)"
+)
 
 
 # ── CREDENTIALING ENGINE ───────────────────────────────────────────────────────
@@ -77,8 +87,8 @@ def _validate_doctor_credentials(db: Client, doctor_id: str, track_id: str) -> N
             "Cannot validate credentialing.",
         )
 
-    lesson_ids = [l["id"] for l in lessons_resp.data]
-    lesson_titles = {l["id"]: l["title"] for l in lessons_resp.data}
+    lesson_ids = [lesson["id"] for lesson in lessons_resp.data]
+    lesson_titles = {lesson["id"]: lesson["title"] for lesson in lessons_resp.data}
 
     # 3. Fetch doctor's best POST-test score per lesson
     attempts_resp = (
@@ -133,6 +143,371 @@ def get_week_start(date_obj: date) -> date:
     return date_obj - timedelta(days=weekday)
 
 
+def _validate_mutation_source(request: Request) -> None:
+    """Reject browser writes from origins outside the configured CORS allowlist."""
+    source = request.headers.get("origin") or request.headers.get("referer")
+    if not source:
+        raise HTTPException(status_code=403, detail="Request origin is required")
+
+    parsed = urlparse(source)
+    source_origin = f"{parsed.scheme}://{parsed.netloc}" if parsed.scheme else source.rstrip("/")
+    if source_origin not in settings.cors_origins_list:
+        raise HTTPException(status_code=403, detail="Request origin is not allowed")
+
+
+def _normalize_slot_for_response(slot: dict) -> dict:
+    """Expose shift_type while keeping the database column name private."""
+    normalized = dict(slot)
+    normalized["shift_type"] = normalized.get("shift_type") or normalized.get("shift")
+    normalized.pop("shift", None)
+    normalized["is_unclassified"] = normalized.get("team_id") is None
+    return normalized
+
+
+_CANONICAL_SHIFT_ORDER = {"morning": 0, "afternoon": 1, "night": 2}
+_DEFAULT_HOSPITAL_TIMEZONE = "America/Sao_Paulo"
+
+
+def _get_hospital_timezone(db: Client, hospital_id: str) -> ZoneInfo:
+    """Load the hospital timezone, falling back safely for legacy records."""
+    response = (
+        db.table("hospitals")
+        .select("timezone")
+        .eq("id", hospital_id)
+        .is_("deleted_at", "null")
+        .limit(1)
+        .execute()
+    )
+    rows = response.data or []
+    timezone_name = (
+        rows[0].get("timezone") or _DEFAULT_HOSPITAL_TIMEZONE
+        if rows
+        else _DEFAULT_HOSPITAL_TIMEZONE
+    )
+
+    try:
+        return ZoneInfo(timezone_name)
+    except ZoneInfoNotFoundError:
+        logger.warning(
+            "Invalid hospital timezone; using fallback",
+            extra={"hospital_id": hospital_id},
+        )
+        return ZoneInfo(_DEFAULT_HOSPITAL_TIMEZONE)
+
+
+def _is_shift_eligible(slot: dict, now_local: datetime) -> bool:
+    """Exclude dates and configured start times that have already begun."""
+    slot_date = date.fromisoformat(str(slot["slot_date"]).split("T", 1)[0])
+    if slot_date > now_local.date():
+        return True
+    if slot_date < now_local.date():
+        return False
+
+    shift = str(slot.get("shift") or "")
+    configured_hours = _SHIFT_HOURS.get(shift)
+    if configured_hours is None or shift not in _CANONICAL_SHIFT_ORDER:
+        return True
+
+    start_at = datetime.combine(
+        slot_date,
+        time(hour=configured_hours[0]),
+        tzinfo=now_local.tzinfo,
+    )
+    return now_local < start_at
+
+
+def _next_shift_sort_key(slot: dict) -> tuple:
+    slot_date = date.fromisoformat(str(slot["slot_date"]).split("T", 1)[0])
+    shift = str(slot.get("shift") or "")
+    return (
+        slot_date,
+        _CANONICAL_SHIFT_ORDER.get(shift, len(_CANONICAL_SHIFT_ORDER)),
+        shift,
+        str(slot.get("id") or ""),
+    )
+
+
+def _get_next_shift_slot(db: Client, current_user: dict) -> Optional[dict]:
+    hospital_id = current_user["hospital_id"]
+    timezone_info = _get_hospital_timezone(db=db, hospital_id=hospital_id)
+    now_local = datetime.now(timezone_info)
+
+    response = (
+        db.table("schedule_slots")
+        .select("id, slot_date, shift, team_id, schedules!inner(hospital_id, status)")
+        .eq("doctor_id", current_user["user_id"])
+        .eq("schedules.hospital_id", hospital_id)
+        .eq("schedules.status", "published")
+        .gte("slot_date", now_local.date().isoformat())
+        .execute()
+    )
+    candidate_slots = [
+        slot for slot in (response.data or []) if _is_shift_eligible(slot, now_local)
+    ]
+    if not candidate_slots:
+        return None
+
+    slot = min(candidate_slots, key=_next_shift_sort_key)
+    team_id = slot.get("team_id")
+    team = None
+    sector = None
+    if team_id:
+        team_response = (
+            db.table("hospital_teams")
+            .select("id, name, sector_id")
+            .eq("id", str(team_id))
+            .eq("hospital_id", hospital_id)
+            .is_("deleted_at", "null")
+            .limit(1)
+            .execute()
+        )
+        team_rows = team_response.data or []
+        if team_rows:
+            team = {"id": team_rows[0]["id"], "name": team_rows[0].get("name")}
+            sector_id = team_rows[0].get("sector_id")
+            if sector_id:
+                sector_response = (
+                    db.table("hospital_sectors")
+                    .select("id, name")
+                    .eq("id", str(sector_id))
+                    .eq("hospital_id", hospital_id)
+                    .is_("deleted_at", "null")
+                    .limit(1)
+                    .execute()
+                )
+                sector_rows = sector_response.data or []
+                if sector_rows:
+                    sector = {"id": sector_rows[0]["id"], "name": sector_rows[0].get("name")}
+
+    return {
+        "id": slot["id"],
+        "slot_date": slot["slot_date"],
+        "shift": slot.get("shift") or "",
+        "team": team or {"id": None, "name": None},
+        "sector": sector or {"id": None, "name": None},
+    }
+
+
+def _validate_active_team(db: Client, team_id: UUID, hospital_id: str) -> dict:
+    team_response = (
+        db.table("hospital_teams")
+        .select("id, name, sector_id, is_active")
+        .eq("id", str(team_id))
+        .eq("hospital_id", hospital_id)
+        .is_("deleted_at", "null")
+        .limit(1)
+        .execute()
+    )
+    team_rows = team_response.data or []
+    if not team_rows:
+        raise HTTPException(status_code=404, detail="Team not found")
+    if not team_rows[0].get("is_active"):
+        raise HTTPException(status_code=400, detail=INACTIVE_TEAM_OPERATION_MESSAGE)
+    return team_rows[0]
+
+
+def _get_sector_map(db: Client, sector_ids: list[str]) -> dict[str, dict]:
+    if not sector_ids:
+        return {}
+    response = (
+        db.table("hospital_sectors")
+        .select("id, name")
+        .in_("id", sector_ids)
+        .is_("deleted_at", "null")
+        .execute()
+    )
+    return {row["id"]: row for row in (response.data or [])}
+
+
+def _enrich_slots(db: Client, slots: list[dict]) -> list[dict]:
+    if not slots:
+        return []
+
+    doctor_ids = sorted({slot["doctor_id"] for slot in slots if slot.get("doctor_id")})
+    doctor_map: dict[str, str] = {}
+    if doctor_ids:
+        doctors_response = (
+            db.table("profiles").select("id, full_name").in_("id", doctor_ids).execute()
+        )
+        doctor_map = {doc["id"]: doc.get("full_name", "") for doc in (doctors_response.data or [])}
+
+    team_ids = sorted({slot["team_id"] for slot in slots if slot.get("team_id")})
+    team_map: dict[str, dict] = {}
+    sector_map: dict[str, dict] = {}
+    if team_ids:
+        teams_response = (
+            db.table("hospital_teams")
+            .select("id, name, sector_id")
+            .in_("id", team_ids)
+            .is_("deleted_at", "null")
+            .execute()
+        )
+        teams = teams_response.data or []
+        team_map = {team["id"]: team for team in teams}
+        sector_ids = sorted({team["sector_id"] for team in teams if team.get("sector_id")})
+        sector_map = _get_sector_map(db, sector_ids)
+
+    enriched = []
+    for slot in slots:
+        item = _normalize_slot_for_response(slot)
+        item["doctor_email"] = doctor_map.get(slot.get("doctor_id"), "")
+        team = team_map.get(slot.get("team_id"))
+        if team:
+            item["team_name"] = team.get("name")
+            item["sector_id"] = team.get("sector_id")
+            sector = sector_map.get(team.get("sector_id"))
+            item["sector_name"] = sector.get("name") if sector else None
+        else:
+            item["team_name"] = None
+            item["sector_id"] = None
+            item["sector_name"] = None
+        enriched.append(item)
+    return enriched
+
+
+def _get_schedule_or_404(db: Client, schedule_id: UUID, hospital_id: str) -> dict:
+    response = (
+        db.table("schedules")
+        .select("id, hospital_id, required_track_id")
+        .eq("id", str(schedule_id))
+        .limit(1)
+        .execute()
+    )
+    rows = response.data or []
+    if not rows:
+        raise HTTPException(status_code=404, detail="Schedule not found")
+    if rows[0]["hospital_id"] != hospital_id:
+        raise HTTPException(status_code=403, detail="Access denied")
+    return rows[0]
+
+
+def _get_slot_with_schedule_or_404(db: Client, slot_id: UUID, hospital_id: str) -> dict:
+    slot_response = (
+        db.table("schedule_slots")
+        .select("id, schedule_id, doctor_id, team_id, slot_date, shift, notes, created_at")
+        .eq("id", str(slot_id))
+        .limit(1)
+        .execute()
+    )
+    slot_rows = slot_response.data or []
+    if not slot_rows:
+        raise HTTPException(status_code=404, detail="Schedule slot not found")
+    slot = slot_rows[0]
+    schedule = _get_schedule_or_404(db, UUID(str(slot["schedule_id"])), hospital_id)
+    slot["schedule"] = schedule
+    return slot
+
+
+def _get_or_create_schedule_for_date(db: Client, slot_date: date, current_user: dict) -> dict:
+    week_monday = get_week_start(slot_date)
+    response = (
+        db.table("schedules")
+        .select("id, hospital_id, required_track_id")
+        .eq("hospital_id", current_user["hospital_id"])
+        .eq("week_start", week_monday.isoformat())
+        .limit(1)
+        .execute()
+    )
+    rows = response.data or []
+    if rows:
+        return rows[0]
+
+    db.table("schedules").insert(
+        {
+            "hospital_id": current_user["hospital_id"],
+            "week_start": week_monday.isoformat(),
+            "created_by": current_user["user_id"],
+        }
+    ).execute()
+
+    fetch_response = (
+        db.table("schedules")
+        .select("id, hospital_id, required_track_id")
+        .eq("hospital_id", current_user["hospital_id"])
+        .eq("week_start", week_monday.isoformat())
+        .limit(1)
+        .execute()
+    )
+    created = fetch_response.data or []
+    if not created:
+        raise HTTPException(status_code=500, detail="Failed to create schedule")
+    return created[0]
+
+
+def _ensure_no_blocking_swap(db: Client, slot_id: UUID, hospital_id: str) -> None:
+    response = (
+        db.table("shift_swap_requests")
+        .select("id, status")
+        .eq("slot_id", str(slot_id))
+        .eq("hospital_id", hospital_id)
+        .in_("status", ["PENDING_PEER", "PENDING_MANAGER", "APPROVED_MANUAL", "APPROVED_AUTO"])
+        .limit(1)
+        .execute()
+    )
+    if response.data:
+        raise HTTPException(
+            status_code=409,
+            detail="Slot has a pending or approved shift swap request and cannot be reclassified",
+        )
+
+
+def _create_schedule_slot(
+    db: Client,
+    schedule_id: UUID,
+    slot: ScheduleSlotCreate,
+    hospital_id: str,
+) -> dict:
+    try:
+        insert_response = (
+            db.table("schedule_slots")
+            .insert(
+                {
+                    "schedule_id": str(schedule_id),
+                    "hospital_id": hospital_id,
+                    "doctor_id": str(slot.doctor_id),
+                    "team_id": str(slot.team_id),
+                    "slot_date": slot.slot_date.isoformat(),
+                    "shift": slot.shift_type,
+                    "notes": slot.notes,
+                }
+            )
+            .execute()
+        )
+
+        if not insert_response.data:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to create slot",
+            )
+
+        return _enrich_slots(db, insert_response.data)[0]
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        if "duplicate key" in str(e).lower():
+            # Idempotent: slot already exists, so return the existing record.
+            existing = (
+                db.table("schedule_slots")
+                .select("id, schedule_id, doctor_id, team_id, slot_date, shift, notes, created_at")
+                .eq("schedule_id", str(schedule_id))
+                .eq("doctor_id", str(slot.doctor_id))
+                .eq("slot_date", slot.slot_date.isoformat())
+                .eq("shift", slot.shift_type)
+                .limit(1)
+                .execute()
+            )
+
+            if existing.data:
+                return _enrich_slots(db, existing.data)[0]
+
+        logger.error(f"Error adding schedule slot: {str(e)}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to add slot",
+        )
+
+
 @router.get("/doctors")
 async def get_hospital_doctors(
     current_user: dict = Depends(get_current_user),
@@ -161,6 +536,8 @@ async def get_hospital_doctors(
 @router.get("", response_model=ScheduleResponse)
 async def get_schedule(
     week_start: str,  # YYYY-MM-DD
+    team_id: Optional[UUID] = Query(default=None),
+    sector_id: Optional[UUID] = Query(default=None),
     current_user: dict = Depends(get_current_user),
     db: Client = Depends(get_db),
 ):
@@ -172,13 +549,52 @@ async def get_schedule(
     try:
         week_date = datetime.strptime(week_start, "%Y-%m-%d").date()
         week_monday = get_week_start(week_date)
+        allowed_team_ids: Optional[set[str]] = None
+
+        if team_id:
+            team_response = (
+                db.table("hospital_teams")
+                .select("id")
+                .eq("id", str(team_id))
+                .eq("hospital_id", current_user["hospital_id"])
+                .is_("deleted_at", "null")
+                .limit(1)
+                .execute()
+            )
+            allowed_team_ids = {str(team_id)} if (team_response.data or []) else set()
+
+        if sector_id:
+            sector_response = (
+                db.table("hospital_sectors")
+                .select("id")
+                .eq("id", str(sector_id))
+                .eq("hospital_id", current_user["hospital_id"])
+                .is_("deleted_at", "null")
+                .limit(1)
+                .execute()
+            )
+            if not (sector_response.data or []):
+                allowed_team_ids = set()
+            else:
+                teams_response = (
+                    db.table("hospital_teams")
+                    .select("id")
+                    .eq("hospital_id", current_user["hospital_id"])
+                    .eq("sector_id", str(sector_id))
+                    .is_("deleted_at", "null")
+                    .execute()
+                )
+                sector_team_ids = {row["id"] for row in (teams_response.data or [])}
+                allowed_team_ids = (
+                    sector_team_ids
+                    if allowed_team_ids is None
+                    else allowed_team_ids.intersection(sector_team_ids)
+                )
 
         # Fetch existing schedule (list query — avoids single()/maybe_single() 406 edge cases)
         select_resp = (
             db.table("schedules")
-            .select(
-                "*, schedule_slots(id, schedule_id, doctor_id, slot_date, shift, notes, created_at)"
-            )
+            .select(_SCHEDULE_WITH_SLOTS_SELECT)
             .eq("hospital_id", current_user["hospital_id"])
             .eq("week_start", week_monday.isoformat())
             .limit(1)
@@ -202,9 +618,7 @@ async def get_schedule(
             # Fetch the newly created schedule (with slots relation)
             fetch_resp = (
                 db.table("schedules")
-                .select(
-                    "*, schedule_slots(id, schedule_id, doctor_id, slot_date, shift, notes, created_at)"
-                )
+                .select(_SCHEDULE_WITH_SLOTS_SELECT)
                 .eq("hospital_id", current_user["hospital_id"])
                 .eq("week_start", week_monday.isoformat())
                 .limit(1)
@@ -218,20 +632,18 @@ async def get_schedule(
 
         # Enrich slots with doctor names
         if schedule.get("schedule_slots"):
-            doctor_ids = [slot["doctor_id"] for slot in schedule["schedule_slots"]]
-            doctors_response = (
-                db.table("profiles").select("id, full_name").in_("id", doctor_ids).execute()
-            )
-            doctor_map = {doc["id"]: doc["full_name"] for doc in (doctors_response.data or [])}
-
-            for slot in schedule["schedule_slots"]:
-                slot["doctor_email"] = doctor_map.get(slot["doctor_id"], "")
+            slots = schedule["schedule_slots"]
+            if allowed_team_ids is not None:
+                slots = [slot for slot in slots if slot.get("team_id") in allowed_team_ids]
+            schedule["schedule_slots"] = _enrich_slots(db, slots)
 
         logger.info(
             f"Retrieved schedule for week {week_monday} in hospital {current_user['hospital_id']}"
         )
         return schedule
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error retrieving schedule: {str(e)}")
         raise HTTPException(
@@ -240,9 +652,43 @@ async def get_schedule(
         )
 
 
+@router.post("/slots", response_model=ScheduleSlotResponse)
+async def create_schedule_slot(
+    request: Request,
+    slot: ScheduleSlotCreate,
+    current_user: dict = Depends(get_current_user),
+    db: Client = Depends(get_db),
+):
+    """Create a manager-owned schedule slot for the week containing slot_date."""
+    _validate_mutation_source(request)
+
+    if current_user.get("role") != "manager":
+        raise HTTPException(status_code=403, detail="Only managers can schedule doctors")
+
+    schedule_data = _get_or_create_schedule_for_date(db, slot.slot_date, current_user)
+    schedule_id = UUID(str(schedule_data["id"]))
+    _validate_active_team(db, slot.team_id, current_user["hospital_id"])
+
+    required_track_id = schedule_data.get("required_track_id")
+    if required_track_id:
+        _validate_doctor_credentials(
+            db=db,
+            doctor_id=str(slot.doctor_id),
+            track_id=required_track_id,
+        )
+
+    slot_data = _create_schedule_slot(db, schedule_id, slot, current_user["hospital_id"])
+    logger.info(
+        f"Added doctor {slot.doctor_id} to schedule {schedule_id} "
+        f"for {slot.slot_date} ({slot.shift_type})"
+    )
+    return slot_data
+
+
 @router.post("/{schedule_id}/slots", response_model=ScheduleSlotResponse)
 async def add_schedule_slot(
     schedule_id: UUID,
+    request: Request,
     slot: ScheduleSlotCreate,
     current_user: dict = Depends(get_current_user),
     db: Client = Depends(get_db),
@@ -255,31 +701,22 @@ async def add_schedule_slot(
     - **slot_date**: Date of shift
     - **shift**: 'morning' | 'afternoon' | 'night'
     """
+    _validate_mutation_source(request)
+
     # Verify user is manager
     if current_user.get("role") != "manager":
         raise HTTPException(status_code=403, detail="Only managers can schedule doctors")
 
     # Verify schedule belongs to user's hospital and fetch credentialing config
-    schedule_response = (
-        db.table("schedules")
-        .select("hospital_id, required_track_id")
-        .eq("id", str(schedule_id))
-        .single()
-        .execute()
-    )
-
-    if not schedule_response.data:
-        raise HTTPException(status_code=404, detail="Schedule not found")
-
-    if schedule_response.data["hospital_id"] != current_user["hospital_id"]:
-        raise HTTPException(status_code=403, detail="Access denied")
+    schedule_data = _get_schedule_or_404(db, schedule_id, current_user["hospital_id"])
+    _validate_active_team(db, slot.team_id, current_user["hospital_id"])
 
     # ── CREDENTIALING CHECK ────────────────────────────────────────────────────
     # If the schedule requires a track certification, validate the doctor's
     # post-test scores before allowing the assignment.
     # The requirement lives on the schedule (whole week), not on individual slots:
     # e.g. "ICU week of 2026-04-07 requires UTI Protocol track @ 80%."
-    required_track_id = schedule_response.data.get("required_track_id")
+    required_track_id = schedule_data.get("required_track_id")
     if required_track_id:
         _validate_doctor_credentials(
             db=db,
@@ -288,73 +725,129 @@ async def add_schedule_slot(
         )
     # ──────────────────────────────────────────────────────────────────────────
 
-    # Helper to fetch doctor name once
-    def _get_doctor_name(doctor_id: str) -> str:
-        resp = db.table("profiles").select("full_name").eq("id", doctor_id).single().execute()
-        return resp.data.get("full_name", "") if resp.data else ""
+    slot_data = _create_schedule_slot(db, schedule_id, slot, current_user["hospital_id"])
+    logger.info(
+        f"Added doctor {slot.doctor_id} to schedule {schedule_id} "
+        f"for {slot.slot_date} ({slot.shift_type})"
+    )
+    return slot_data
+
+
+@router.put("/slots/{slot_id}", response_model=ScheduleSlotResponse)
+async def update_schedule_slot(
+    slot_id: UUID,
+    request: Request,
+    slot: ScheduleSlotUpdate,
+    current_user: dict = Depends(get_current_user),
+    db: Client = Depends(get_db),
+):
+    """Update a manager-owned schedule slot."""
+    _validate_mutation_source(request)
+
+    if current_user.get("role") != "manager":
+        raise HTTPException(status_code=403, detail="Only managers can modify schedules")
+
+    existing_slot = _get_slot_with_schedule_or_404(db, slot_id, current_user["hospital_id"])
+    _validate_active_team(db, slot.team_id, current_user["hospital_id"])
+
+    required_track_id = existing_slot["schedule"].get("required_track_id")
+    if required_track_id:
+        _validate_doctor_credentials(
+            db=db,
+            doctor_id=str(slot.doctor_id),
+            track_id=required_track_id,
+        )
 
     try:
-        insert_response = (
+        update_response = (
             db.table("schedule_slots")
-            .insert(
+            .update(
                 {
-                    "schedule_id": str(schedule_id),
                     "doctor_id": str(slot.doctor_id),
+                    "team_id": str(slot.team_id),
                     "slot_date": slot.slot_date.isoformat(),
-                    "shift": slot.shift,
+                    "shift": slot.shift_type,
                     "notes": slot.notes,
                 }
             )
+            .eq("id", str(slot_id))
             .execute()
         )
-
-        if not insert_response.data:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Failed to create slot",
-            )
-
-        slot_data = insert_response.data[0]
-        slot_data["doctor_email"] = _get_doctor_name(str(slot.doctor_id))
-        logger.info(
-            f"Added doctor {slot.doctor_id} to schedule {schedule_id} for {slot.slot_date} ({slot.shift})"
-        )
-        return slot_data
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        if "duplicate key" in str(e).lower():
-            # Idempotent: slot already exists — return the existing record
-            existing = (
+        rows = update_response.data or []
+        if not rows:
+            fetch_response = (
                 db.table("schedule_slots")
-                .select("id, schedule_id, doctor_id, slot_date, shift, notes, created_at")
-                .eq("schedule_id", str(schedule_id))
-                .eq("doctor_id", str(slot.doctor_id))
-                .eq("slot_date", slot.slot_date.isoformat())
-                .eq("shift", slot.shift)
+                .select("id, schedule_id, doctor_id, team_id, slot_date, shift, notes, created_at")
+                .eq("id", str(slot_id))
                 .limit(1)
                 .execute()
             )
-
-            if existing.data:
-                slot_data = existing.data[0]
-                slot_data["doctor_email"] = _get_doctor_name(str(slot.doctor_id))
-                logger.info(
-                    f"Slot already existed — returned existing for {slot.doctor_id} on {slot.slot_date} ({slot.shift})"
-                )
-                return slot_data
-
-        logger.error(f"Error adding schedule slot: {str(e)}")
+            rows = fetch_response.data or []
+        if not rows:
+            raise HTTPException(status_code=404, detail="Schedule slot not found after update")
+        return _enrich_slots(db, rows)[0]
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error updating schedule slot {slot_id}: {str(e)}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to add slot",
+            detail="Failed to update slot",
+        )
+
+
+@router.patch("/slots/{slot_id}/team", response_model=ScheduleSlotResponse)
+async def classify_schedule_slot_team(
+    slot_id: UUID,
+    request: Request,
+    body: ScheduleSlotTeamUpdate,
+    current_user: dict = Depends(get_current_user),
+    db: Client = Depends(get_db),
+):
+    """Classify a legacy slot or correct its operational team."""
+    _validate_mutation_source(request)
+
+    if current_user.get("role") != "manager":
+        raise HTTPException(status_code=403, detail="Only managers can modify schedules")
+
+    _get_slot_with_schedule_or_404(db, slot_id, current_user["hospital_id"])
+    _ensure_no_blocking_swap(db, slot_id, current_user["hospital_id"])
+    _validate_active_team(db, body.team_id, current_user["hospital_id"])
+
+    try:
+        update_response = (
+            db.table("schedule_slots")
+            .update({"team_id": str(body.team_id)})
+            .eq("id", str(slot_id))
+            .execute()
+        )
+        rows = update_response.data or []
+        if not rows:
+            fetch_response = (
+                db.table("schedule_slots")
+                .select("id, schedule_id, doctor_id, team_id, slot_date, shift, notes, created_at")
+                .eq("id", str(slot_id))
+                .limit(1)
+                .execute()
+            )
+            rows = fetch_response.data or []
+        if not rows:
+            raise HTTPException(status_code=404, detail="Schedule slot not found after update")
+        return _enrich_slots(db, rows)[0]
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error classifying schedule slot {slot_id}: {str(e)}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to classify slot",
         )
 
 
 @router.delete("/slots/{slot_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def remove_schedule_slot(
     slot_id: UUID,
+    request: Request,
     current_user: dict = Depends(get_current_user),
     db: Client = Depends(get_db),
 ):
@@ -363,6 +856,8 @@ async def remove_schedule_slot(
 
     - **slot_id**: Slot UUID to delete
     """
+    _validate_mutation_source(request)
+
     # Verify user is manager
     if current_user.get("role") != "manager":
         raise HTTPException(status_code=403, detail="Only managers can modify schedules")
@@ -401,6 +896,7 @@ async def remove_schedule_slot(
 @router.patch("/{schedule_id}/publish", response_model=ScheduleResponse)
 async def publish_schedule(
     schedule_id: UUID,
+    request: Request,
     current_user: dict = Depends(get_current_user),
     db: Client = Depends(get_db),
 ):
@@ -409,6 +905,8 @@ async def publish_schedule(
 
     - **schedule_id**: Schedule UUID
     """
+    _validate_mutation_source(request)
+
     # Verify user is manager — read role safely from session (never from request body)
     if current_user.get("role") != "manager":
         raise HTTPException(status_code=403, detail="Only managers can publish schedules")
@@ -438,9 +936,7 @@ async def publish_schedule(
         # Fetch updated schedule with slots (UPDATE + nested select not supported together)
         fetch_resp = (
             db.table("schedules")
-            .select(
-                "*, schedule_slots(id, schedule_id, doctor_id, slot_date, shift, notes, created_at)"
-            )
+            .select(_SCHEDULE_WITH_SLOTS_SELECT)
             .eq("id", str(schedule_id))
             .limit(1)
             .execute()
@@ -454,14 +950,7 @@ async def publish_schedule(
 
         # Enrich slots with doctor names
         if schedule.get("schedule_slots"):
-            doctor_ids = [slot["doctor_id"] for slot in schedule["schedule_slots"]]
-            doctors_response = (
-                db.table("profiles").select("id, full_name").in_("id", doctor_ids).execute()
-            )
-            doctor_map = {doc["id"]: doc["full_name"] for doc in (doctors_response.data or [])}
-
-            for slot in schedule["schedule_slots"]:
-                slot["doctor_email"] = doctor_map.get(slot["doctor_id"], "")
+            schedule["schedule_slots"] = _enrich_slots(db, schedule["schedule_slots"])
 
         logger.info(f"Published schedule {schedule_id} by manager {current_user['user_id']}")
         return schedule
@@ -479,6 +968,7 @@ async def publish_schedule(
 @router.patch("/{schedule_id}/required-track")
 async def set_required_track(
     schedule_id: UUID,
+    request: Request,
     body: dict,
     current_user: dict = Depends(get_current_user),
     db: Client = Depends(get_db),
@@ -491,6 +981,8 @@ async def set_required_track(
     Once set, any doctor added to a slot in this schedule will be validated
     against that track's required_score via the Credentialing Engine.
     """
+    _validate_mutation_source(request)
+
     if current_user.get("role") != "manager":
         raise HTTPException(status_code=403, detail="Only managers can configure credentialing")
 
@@ -571,16 +1063,7 @@ async def get_my_shifts(
 
         if response.data:
             # Enrich with doctor name
-            profile_resp = (
-                db.table("profiles")
-                .select("full_name")
-                .eq("id", current_user["user_id"])
-                .single()
-                .execute()
-            )
-            doctor_name = profile_resp.data.get("full_name", "") if profile_resp.data else ""
-            for slot in response.data:
-                slot["doctor_email"] = doctor_name
+            response.data = _enrich_slots(db, response.data)
 
             logger.info(
                 f"Retrieved {len(response.data)} shifts for doctor {current_user['user_id']}"
@@ -594,4 +1077,28 @@ async def get_my_shifts(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to retrieve shifts",
+        )
+
+
+@router.get("/my-next-shift", response_model=NextShiftResponse)
+async def get_my_next_shift(
+    current_user: dict = Depends(get_current_user),
+    db: Client = Depends(get_db),
+):
+    """Return the next eligible published shift for the authenticated doctor."""
+    if current_user.get("role") != "doctor":
+        raise HTTPException(status_code=403, detail="Only doctors can view their next shift")
+
+    try:
+        return {"slot": _get_next_shift_slot(db=db, current_user=current_user)}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error(
+            "Error retrieving doctor's next shift",
+            extra={"error_type": type(exc).__name__},
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to retrieve next shift",
         )

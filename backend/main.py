@@ -150,7 +150,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins_list,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization", "Cookie", "Idempotency-Key"],
     max_age=3600,
 )
@@ -183,6 +183,7 @@ from api.routes import (
     health,
     indicators,
     lessons,
+    mandatory_campaigns,
     manager,
     monitoring,
     occupational,
@@ -190,6 +191,7 @@ from api.routes import (
     rostering,
     schedule,
     shift_swap,
+    teams,
     test_attempts,
     tracks,
     upload,
@@ -203,11 +205,22 @@ app.include_router(lessons.router, prefix="/api/lessons", tags=["Lessons"])
 app.include_router(questions.router, prefix="/api", tags=["Questions"])
 app.include_router(test_attempts.router, prefix="/api/test-attempts", tags=["Test Attempts"])
 app.include_router(doubts.router, prefix="/api/doubts", tags=["Doubts"])
+app.include_router(teams.router, prefix="/api/teams", tags=["Teams"])
 app.include_router(indicators.router, prefix="/api/indicators", tags=["Indicators"])
 app.include_router(ai.router, tags=["AI"])
 app.include_router(upload.router, prefix="/api/upload", tags=["Upload"])
 app.include_router(admin.router, prefix="/api/admin", tags=["Admin"])
 app.include_router(manager.router, prefix="/api/manager", tags=["Manager"])
+app.include_router(
+    mandatory_campaigns.router,
+    prefix="/api/manager/mandatory-campaigns",
+    tags=["Mandatory Campaigns"],
+)
+app.include_router(
+    mandatory_campaigns.doctor_router,
+    prefix="/api/mandatory-campaigns",
+    tags=["Mandatory Campaigns"],
+)
 app.include_router(youtube.router, prefix="/api", tags=["YouTube"])
 app.include_router(schedule.router, tags=["Schedule"])
 app.include_router(monitoring.router)  # prefix="/api/monitoring" already set in router

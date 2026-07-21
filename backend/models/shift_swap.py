@@ -5,10 +5,10 @@ Pydantic models for shift swap request/response.
 
 from datetime import datetime
 from enum import Enum
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Literal, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class ShiftSwapStatus(str, Enum):
@@ -28,7 +28,9 @@ class DoctorInfo(BaseModel):
 class ShiftSwapRequestCreate(BaseModel):
     slot_id: UUID
     target_id: UUID
-    reason: Optional[str] = None
+    reason: Optional[str] = Field(default=None, max_length=500)
+
+    model_config = ConfigDict(extra="forbid")
 
 
 class SwapConstraintWarning(BaseModel):
@@ -49,22 +51,50 @@ class ShiftSwapRequestResponse(BaseModel):
     target_id: UUID
     slot_id: UUID
     reason: Optional[str]
-    status: ShiftSwapStatus
-    reviewed_by: Optional[UUID]
-    reviewed_at: Optional[datetime]
-    auto_approved_reason: Optional[Dict[str, Any]]
+    status: Literal["pending", "approved", "rejected", "cancelled"]
+    reviewed_by: Optional[UUID] = None
+    reviewed_at: Optional[datetime] = None
+    auto_approved_reason: Optional[Dict[str, Any]] = None
     created_at: datetime
     requester_name: Optional[str] = None
     target_name: Optional[str] = None
     slot_date: Optional[str] = None
     slot_shift: Optional[str] = None
+    shift_type: Optional[str] = None
+    team_id: Optional[UUID] = None
+    team_name: Optional[str] = None
+    sector_id: Optional[UUID] = None
+    sector_name: Optional[str] = None
+    is_unclassified: bool = False
+    new_doctor_id: Optional[UUID] = None
 
     model_config = ConfigDict(from_attributes=True)
 
 
-class ShiftSwapApprove(BaseModel):
-    pass
-
-
 class ShiftSwapReject(BaseModel):
-    reason: str
+    reason: Optional[str] = Field(default=None, max_length=500)
+    decision_reason: Optional[str] = Field(default=None, max_length=500)
+
+    model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="after")
+    def require_decision_reason(self) -> "ShiftSwapReject":
+        if not self.reason and not self.decision_reason:
+            raise ValueError("Rejection reason is required")
+        if not self.reason:
+            self.reason = self.decision_reason
+        return self
+
+
+class ShiftSwapApprove(BaseModel):
+    decision_reason: Optional[str] = Field(default=None, max_length=500)
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class SwapCandidate(BaseModel):
+    doctor_id: UUID
+    doctor_name: str
+    eligible: bool
+    is_available: bool
+    blocked_reason: Optional[str] = None

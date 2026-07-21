@@ -25,8 +25,17 @@ class ManagerCockpitService:
         self.risk_service = EducationalRiskService(db=db)
         self.db = self.risk_service.db
 
-    def get_cockpit(self, hospital_id: str, filters: ManagerCockpitFilters) -> dict:
-        return self.risk_service.get_cockpit(hospital_id=hospital_id, filters=filters)
+    def get_cockpit(
+        self,
+        hospital_id: str,
+        filters: ManagerCockpitFilters,
+        cursor: Optional[str] = None,
+    ) -> dict:
+        return self.risk_service.get_cockpit(
+            hospital_id=hospital_id,
+            filters=filters,
+            cursor=cursor,
+        )
 
     def get_track_indicators(
         self,
@@ -67,7 +76,9 @@ class ManagerCockpitService:
                 if attempt.get("type") == "post" and float(attempt.get("score") or 0) >= 70
             }
             denominator = len(team_doctor_ids) * len(lesson_ids)
-            completion_rate = round((len(completed_pairs) / denominator) * 100, 2) if denominator else 0.0
+            completion_rate = (
+                round((len(completed_pairs) / denominator) * 100, 2) if denominator else 0.0
+            )
 
             delayed_doctors = []
             risk_doctors = []

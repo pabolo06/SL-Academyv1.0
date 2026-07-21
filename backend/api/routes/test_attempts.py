@@ -4,6 +4,7 @@ Handles test submission and scoring
 """
 
 import logging
+from datetime import datetime
 from typing import List
 from uuid import UUID
 
@@ -70,6 +71,7 @@ def submit_test_attempt(
                         "type": attempt.type.value,
                         "score": 100.0,
                         "answers": {},
+                        "completed_at": datetime.utcnow().isoformat(),
                     }
                 )
                 .execute()
@@ -116,6 +118,7 @@ def submit_test_attempt(
                     "type": attempt.type.value,
                     "score": test_score.score,
                     "answers": answers_dict,
+                    "completed_at": datetime.utcnow().isoformat(),
                 }
             )
             .execute()

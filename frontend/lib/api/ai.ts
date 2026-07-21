@@ -1,4 +1,4 @@
-﻿import {
+import {
   RecommendationRequest,
   RecommendationResponse,
   AssistantRequest,

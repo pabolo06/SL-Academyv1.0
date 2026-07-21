@@ -15,6 +15,7 @@ interface ManagerAiActionsProps {
   suggestionRequest?: ManagerAIInterventionSuggestionRequest | null;
   summaryRequest?: ManagerAIPatternSummaryRequest | null;
   onSuggestionReady?: (result: ManagerAIInterventionSuggestionResult) => void;
+  disabled?: boolean;
 }
 
 function getErrorMessage(error: unknown): string {
@@ -33,6 +34,7 @@ export function ManagerAiActions({
   suggestionRequest,
   summaryRequest,
   onSuggestionReady,
+  disabled = false,
 }: ManagerAiActionsProps) {
   const [suggestionTaskId, setSuggestionTaskId] = useState<string | null>(null);
   const [summaryTaskId, setSummaryTaskId] = useState<string | null>(null);
@@ -94,7 +96,8 @@ export function ManagerAiActions({
           <button
             type="button"
             onClick={() => void requestSuggestion()}
-            disabled={isSuggestionBusy}
+            disabled={disabled || isSuggestionBusy}
+            title={disabled ? 'Indisponível enquanto houver dados parciais' : undefined}
             className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-black uppercase tracking-widest text-white hover:bg-indigo-700 disabled:opacity-50 dark:bg-[#E9C349] dark:text-[#041329]"
           >
             {isSuggestionBusy ? <Loader2 size={14} className="animate-spin" /> : <Wand2 size={14} />}
@@ -105,7 +108,8 @@ export function ManagerAiActions({
           <button
             type="button"
             onClick={() => void requestSummary()}
-            disabled={isSummaryBusy}
+            disabled={disabled || isSummaryBusy}
+            title={disabled ? 'Indisponível enquanto houver dados parciais' : undefined}
             className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-4 py-2 text-xs font-black uppercase tracking-widest text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-white/10 dark:text-white dark:hover:bg-white/5"
           >
             {isSummaryBusy ? <Loader2 size={14} className="animate-spin" /> : <FileText size={14} />}
