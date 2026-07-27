@@ -31,7 +31,7 @@ openai==1.57.0
 groq>=0.11.0
 
 # Web scraping — Scrapling Watcher (Phase 4)
-scrapling==0.2.9
+scrapling==0.4.12
 
 # Validation & Sanitization
 # bleach removed (unused)
