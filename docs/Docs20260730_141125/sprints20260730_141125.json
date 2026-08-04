@@ -1,0 +1,872 @@
+{
+  "project": {
+    "id": "1a4b2fc882fcdaea34b326aed518ea34",
+    "name": "oslo-lgpd-security-hardening",
+    "description": "Conduzir auditoria e plano de remediação de LGPD e segurança para o Oslo/SL Academy. Escopo obrigatório: (1) mapear dados pessoais, dados sensíveis e papéis controlador/operador; (2) revisar RLS, autenticação, sessões, storage, RPCs, segredos, logs, auditoria, dependências e fronteiras multi-tenant; (3) corrigir com prioridade crítica o armazenamento e possível exposição client-side do auth_token de integrações FHIR; (4) auditar fluxos de IA e impedir envio não controlado de PII/dados clínicos a fornecedores externos; (5) corrigir consentimento genérico sem versionamento e revisar política de privacidade, termos, DPO, direitos do titular, retenção e exclusão; (6) inventariar fornecedores, contratos de operador e transferências internacionais; (7) criar processo de incidentes compatível com LGPD/ANPD. Burnout está fora de serviço e não deve ser reativado nem tratado como processamento ativo, porém deve receber requisitos de segurança e privacidade antes de futura reativação. Preservar regras existentes: dados clínicos individuais e identificadores de paciente continuam fora do MVP; IA somente para gestor/admin, nunca para médicos durante simulação ou decisão clínica. Não alterar infraestrutura/produção sem aprovação explícita. Produzir findings verificáveis, SPEC de correção e sprints com testes de regressão.",
+    "path": "C:\\Users\\pablo\\OneDrive\\Documentos\\Oslo",
+    "stack": [],
+    "config": {
+      "max_rounds_per_sprint": 3,
+      "use_playwright": false,
+      "evaluator_agent_id": "harness-evaluator",
+      "planner_agent_id": "harness-planner"
+    }
+  },
+  "sprints": [
+    {
+      "id": "sprint-001",
+      "index": 0,
+      "name": "Fundação de persistência de segurança",
+      "description": "Criar as estruturas de banco necessárias para revogação durável de sessões e para a saga idempotente de exclusão de contas, preservando a migration baseline e sem aplicar mudanças em produção.",
+      "coder_agent_id": "postgres-pro",
+      "stack": [
+        "PostgreSQL",
+        "Supabase",
+        "SQL",
+        "RLS"
+      ],
+      "features": [
+        {
+          "id": "feat-001",
+          "name": "Schema de revogação de sessões",
+          "description": "Criar uma migration versionada que complemente session_revocations com identificadores de sessão e token, timestamps, índices e políticas RLS compatíveis com registros legados.",
+          "acceptance_criteria": [
+            "A migration preserva supabase/migrations/032_session_revocations.sql e adiciona session_id, jti e created_at com os defaults definidos na SPEC.",
+            "Não existe FK direta de session_revocations.user_id para auth.users, e os registros legados continuam interpretados como revogações globais.",
+            "A inspeção do schema confirma exatamente um índice para cada tupla (user_id, revoked_at desc), (user_id, session_id) e (user_id, jti), sem definições duplicadas.",
+            "A migration contém somente DDL e policies para esta tabela, não executa INSERT de revogações artificiais e as policies não expõem tokens, cookies, senhas ou outros dados sensíveis."
+          ]
+        },
+        {
+          "id": "feat-002",
+          "name": "Controle de operações de exclusão",
+          "description": "Criar a tabela account_deletion_operations para acompanhar exclusões idempotentes, preservar tombstones e permitir reconciliação sem acesso de usuários finais.",
+          "acceptance_criteria": [
+            "A tabela contém id, user_id, status, created_at, updated_at e last_error_code com tipos, defaults e valores permitidos definidos na SPEC.",
+            "Existe no máximo uma operação não concluída por user_id, com índice ou restrição equivalente verificável.",
+            "Não existe FK para auth.users e a tabela mantém o tombstone após a remoção da conta.",
+            "Policies negam acesso a usuários finais e restringem alterações a backend ou rotina de reconciliação autorizada."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "supabase/migrations/032_session_revocations.sql",
+          "supabase/migrations/"
+        ],
+        "key_interfaces": [
+          "session_revocations",
+          "account_deletion_operations"
+        ],
+        "architecture_notes": "Use a próxima migration versionada do repositório, preservando a baseline aplicada. Não altere tabelas de negócio fora do escopo, não crie seed de credenciais e não aplique a migration em produção."
+      },
+      "dependencies": [],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    },
+    {
+      "id": "sprint-002",
+      "index": 1,
+      "name": "Núcleo de sessão, JWT e rate limiting",
+      "description": "Implementar a validação estrita de JWT, o modelo server-side de sessão com revogação fail-closed e o rate limiting de login sem fallback permissivo.",
+      "coder_agent_id": "backend-developer",
+      "stack": [
+        "Python 3.11",
+        "FastAPI",
+        "JWT",
+        "Redis",
+        "Supabase"
+      ],
+      "features": [
+        {
+          "id": "feat-003",
+          "name": "Gerenciamento de sessão e revogação",
+          "description": "Atualizar o gerenciamento central de sessões para criar session_id aleatório, manter tokens somente no armazenamento server-side, consultar revogações por sessão ou por tempo global e distinguir invalidez de indisponibilidade.",
+          "acceptance_criteria": [
+            "Cada login bem-sucedido gera session_id único e associa user_id, hospital_id, role, jti quando disponível, created_at e expires_at sem colocar tokens brutos no cookie.",
+            "Sessão ausente, expirada ou revogada resulta em estado de autenticação inválido; falha de banco ou Redis durante a consulta resulta em erro de indisponibilidade, nunca em sessão válida.",
+            "Registros globais e registros legados são aplicados pela regra temporal definida na SPEC, e logout não revoga outras sessões do mesmo usuário.",
+            "Consultas e operações possuem timeout explícito, não usam except silencioso e emitem a métrica de falha de revogação."
+          ]
+        },
+        {
+          "id": "feat-004",
+          "name": "Validação estrita de JWT",
+          "description": "Corrigir a autenticação local para exigir algoritmo, issuer, audience e claims temporais obrigatórios, mantendo fallback remoto somente nas condições permitidas para ambientes não produtivos.",
+          "acceptance_criteria": [
+            "A validação exige HS256, issuer configurado, audience authenticated e os claims exp, iat, sub, aud e iss.",
+            "Tokens sem audience, exp, iat ou sub, com issuer diferente, assinatura inválida ou algoritmo diferente são rejeitados com códigos de erro estáveis.",
+            "Audience em lista só é aceita quando contém authenticated; iat e nbf mais de 60 segundos no futuro são rejeitados como claims inválidos.",
+            "Em produção, ausência de SUPABASE_JWT_SECRET, SUPABASE_JWT_ISSUER ou SUPABASE_JWT_AUDIENCE impede a inicialização, e falha de validação local não cai para validação remota.",
+            "O arquivo .env.example contém todas as variáveis da seção 5.3 da SPEC, incluindo JWT_CLOCK_SKEW_SECONDS, ALLOW_REMOTE_JWT_FALLBACK e os contratos de CSRF, rate limit, Redis/Celery e IA, sem valores secretos reais."
+          ]
+        },
+        {
+          "id": "feat-005",
+          "name": "Rate limiting de login fail-closed",
+          "description": "Ajustar o limite de login para usar Redis como fonte compartilhada e negar a tentativa quando o cliente estiver ausente ou qualquer operação falhar.",
+          "acceptance_criteria": [
+            "Com Redis operacional, cinco tentativas por IP dentro de quinze minutos são permitidas e a sexta retorna 429 com Retry-After.",
+            "Com Redis indisponível ou com exceção de operação, o login retorna 503 com Retry-After e nenhuma sessão é criada.",
+            "Não existe contador local por processo nem fallback que retorne allowed=true durante falha do Redis.",
+            "Logs e métricas não contêm senha, token, email, exceção bruta ou outro dado sensível."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "SPEC_PROGRESS.md",
+          "backend/utils/session.py",
+          "backend/middleware/auth.py",
+          "backend/utils/rate_limiter.py",
+          "backend/core/config.py",
+          "supabase/migrations/032_session_revocations.sql",
+          "supabase/migrations/"
+        ],
+        "key_interfaces": [
+          "SessionManager.get_session",
+          "SessionManager.destroy_session",
+          "check_login_rate_limit",
+          "require_role",
+          "SUPABASE_JWT_SECRET",
+          "SUPABASE_JWT_ISSUER",
+          "SUPABASE_JWT_AUDIENCE"
+        ],
+        "architecture_notes": "Consultar a migration criada na Sprint 1 antes de definir as consultas. A fonte durável de revogação é o banco; Redis armazena tokens e controles derivados de session_id/jti. Preserve os contratos de erro e o isolamento por hospital_id."
+      },
+      "dependencies": [
+        "sprint-001"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-003",
+      "index": 2,
+      "name": "CSRF, origem e contratos de erro",
+      "description": "Disponibilizar a infraestrutura completa de CSRF para cookies, validar origem das mutações e padronizar respostas de erro e métricas dos controles de segurança.",
+      "coder_agent_id": "backend-developer",
+      "stack": [
+        "Python 3.11",
+        "FastAPI",
+        "CSRF",
+        "CORS",
+        "Redis"
+      ],
+      "features": [
+        {
+          "id": "feat-006",
+          "name": "Armazenamento e rotação CSRF",
+          "description": "Implementar geração, associação, rotação e validação de tokens CSRF por sessão, incluindo a tolerância temporária para o token anterior.",
+          "acceptance_criteria": [
+            "O token CSRF é criptograficamente aleatório, não é o cookie de sessão nem um JWT, e seu hash fica associado a session_id/jti.",
+            "A validação aceita o token atual e o imediatamente anterior somente dentro de 30 segundos e para a mesma sessão.",
+            "Token ausente, inválido ou expirado retorna 403 com CSRF_REJECTED ou CSRF_TOKEN_EXPIRED, sem alterar dados.",
+            "Cookies CSRF usam HttpOnly, Path=/, Secure em produção e SameSite coerente com o cookie de sessão."
+          ]
+        },
+        {
+          "id": "feat-007",
+          "name": "Endpoints e proteção de mutações",
+          "description": "Emitir ou renovar CSRF no login, me e refresh, criar o endpoint de consulta do token e aplicar a validação de origem e header às mutações autenticadas por cookie.",
+          "acceptance_criteria": [
+            "GET /api/auth/csrf-token retorna o token da sessão autenticada, usa credenciais de cookie, CORS restrito e não altera dados.",
+            "Mutação autenticada exige Origin permitido ou Referer permitido quando Origin estiver ausente, além de X-CSRF-Token.",
+            "Origin ausente ou externo, header ausente e request cross-site sem JSON retornam 403 antes de qualquer mutação.",
+            "O mecanismo usa X-CSRF-Token como fonte única e não aceita token duplicado no body."
+          ]
+        },
+        {
+          "id": "feat-008",
+          "name": "Envelope de erros e observabilidade",
+          "description": "Normalizar erros de validação, autenticação, dependências e provedores em um contrato estável sem segredos, com métricas dos eventos de segurança.",
+          "acceptance_criteria": [
+            "Respostas de erro contêm detail.code estável e request_id, sem stack trace, token, cookie, senha, chave Redis ou exceção bruta.",
+            "Erros 400/422, 401, 403, 404, 409, 429 e 503 usam os códigos mínimos definidos na SPEC.",
+            "São emitidas métricas para csrf_rejected, jwt_claim_rejected, login_rate_limiter_unavailable e session_revocation_failure.",
+            "Indisponibilidade de banco, Redis ou storage nunca é convertida silenciosamente em sucesso ou autorização.",
+            "Uma matriz de contrato testa que falhas de banco, Redis ou storage em refresh, logout, purge e rotas administrativas retornam indisponibilidade controlada, sem success=true ou autorização; a idempotência de logout já revogado permanece a única exceção definida na SPEC.",
+            "As queries usadas por purge, IA e administração possuem asserções verificáveis de RLS ativo, filtro por hospital_id e ausência de hospital_id aceito do cliente.",
+            "Indisponibilidade da fonte de revogação ou do rate limiter emite a métrica correspondente e um alerta operacional identificável, sem registrar segredo, token, cookie, senha ou exceção bruta."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "SPEC_PROGRESS.md",
+          "backend/api/routes/auth.py",
+          "backend/api/routes/admin.py",
+          "backend/api/routes/ai.py",
+          "backend/api/routes/manager.py",
+          "backend/middleware/error_handler.py",
+          "backend/core/config.py",
+          ".env.example",
+          "backend/utils/session.py"
+        ],
+        "key_interfaces": [
+          "_validate_mutation_source",
+          "X-CSRF-Token",
+          "sl_academy_csrf",
+          "CORS_ORIGINS",
+          "CSRF_ALLOWED_ORIGINS",
+          "CSRF_PREVIOUS_TOKEN_GRACE_SECONDS",
+          "security_dependency_unavailable_alert"
+        ],
+        "architecture_notes": "Reutilize a validação de Origin/Referer existente e integre a proteção na camada de rotas ou dependências já adotada. O CORS não substitui CSRF. A Sprint 2 define os estados de sessão que devem ser preservados. A matriz transversal deve cobrir refresh, logout, purge, rotas administrativas e as queries tenant-specific de purge, IA e administração; indisponibilidade de revogação/rate limiter deve gerar métrica e alerta."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-004",
+      "index": 3,
+      "name": "Fluxos de autenticação e logout",
+      "description": "Integrar o núcleo de sessão, JWT, rate limiting e CSRF aos endpoints de login, refresh, sessão atual e logout, mantendo os contratos HTTP existentes.",
+      "coder_agent_id": "backend-developer",
+      "stack": [
+        "Python 3.11",
+        "FastAPI",
+        "Supabase Auth",
+        "Redis",
+        "CSRF"
+      ],
+      "features": [
+        {
+          "id": "feat-009",
+          "name": "Login, refresh e sessão atual",
+          "description": "Atualizar os fluxos de login, refresh e /me para criar, renovar e validar sessões server-side com todos os controles de segurança.",
+          "acceptance_criteria": [
+            "Os três aliases de login mantêm seus paths e retornam 200, 400, 401, 429 ou 503 conforme o contrato, sem emitir sessão utilizável quando Redis falhar.",
+            "POST /api/auth/refresh exige CSRF, rejeita sessão revogada ou indisponibilidade de revogação e não cria sessão utilizável em falha.",
+            "GET /api/auth/me só retorna identidade após assinatura, claims, expiração, sessão, revogação, hospital_id e papel serem validados.",
+            "Login, refresh e /me emitem ou renovam o cookie CSRF conforme a regra da SPEC."
+          ]
+        },
+        {
+          "id": "feat-010",
+          "name": "Logout server-side",
+          "description": "Atualizar o logout para revogar a sessão corrente, remover seus tokens no Redis, apagar cookies e tratar sessão já revogada de forma idempotente.",
+          "acceptance_criteria": [
+            "POST /api/auth/logout exige CSRF e insere revogação por session_id/jti antes de declarar sucesso.",
+            "Cópia do cookie da sessão não autoriza uma rota protegida após logout, enquanto outra sessão do mesmo usuário permanece válida.",
+            "Falha de persistência ou dependência retorna 503 e nunca success=true.",
+            "Sessão já revogada retorna 200 idempotente quando puder ser identificada; sessão ausente ou não identificável retorna 401 conforme o contrato."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "SPEC_PROGRESS.md",
+          "backend/api/routes/auth.py",
+          "backend/utils/session.py",
+          "backend/middleware/auth.py",
+          "backend/middleware/error_handler.py",
+          "supabase/migrations/032_session_revocations.sql",
+          "frontend/lib/auth.ts"
+        ],
+        "key_interfaces": [
+          "POST /api/auth/login",
+          "POST /api/auth/refresh",
+          "GET /api/auth/me",
+          "POST /api/auth/logout",
+          "SessionManager.get_session",
+          "SessionManager.destroy_session"
+        ],
+        "architecture_notes": "Use os contratos de erro e CSRF das Sprints 2 e 3. Não coloque access token ou refresh token no cookie como fallback. A resposta só pode limpar a sessão quando a revogação for confirmada."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-005",
+      "index": 4,
+      "name": "Exclusão de conta e mudança de papel",
+      "description": "Implementar a invalidação global de sessões na exclusão de conta e tornar a alteração de papel atomicamente dependente da revogação das sessões antigas.",
+      "coder_agent_id": "backend-developer",
+      "stack": [
+        "Python 3.11",
+        "FastAPI",
+        "Supabase Auth",
+        "PostgreSQL",
+        "Redis"
+      ],
+      "features": [
+        {
+          "id": "feat-011",
+          "name": "Saga idempotente de exclusão",
+          "description": "Atualizar DELETE /api/auth/me para usar account_deletion_operations, revogar globalmente antes das etapas destrutivas, remover tokens, executar limpeza existente, excluir Auth e concluir somente após confirmação integral.",
+          "acceptance_criteria": [
+            "A primeira etapa persistida é uma revogação global account_deleted; falha nessa etapa impede qualquer sucesso parcial.",
+            "Repetições reutilizam a operação não concluída do mesmo user_id e não criam uma segunda saga concorrente.",
+            "Falhas posteriores deixam a operação em status failed ou pending/processing, com last_error_code estável e sem exceção bruta ou dado sensível; retry ou reconciliação deve poder retomá-la.",
+            "A conta só retorna 200 após status completed; em 409, 500 ou 503 o cookie atual não é tratado como exclusão concluída, o status não pode ser completed e a operação permanece recuperável."
+          ]
+        },
+        {
+          "id": "feat-012",
+          "name": "Atualização de papel com revogação",
+          "description": "Corrigir PATCH /api/admin/users/{user_id} para validar tenant e papel atual no servidor e confirmar a alteração somente junto com a revogação global das sessões do alvo.",
+          "acceptance_criteria": [
+            "O alvo sempre é validado no mesmo hospital_id do gestor e o endpoint não confia no role armazenado no cookie.",
+            "Ao mudar role, a revogação global é confirmada antes da resposta de sucesso; falha de revogação impede a mudança ou desfaz a alteração.",
+            "Todas as sessões antigas do alvo, inclusive a sessão corrente quando aplicável, deixam de autorizar ações privilegiadas.",
+            "full_name, role e is_focal_point são opcionais, null é rejeitado, payload sem alterações retorna erro e somente 200 atualiza o resultado local."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "SPEC_PROGRESS.md",
+          "backend/api/routes/auth.py",
+          "backend/api/routes/admin.py",
+          "backend/utils/session.py",
+          "backend/middleware/auth.py",
+          "supabase/migrations/",
+          "backend/tasks/"
+        ],
+        "key_interfaces": [
+          "DELETE /api/auth/me",
+          "PATCH /api/admin/users/{user_id}",
+          "account_deletion_operations",
+          "SessionManager.revoke_user_sessions",
+          "profiles.role",
+          "profiles.hospital_id"
+        ],
+        "architecture_notes": "A tabela de operações foi criada na Sprint 1 e a revogação centralizada nas Sprints 2 e 4. Preserve idempotência, tombstones sem FK e isolamento por hospital_id. Não anunciar sucesso antes da confirmação server-side."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003",
+        "sprint-004"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-006",
+      "index": 5,
+      "name": "Purge destrutivo protegido",
+      "description": "Aplicar proteção CSRF, autorização de manager, validação de confirmação e contratos de resposta aos dois aliases do purge destrutivo.",
+      "coder_agent_id": "backend-developer",
+      "stack": [
+        "Python 3.11",
+        "FastAPI",
+        "Supabase",
+        "CSRF",
+        "RLS"
+      ],
+      "features": [
+        {
+          "id": "feat-013",
+          "name": "Proteção dos aliases de purge",
+          "description": "Atualizar /api/admin/purge e /api/admin/purge-deleted para compartilharem exatamente a mesma autenticação, autorização, validação de origem e CSRF.",
+          "acceptance_criteria": [
+            "Ambos os aliases exigem sessão válida, papel manager, hospital_id válido, Origin ou Referer permitido e X-CSRF-Token válido.",
+            "Request cross-site, body sem JSON, token ausente, origem ausente ou origem externa retorna 403 antes de qualquer mutação.",
+            "Usuário doctor recebe 403 e nenhuma tabela é alterada; RLS e filtros tenant-specific permanecem ativos.",
+            "Os aliases produzem o mesmo comportamento para sucesso, erro, limite e indisponibilidade."
+          ]
+        },
+        {
+          "id": "feat-014",
+          "name": "Preview e execução permanente",
+          "description": "Preservar o fluxo dry_run e exigir confirmação explícita somente na execução destrutiva, retornando contagens por tabela no contrato definido.",
+          "acceptance_criteria": [
+            "dry_run=true aceita body vazio ou confirm:false, valida todos os controles e não remove registros.",
+            "dry_run=false exige body JSON contendo confirm:true; valores ausentes, falsos ou campos extras inválidos retornam erro de validação.",
+            "Resposta 200 contém dry_run, total_purged e purged_by_table com contagens inteiras.",
+            "O body contém somente confirm e nunca contém ou recebe token CSRF."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "SPEC_PROGRESS.md",
+          "backend/api/routes/admin.py",
+          "backend/api/routes/manager.py",
+          "backend/middleware/auth.py",
+          "backend/middleware/error_handler.py",
+          "backend/utils/session.py",
+          "backend/tasks/"
+        ],
+        "key_interfaces": [
+          "POST /api/admin/purge",
+          "POST /api/admin/purge-deleted",
+          "_validate_mutation_source",
+          "require_role('manager')",
+          "X-CSRF-Token"
+        ],
+        "architecture_notes": "A proteção CSRF e o envelope de erro vêm da Sprint 3; sessão e papel atualizado vêm das Sprints 2 e 4. Não duplicar a validação entre aliases de forma que um caminho fique menos protegido."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003",
+        "sprint-004"
+      ],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    },
+    {
+      "id": "sprint-007",
+      "index": 6,
+      "name": "Fila de IA sem bloqueio",
+      "description": "Remover I/O bloqueante das rotas de sugestão de intervenção, criar metadata idempotente antes do enqueue, aplicar timeouts e manter validação de tenant no status e na task.",
+      "coder_agent_id": "backend-developer",
+      "stack": [
+        "Python 3.11",
+        "FastAPI",
+        "Celery",
+        "Redis",
+        "Supabase"
+      ],
+      "features": [
+        {
+          "id": "feat-015",
+          "name": "Enfileiramento assíncrono e idempotente",
+          "description": "Atualizar a rota de sugestões, o serviço de IA e os adaptadores de fila para executar validações e enqueue sem bloquear o event loop e respeitar Idempotency-Key.",
+          "acceptance_criteria": [
+            "A rota retorna 202 com task_id e status queued sem executar chamadas síncronas diretamente no event loop.",
+            "Validação de referências usa timeout de 3 segundos e enqueue usa timeout de 5 segundos, retornando 408 ou 503 com código controlado quando necessário.",
+            "A mesma Idempotency-Key combinada com user_id/hospital_id e payload igual retorna o mesmo task_id; payload diferente retorna 409 IDEMPOTENCY_KEY_REUSED.",
+            "A indisponibilidade do registro de metadata impede publicar task fantasma e gera ai_queue_timeout quando aplicável."
+          ]
+        },
+        {
+          "id": "feat-016",
+          "name": "Task, status e reconciliação",
+          "description": "Atualizar a task Celery, consulta de status e reconciliação de operações CREATED para manter idempotência, segurança de tenant e estados canônicos.",
+          "acceptance_criteria": [
+            "A task é idempotente por operation_id e não processa team_id, doctor_id, track_id ou doubt_id de outro hospital.",
+            "GET /api/ai/task/{task_id} usa timeout de 2 segundos, valida proprietário e hospital_id e não executa polling bloqueante.",
+            "Estados PROCESSING e RETRY são mapeados para STARTED; os estados expostos são PENDING, STARTED, SUCCESS, FAILURE e REVOKED.",
+            "Se o broker aceitar a task e a atualização para QUEUED falhar, a operação permanece CREATED e a reconciliação pode reenfileirar ou associar o task_id sem duplicar processamento."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "SPEC_PROGRESS.md",
+          "backend/api/routes/ai.py",
+          "backend/services/manager_ai_service.py",
+          "backend/utils/celery_status.py",
+          "backend/tasks/ai_tasks.py",
+          "backend/middleware/auth.py",
+          "backend/middleware/error_handler.py"
+        ],
+        "key_interfaces": [
+          "POST /api/ai/manager/intervention-suggestions",
+          "GET /api/ai/task/{task_id}",
+          "ManagerAIInterventionSuggestionRequest",
+          "ManagerAIQueuedResponse",
+          "TaskStatusResponse",
+          "Idempotency-Key",
+          "operation_id"
+        ],
+        "architecture_notes": "Preserve rate limiting, CSRF, papel manager e filtros hospital_id das Sprints anteriores. Groq/OpenAI só podem ser usados dentro do serviço ou task existente. O registro de metadata é a fonte de verdade para proprietário e tenant."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003",
+        "sprint-004"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-008",
+      "index": 7,
+      "name": "Base frontend de sessão e CSRF",
+      "description": "Atualizar a camada de API e o fluxo de autenticação do Next.js para consumir os contratos backend, manter CSRF somente em memória e preservar a sessão em indisponibilidade.",
+      "coder_agent_id": "nextjs-developer",
+      "stack": [
+        "Next.js 14",
+        "React",
+        "TypeScript",
+        "SWR"
+      ],
+      "features": [
+        {
+          "id": "feat-017",
+          "name": "Wrapper de API e CSRF",
+          "description": "Implementar a obtenção em memória do token CSRF e integrar fetchApi para credenciais, Content-Type, header automático, normalização de detail.code e retry único após expiração.",
+          "acceptance_criteria": [
+            "Requisições usam credentials: include e mutações usam Content-Type application/json.",
+            "getCsrfToken chama GET /api/auth/csrf-token e não acessa document.cookie, localStorage, sessionStorage, estado global persistente ou logs.",
+            "POST, PATCH e DELETE autenticados enviam X-CSRF-Token automaticamente e, em CSRF_TOKEN_EXPIRED, renovam e repetem no máximo uma vez.",
+            "A camada só limpa sessão em 401 com AUTH_SESSION_INVALID ou AUTH_SESSION_REVOKED e preserva sessão em 503."
+          ]
+        },
+        {
+          "id": "feat-018",
+          "name": "Contexto de autenticação",
+          "description": "Integrar AuthContext, auth.ts e ProtectedRoute aos endpoints de /me, refresh e logout com estados corretos de indisponibilidade e revogação.",
+          "acceptance_criteria": [
+            "A hidratação usa GET /api/auth/me e não persiste access token ou refresh token no browser.",
+            "Refresh em 503 mantém o usuário autenticado e exibe indisponibilidade; apenas os 401 especificados encerram o estado local.",
+            "Logout limpa cache, estado e sl_session_presence somente após 200 ou 401 confirmado como sessão já inválida; em 503 oferece retry sem deslogar localmente.",
+            "Sessão revogada cancela polling ativo e redireciona para /login sem expor detalhes internos."
+          ]
+        },
+        {
+          "id": "feat-019",
+          "name": "Login e estados de erro",
+          "description": "Atualizar LoginForm para os modos doctor e manager e para o tratamento de credenciais inválidas, limite excedido e indisponibilidade.",
+          "acceptance_criteria": [
+            "LoginForm envia email e password para o endpoint correspondente ao mode doctor ou manager.",
+            "Os estados idle, submitting, invalid_credentials, rate_limited e service_unavailable são distinguíveis e o botão fica desabilitado durante envio.",
+            "401 não enumera usuários; 429 mostra indisponibilidade de limite sem expor infraestrutura e 503 permite nova tentativa.",
+            "Após sucesso, a navegação ocorre somente depois da sessão poder ser hidratada pelo backend."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "SPEC_PROGRESS.md",
+          "frontend/lib/api/client.ts",
+          "frontend/lib/fetch.ts",
+          "frontend/lib/auth.ts",
+          "frontend/lib/contexts/AuthContext.tsx",
+          "frontend/components/ProtectedRoute.tsx",
+          "frontend/app/login/LoginForm.tsx",
+          "frontend/components/Header.tsx"
+        ],
+        "key_interfaces": [
+          "fetchApi",
+          "getCsrfToken",
+          "ApiError",
+          "AuthProvider",
+          "useSession",
+          "useRefreshSession",
+          "useLogout",
+          "LoginForm"
+        ],
+        "architecture_notes": "Consumir os endpoints e códigos de erro estabilizados nas Sprints 3 e 4. O frontend não lê cookies HttpOnly e não decide fluxos por texto livre de detail. Preserve o design system existente."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003",
+        "sprint-004"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-009",
+      "index": 8,
+      "name": "Workflows frontend administrativos",
+      "description": "Criar os fluxos de exclusão de conta, alteração de papel e purge com confirmação, estados de erro, responsividade e integração ao wrapper seguro.",
+      "coder_agent_id": "nextjs-developer",
+      "stack": [
+        "Next.js 14",
+        "React",
+        "TypeScript",
+        "Tailwind CSS"
+      ],
+      "features": [
+        {
+          "id": "feat-020",
+          "name": "Exclusão de conta",
+          "description": "Criar DeleteAccountDialog e conectá-lo ao Header ou ao menu de configurações para aguardar a conclusão server-side da saga.",
+          "acceptance_criteria": [
+            "O componente exibe o label Excluir conta, exige confirmação conforme o padrão existente e usa DELETE /api/auth/me pelo wrapper.",
+            "Durante a requisição o dialog fica bloqueado; 409, 500 e 503 mantêm o dialog aberto e exibem Revogação não confirmada. Tente novamente.",
+            "Somente 200 redireciona após informar conclusão; não há sucesso otimista nem remoção prematura do estado local.",
+            "Testes de componente verificam que, abaixo de 768px, as ações usam o estado empilhado e o conteúdo permanece dentro do dialog; a partir de 768px, verificam o layout de ações em linha."
+          ]
+        },
+        {
+          "id": "feat-021",
+          "name": "Editor de papel",
+          "description": "Criar UserRoleEditor para PATCH administrativo, refletindo a lista apenas após confirmação backend e tratando revogação inconsistente.",
+          "acceptance_criteria": [
+            "O componente envia somente campos alterados e rejeita null antes da chamada.",
+            "A lista e o papel exibido só são atualizados após resposta 200 com status updated.",
+            "409 ou 500 exibem falha transacional e preservam o valor anterior; 401 dispara a revalidação de sessão quando aplicável.",
+            "Usuários doctor não visualizam controles administrativos e acesso direto à área administrativa é redirecionado para /dashboard."
+          ]
+        },
+        {
+          "id": "feat-022",
+          "name": "Purge e confirmação destrutiva",
+          "description": "Criar PurgeDeletedRecordsPanel e PurgeConfirmationDialog para preview e execução permanente nos dois aliases protegidos pelo backend.",
+          "acceptance_criteria": [
+            "O preview usa body vazio ou confirm:false e exibe Nenhum registro elegível para purge quando total_purged for zero.",
+            "A execução exige confirmação explícita confirm:true, usa label Executar purge e nunca usa o mesmo label do preview.",
+            "Loading desabilita ações; erros oferecem Tentar novamente e o token não aparece no body nem na interface.",
+            "Testes de componente verificam o breakpoint de 768px, a largura máxima de 480px do dialog e as contagens empilhadas no estado mobile."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "SPEC_PROGRESS.md",
+          "frontend/lib/api/client.ts",
+          "frontend/lib/fetch.ts",
+          "frontend/lib/auth.ts",
+          "frontend/lib/contexts/AuthContext.tsx",
+          "frontend/components/Header.tsx",
+          "frontend/app/manager/users/",
+          "frontend/components/Loading.tsx",
+          "frontend/components/ErrorBoundary.tsx"
+        ],
+        "key_interfaces": [
+          "DeleteAccountDialog",
+          "UserRoleEditor",
+          "PurgeDeletedRecordsPanel",
+          "PurgeConfirmationDialog",
+          "useDeleteAccount",
+          "useUpdateUser",
+          "usePurgeDeletedRecords",
+          "PurgeResponse"
+        ],
+        "architecture_notes": "Os quatro componentes novos devem consumir exclusivamente fetchApi da Sprint 8. Use os contratos das Sprints 5 e 6; não duplicar CSRF, não ler cookie e não declarar sucesso antes da resposta backend."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003",
+        "sprint-004",
+        "sprint-005",
+        "sprint-006",
+        "sprint-008"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-010",
+      "index": 9,
+      "name": "Frontend de sugestões de IA",
+      "description": "Integrar o fluxo de sugestão de intervenção ao frontend manager, incluindo idempotência, polling com backoff, timeout e estados de resultado.",
+      "coder_agent_id": "nextjs-developer",
+      "stack": [
+        "Next.js 14",
+        "React",
+        "TypeScript",
+        "Celery API"
+      ],
+      "features": [
+        {
+          "id": "feat-023",
+          "name": "Enfileiramento e status de IA",
+          "description": "Atualizar ManagerAiActions para usar os hooks existentes ou criados para enfileirar sugestões e consultar TaskStatusResponse sem bloquear a interface.",
+          "acceptance_criteria": [
+            "O formulário envia o payload existente, usa X-CSRF-Token pelo wrapper e preserva o Idempotency-Key quando fornecido.",
+            "Ao receber task_id, a UI exibe queued e inicia polling sem bloquear outros controles da página.",
+            "Polling usa intervalos de 1, 2, 4, 8 e 10 segundos, no máximo 30 consultas ou 2 minutos, e encerra em SUCCESS, FAILURE, REVOKED ou timeout.",
+            "404, 408, 429 e 503 exibem Não foi possível obter o status da sugestão e uma ação Tentar novamente quando repetível."
+          ]
+        },
+        {
+          "id": "feat-024",
+          "name": "Integração nas áreas manager",
+          "description": "Montar ManagerAiActions nos fluxos existentes de dashboard, cockpit, doctors, doubts e teams, respeitando papel, tenant e estados vazios.",
+          "acceptance_criteria": [
+            "Controles de IA aparecem somente para manager e não são disponibilizados para médicos.",
+            "Ao desmontar a tela, o polling é cancelado e nenhuma requisição posterior é iniciada.",
+            "Resultado sem conteúdo exibe Nenhum resultado disponível e timeout não continua requisitando o backend.",
+            "Testes de componente verificam loading disabled ou skeleton e os estados responsivos abaixo de 768px sem ocultar controles obrigatórios."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "SPEC_PROGRESS.md",
+          "frontend/components/manager/ManagerAiActions.tsx",
+          "frontend/lib/api/client.ts",
+          "frontend/lib/fetch.ts",
+          "frontend/app/manager/dashboard/",
+          "frontend/app/manager/cockpit/",
+          "frontend/app/manager/doctors/",
+          "frontend/app/manager/doubts/",
+          "frontend/app/manager/teams/"
+        ],
+        "key_interfaces": [
+          "ManagerAiActions",
+          "useInterventionSuggestion",
+          "useTaskStatus",
+          "ManagerAIInterventionSuggestionRequest",
+          "ManagerAIQueuedResponse",
+          "TaskStatusResponse"
+        ],
+        "architecture_notes": "O contrato backend é o da Sprint 7 e o wrapper seguro é o da Sprint 8. Não executar chamadas diretas de API em componentes quando houver helper existente. Preservar polling cancelável e validação de manager/hospital_id no backend."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003",
+        "sprint-004",
+        "sprint-007",
+        "sprint-008"
+      ],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    },
+    {
+      "id": "sprint-011",
+      "index": 10,
+      "name": "Testes de regressão backend",
+      "description": "Criar e executar a cobertura de regressão backend para os oito findings, incluindo autenticação, CSRF, purge, IA, isolamento tenant e observabilidade.",
+      "coder_agent_id": "qa-engineer",
+      "stack": [
+        "Python 3.11",
+        "pytest",
+        "FastAPI",
+        "Redis",
+        "Celery"
+      ],
+      "features": [
+        {
+          "id": "feat-025",
+          "name": "Regressão backend de autenticação",
+          "description": "Adicionar testes automatizados para JWT, sessão, revogação, rate limiting, logout, exclusão de conta e mudança de papel.",
+          "acceptance_criteria": [
+            "Existem testes para claims JWT válidos, audience, issuer, algoritmo, expiração, claims ausentes e clock skew.",
+            "Existem testes para revogação confirmada, falha de banco ou Redis, distinção entre 401 e 503 e logout de uma sessão sem invalidar outra.",
+            "Existem testes para rate limiting com Redis operacional, cliente ausente e exceção, incluindo Retry-After.",
+            "Existem testes para exclusão idempotente, remoção de tokens, falha de revogação e rollback da mudança de papel."
+          ]
+        },
+        {
+          "id": "feat-026",
+          "name": "Regressão CSRF, purge e IA",
+          "description": "Adicionar testes de contrato e concorrência para CSRF, os dois aliases de purge e a rota de sugestões de IA.",
+          "acceptance_criteria": [
+            "Ambos os aliases de purge são testados com body ausente, origem ausente, origem externa, token ausente, token expirado, preview e execução válida.",
+            "Existem testes confirmando que o token não aparece no body e que a proteção ocorre antes da mutação.",
+            "Existe teste de concorrência ou latência demonstrando que a rota de IA continua atendendo outra coroutine durante dependência bloqueada.",
+            "Existem testes para timeout de validação, enqueue e status, idempotency key, reconciliação e isolamento por hospital_id.",
+            "Existe uma asserção de revisão das queries de purge, IA e administração confirmando RLS ativo, filtro hospital_id e rejeição de tenant fornecido pelo cliente."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "SPEC_PROGRESS.md",
+          "backend/tests/",
+          "backend/api/routes/auth.py",
+          "backend/api/routes/admin.py",
+          "backend/api/routes/ai.py",
+          "backend/middleware/auth.py",
+          "backend/utils/session.py",
+          "backend/utils/rate_limiter.py",
+          "backend/utils/celery_status.py",
+          "backend/tasks/ai_tasks.py",
+          ".env.example"
+        ],
+        "key_interfaces": [
+          "AUTH_SESSION_REVOCATION_UNAVAILABLE",
+          "AUTH_SESSION_INVALID",
+          "AUTH_SESSION_REVOKED",
+          "CSRF_TOKEN_EXPIRED",
+          "RATE_LIMITER_UNAVAILABLE",
+          "AI_QUEUE_UNAVAILABLE",
+          "SessionManager",
+          "security_dependency_unavailable_alert"
+        ],
+        "architecture_notes": "Validar os critérios backend das Sprints 1 a 10 e contra SPEC_PROGRESS.md. O ambiente Python 3.11 e backend/.venv311 deve estar funcional antes do aceite; uma limitação não substitui a execução. Testes podem criar ou atualizar arquivos de teste, mas não devem aplicar migrations em produção, alterar infraestrutura ou relaxar controles para fazer o suite passar."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003",
+        "sprint-004",
+        "sprint-005",
+        "sprint-006",
+        "sprint-007",
+        "sprint-008",
+        "sprint-009",
+        "sprint-010"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-012",
+      "index": 11,
+      "name": "Contratos frontend e aceite final",
+      "description": "Validar os fluxos frontend, contratos de erro, estados de UI, responsividade e comandos de qualidade definidos pelo projeto após a conclusão das sprints backend.",
+      "coder_agent_id": "qa-engineer",
+      "stack": [
+        "TypeScript",
+        "Next.js",
+        "React",
+        "SWR"
+      ],
+      "features": [
+        {
+          "id": "feat-027",
+          "name": "Contratos frontend e qualidade",
+          "description": "Validar os fluxos frontend, códigos de erro, estados de UI e comandos de qualidade definidos pelo projeto.",
+          "acceptance_criteria": [
+            "Testes cobrem credentials include, header CSRF automático, retry único, preservação da sessão em 503 e limpeza somente em 401 autorizado.",
+            "Testes cobrem exclusão, alteração de papel, purge e polling de IA sem sucesso otimista, com estados de loading, erro, vazio e timeout.",
+            "Os testes verificam snake_case, status HTTP e detail.code compatíveis entre frontend e backend.",
+            "Backend executa pytest, black e flake8 conforme as instruções; frontend executa type check, lint e testes disponíveis.",
+            "O backend/.venv311 funcional e o Python 3.11 são pré-condições do aceite final; falha de ambiente bloqueia a aprovação e deve ser reportada com o comando que falhou, sem ser aceita apenas como limitação registrada.",
+            "Testes de componente usam asserções objetivas para breakpoints, loading, erro, vazio e timeout, sem depender de avaliação subjetiva de UX."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "SPEC_PROGRESS.md",
+          "frontend/lib/api/client.ts",
+          "frontend/lib/fetch.ts",
+          "frontend/lib/auth.ts",
+          "frontend/lib/contexts/AuthContext.tsx",
+          "frontend/components/account/DeleteAccountDialog.tsx",
+          "frontend/components/admin/UserRoleEditor.tsx",
+          "frontend/components/admin/PurgeDeletedRecordsPanel.tsx",
+          "frontend/components/admin/PurgeConfirmationDialog.tsx",
+          "frontend/components/manager/ManagerAiActions.tsx"
+        ],
+        "key_interfaces": [
+          "AUTH_SESSION_REVOCATION_UNAVAILABLE",
+          "AUTH_SESSION_INVALID",
+          "AUTH_SESSION_REVOKED",
+          "CSRF_TOKEN_EXPIRED",
+          "RATE_LIMITER_UNAVAILABLE",
+          "AI_QUEUE_UNAVAILABLE",
+          "fetchApi",
+          "getCsrfToken"
+        ],
+        "architecture_notes": "Validar os contratos frontend contra as Sprints 3 a 10. Executar os comandos de qualidade definidos em AGENTS.md e bloquear o aceite se backend/.venv311 ou Python 3.11 não estiver funcional. Não alterar produção nem relaxar controles para fazer o suite passar."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003",
+        "sprint-004",
+        "sprint-005",
+        "sprint-006",
+        "sprint-007",
+        "sprint-008",
+        "sprint-009",
+        "sprint-010",
+        "sprint-011"
+      ],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    }
+  ],
+  "metadata": {
+    "version": 1,
+    "created_at": "2026-07-30T19:07:34.881Z",
+    "total_sprints": 12,
+    "total_features": 27
+  }
+}

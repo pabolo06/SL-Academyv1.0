@@ -1,6 +1,6 @@
 """Contract tests for the mandatory campaign Pydantic models."""
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from uuid import UUID
 
 import pytest
@@ -39,15 +39,19 @@ def test_campaign_create_validates_uuid_and_forbids_client_tenant() -> None:
 
 
 def test_campaign_activation_requires_a_current_due_date_without_tenant_fields() -> None:
-    activation = MandatoryCampaignActivate.model_validate({"current_due_date": "2026-07-20"})
+    current_due_date = date.today().isoformat()
+    activation = MandatoryCampaignActivate.model_validate(
+        {"current_due_date": current_due_date}
+    )
 
-    assert activation.current_due_date.isoformat() == "2026-07-20"
+    assert activation.current_due_date.isoformat() == current_due_date
     assert "hospital_id" not in activation.model_dump()
 
     with pytest.raises(ValidationError):
         MandatoryCampaignActivate.model_validate(
-            {"current_due_date": "2026-07-20", "hospital_id": str(HOSPITAL_ID)}
+            {"current_due_date": current_due_date, "hospital_id": str(HOSPITAL_ID)}
         )
+
 
 def test_completion_method_requires_matching_test_attempt() -> None:
     with pytest.raises(ValidationError):

@@ -341,8 +341,9 @@ export default function SchedulePage() {
                     Escala operacional sem plantões
                   </p>
                   <p className="text-sm font-semibold text-[#D6E3FF]/55">
-                    Use o botão de novo plantão em cada dia e turno para montar a escala desta
-                    semana. Depois de revisar a cobertura, publique a escala operacional.
+                    No desktop, arraste os médicos para o dia e turno desejados. No celular, use o
+                    botão de novo plantão. Depois de revisar a cobertura, publique a escala
+                    operacional.
                   </p>
                 </div>
               </div>

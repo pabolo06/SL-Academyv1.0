@@ -14,7 +14,7 @@ import os
 import sys
 import time
 from datetime import datetime
-from unittest.mock import MagicMock, call, patch
+from unittest.mock import MagicMock, patch
 
 # ── Path setup (mirrors the pattern used in the other test modules) ────────────
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -30,14 +30,20 @@ for _k, _v in {
     "SUPABASE_SERVICE_KEY": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.svc",
     "SESSION_SECRET_KEY": "test-session-secret-key-at-least-32-chars-ok!",
     "SUPABASE_JWT_SECRET": "",  # empty → JWT_SECRET_RESOLVED = "" (safe)
+    "SUPABASE_JWT_ISSUER": "https://test-project-abc123.supabase.co/auth/v1",
+    "SUPABASE_JWT_AUDIENCE": "authenticated",
 }.items():
     os.environ.setdefault(_k, _v)
 
-import httpx
-import pytest
-import jwt as jose_jwt
+import httpx  # noqa: E402
+import jwt as jose_jwt  # noqa: E402
+import pytest  # noqa: E402
 
-from middleware.auth import _decode_jwt_local, _fetch_remote_user, _resolve_profile
+from middleware.auth import (  # noqa: E402
+    _decode_jwt_local,
+    _fetch_remote_user,
+    _resolve_profile,
+)
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Helpers shared across test classes
@@ -63,7 +69,9 @@ def _make_jwt(
     payload: dict = {
         "sub": "user-uuid-1234",
         "email": "user@test.com",
+        "iat": int(time.time()),
         "exp": int(time.time()) + exp_offset,
+        "iss": "https://test-project-abc123.supabase.co/auth/v1",
         **extra_claims,
     }
     if audience is not None:
@@ -79,6 +87,14 @@ def _make_jwt(
 class TestDecodeJwtLocal:
     """Tests for _decode_jwt_local(token, secret) -> Optional[dict]."""
 
+    def setup_method(self):
+        # Other test modules may import Settings before this module sets its
+        # environment variables. Keep this class deterministic in either order.
+        from core.config import settings
+
+        settings.supabase_jwt_issuer = "https://test-project-abc123.supabase.co/auth/v1"
+        settings.supabase_jwt_audience = "authenticated"
+
     # ── Happy paths ───────────────────────────────────────────────────────────
 
     def test_attempt1_success_authenticated_audience(self):
@@ -88,19 +104,17 @@ class TestDecodeJwtLocal:
         assert result is not None
         assert result["sub"] == "user-uuid-1234"
 
-    def test_attempt2_success_wrong_audience(self):
-        """Attempt 1 fails (wrong aud); attempt 2 succeeds (verify_aud=False)."""
+    def test_wrong_audience_is_rejected(self):
+        """Audience is part of the local JWT contract and cannot be bypassed."""
         token = _make_jwt(audience="custom-audience")
         result = _decode_jwt_local(token, _HS256_SECRET)
-        assert result is not None
-        assert result["sub"] == "user-uuid-1234"
+        assert result is None
 
-    def test_attempt2_success_no_audience_claim(self):
-        """Token without aud claim: attempt 1 fails, attempt 2 succeeds."""
+    def test_missing_audience_is_rejected(self):
+        """The required audience claim cannot be omitted."""
         token = _make_jwt(audience=None)
         result = _decode_jwt_local(token, _HS256_SECRET)
-        assert result is not None
-        assert result["sub"] == "user-uuid-1234"
+        assert result is None
 
     # ── Failure paths ─────────────────────────────────────────────────────────
 
@@ -122,6 +136,47 @@ class TestDecodeJwtLocal:
         token = _make_jwt(exp_offset=-3600)  # expired 1 hour ago
         result = _decode_jwt_local(token, _HS256_SECRET)
         assert result is None
+
+    def test_wrong_issuer_is_rejected(self):
+        token = _make_jwt(iss="https://attacker.example/auth/v1")
+
+        assert _decode_jwt_local(token, _HS256_SECRET) is None
+
+    def test_unsupported_algorithm_is_rejected(self):
+        token = jose_jwt.encode(
+            {
+                "sub": "user-uuid-1234",
+                "iat": int(time.time()),
+                "exp": int(time.time()) + 3600,
+                "aud": "authenticated",
+                "iss": "https://test-project-abc123.supabase.co/auth/v1",
+            },
+            _HS256_SECRET,
+            algorithm="HS384",
+        )
+
+        assert _decode_jwt_local(token, _HS256_SECRET) is None
+
+    def test_missing_required_claim_is_rejected(self):
+        payload = {
+            "sub": "user-uuid-1234",
+            "iat": int(time.time()),
+            "exp": int(time.time()) + 3600,
+            "aud": "authenticated",
+        }
+        token = jose_jwt.encode(payload, _HS256_SECRET, algorithm="HS256")
+
+        assert _decode_jwt_local(token, _HS256_SECRET) is None
+
+    def test_clock_skew_allows_small_expiration_drift(self):
+        token = _make_jwt(exp_offset=-30)
+
+        assert _decode_jwt_local(token, _HS256_SECRET) is not None
+
+    def test_clock_skew_rejects_future_issued_at_beyond_leeway(self):
+        token = _make_jwt(iat=int(time.time()) + 61)
+
+        assert _decode_jwt_local(token, _HS256_SECRET) is None
 
     def test_none_inputs_never_raises(self):
         """Passing None values must never propagate an exception."""
@@ -174,37 +229,40 @@ class TestDecodeJwtLocal:
         ]
         assert error_records, "Expected failure log with error_type field"
 
-    def test_uses_exactly_two_attempts(self):
-        """Verifies exactly 2 jose_jwt.decode calls are made when both fail."""
+    def test_uses_one_strict_decode_attempt(self):
+        """JWT validation must not retry with weaker verification options."""
         token = _make_jwt()
-        with patch("middleware.auth.jose_jwt") as mock_jwt:
-            mock_jwt.decode.side_effect = Exception("decode error")
+        with patch("middleware.auth.jose_jwt.decode") as decode:
+            decode.side_effect = Exception("decode error")
             result = _decode_jwt_local(token, _HS256_SECRET)
 
         assert result is None
-        assert mock_jwt.decode.call_count == 2
+        assert decode.call_count == 1
 
-    def test_attempt1_uses_audience_authenticated(self):
-        """Verifies first call uses audience='authenticated'."""
+    def test_decode_uses_required_claims_and_issuer(self):
+        """The strict decoder configures audience, issuer and required claims."""
         token = _make_jwt()
-        with patch("middleware.auth.jose_jwt") as mock_jwt:
-            mock_jwt.decode.side_effect = Exception("decode error")
+        with patch("middleware.auth.jose_jwt.decode") as decode:
+            decode.side_effect = Exception("decode error")
             _decode_jwt_local(token, _HS256_SECRET)
 
-        first_call_kwargs = mock_jwt.decode.call_args_list[0].kwargs
-        assert first_call_kwargs.get("audience") == "authenticated"
+        call_kwargs = decode.call_args.kwargs
+        assert call_kwargs["audience"] == "authenticated"
+        assert call_kwargs["issuer"] == "https://test-project-abc123.supabase.co/auth/v1"
+        assert call_kwargs["algorithms"] == ["HS256"]
+        assert call_kwargs["options"]["require"] == ["exp", "iat", "sub", "aud", "iss"]
 
-    def test_attempt2_uses_verify_aud_false_no_verify_exp(self):
-        """Verifies second call uses verify_aud=False and NOT verify_exp=False."""
+    def test_decode_does_not_disable_expiration_verification(self):
+        """The decoder must keep expiration and issued-at verification enabled."""
         token = _make_jwt()
-        with patch("middleware.auth.jose_jwt") as mock_jwt:
-            mock_jwt.decode.side_effect = [Exception("fail1"), Exception("fail2")]
+        with patch("middleware.auth.jose_jwt.decode") as decode:
+            decode.side_effect = Exception("fail")
             _decode_jwt_local(token, _HS256_SECRET)
 
-        second_call_kwargs = mock_jwt.decode.call_args_list[1].kwargs
-        options = second_call_kwargs.get("options", {})
-        assert options.get("verify_aud") is False
-        assert "verify_exp" not in options, "verify_exp=False must NOT appear in attempt 2"
+        options = decode.call_args.kwargs["options"]
+        assert options["verify_exp"] is True
+        assert options["verify_iat"] is True
+        assert options["verify_nbf"] is True
 
 
 # ─────────────────────────────────────────────────────────────────────────────

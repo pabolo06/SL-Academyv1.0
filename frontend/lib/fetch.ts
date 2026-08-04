@@ -4,7 +4,8 @@ export class ApiError extends Error {
   constructor(
     public status: number,
     message: string,
-    public body?: unknown
+    public body?: unknown,
+    public code: string | null = null
   ) {
     super(message)
     this.name = 'ApiError'
@@ -24,6 +25,7 @@ export async function apiFetch<T>(
     const response = await fetch(url, {
       ...fetchOptions,
       signal: controller.signal,
+      credentials: fetchOptions.credentials ?? 'include',
     })
     clearTimeout(timeoutId)
 

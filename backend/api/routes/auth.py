@@ -16,9 +16,21 @@ from supabase import Client
 from core.config import settings
 from core.database import get_admin_db, get_anon_db, get_db
 from models.auth import LoginRequest, LoginResponse, LogoutResponse, UserDataExport
+from services.account_deletion_service import (
+    AccountDeletionDependencyUnavailable,
+    AccountDeletionInProgress,
+    claim_account_deletion,
+    mark_account_deletion,
+)
 from utils.audit_logger import AuditLogger, audit_logger
+from utils.csrf import CSRFDependencyUnavailable, issue_csrf_token, validate_mutation_source
 from utils.rate_limiter import check_login_rate_limit
-from utils.session import get_current_user, session_manager
+from utils.session import (
+    SessionDependencyUnavailable,
+    SessionStorageUnavailable,
+    get_current_user,
+    session_manager,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +50,7 @@ async def _domain_login(
     logger_service: AuditLogger,
     expected_role: str,
     redirect_url: str,
+    apply_rate_limit: bool = True,
 ) -> LoginResponse:
     """
     Internal helper that performs domain-specific login with role validation.
@@ -47,7 +60,8 @@ async def _domain_login(
     a session when the roles do not match.
     """
     # Check rate limit
-    await check_login_rate_limit(request)
+    if apply_rate_limit:
+        await check_login_rate_limit(request)
 
     # Validate consent
     if not credentials.accept_terms:
@@ -80,15 +94,9 @@ async def _domain_login(
                     "error_type": type(e).__name__,
                 },
             )
-            try:
-                err = e.response.json()
-            except Exception:
-                err = {}
-            msg = err.get("error_description") or err.get("msg") or "Invalid email or password"
             await logger_service.log_auth_failure(
                 db=db,
-                email=credentials.email,
-                reason=msg,
+                reason="invalid_credentials",
                 ip_address=request.client.host if request.client else "unknown",
                 user_agent=request.headers.get("user-agent", "unknown"),
             )
@@ -109,11 +117,9 @@ async def _domain_login(
                 "Supabase auth transport error",
                 extra={"error_type": type(e).__name__},
             )
-            msg = "Invalid email or password"
             await logger_service.log_auth_failure(
                 db=db,
-                email=credentials.email,
-                reason=msg,
+                reason="authentication_service_unavailable",
                 ip_address=request.client.host if request.client else "unknown",
                 user_agent=request.headers.get("user-agent", "unknown"),
             )
@@ -125,6 +131,7 @@ async def _domain_login(
         user_id = auth_data.get("user", {}).get("id")
         user_email = auth_data.get("user", {}).get("email") or credentials.email
         access_token = auth_data.get("access_token", "")
+        refresh_token = auth_data.get("refresh_token", "")
         if not user_id:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password"
@@ -136,7 +143,7 @@ async def _domain_login(
         # This avoids supabase-py passing the legacy anon key (now disabled).
         profile_url = (
             f"{settings.supabase_url}/rest/v1/profiles"
-            f"?select=id,hospital_id,role,full_name,is_focal_point,consent_timestamp,hospitals!profiles_hospital_id_fkey(name)"
+            f"?select=id,hospital_id,role,full_name,is_focal_point,consent_timestamp,activated_at,hospitals!profiles_hospital_id_fkey(name)"
             f"&id=eq.{quote(user_id)}"
             f"&deleted_at=is.null"
         )
@@ -175,7 +182,13 @@ async def _domain_login(
             )
 
         # Update consent timestamp if not already set via REST PATCH
+        profile_updates = {}
         if not profile.get("consent_timestamp"):
+            profile_updates["consent_timestamp"] = datetime.utcnow().isoformat()
+        if not profile.get("activated_at"):
+            profile_updates["activated_at"] = datetime.utcnow().isoformat()
+
+        if profile_updates:
             patch_url = f"{settings.supabase_url}/rest/v1/profiles?id=eq.{quote(user_id)}"
             try:
                 await http_client.patch(
@@ -186,37 +199,71 @@ async def _domain_login(
                         "Content-Type": "application/json",
                         "Prefer": "return=minimal",
                     },
-                    json={"consent_timestamp": datetime.utcnow().isoformat()},
+                    json=profile_updates,
                 )
-            except Exception:
-                pass  # Non-critical — consent timestamp update failure doesn't block login
-            logger.info(f"Consent recorded for user: {user_email}")
+            except Exception as exc:
+                logger.warning(
+                    "Consent timestamp update unavailable.",
+                    extra={"error_type": type(exc).__name__},
+                )
+            logger.info("Consent timestamp processed.")
 
-    # Create encrypted session cookie (all /me fields stored at login time)
+    if not access_token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid authentication response",
+        )
+
+    # Create encrypted session cookie (tokens remain server-side).
     hospital_name = profile["hospitals"]["name"] if profile.get("hospitals") else None
-    session_manager.create_session(
-        response=response,
-        user_id=user_id,
-        email=user_email,
-        hospital_id=str(profile["hospital_id"]),
-        role=profile["role"],
-        access_token=access_token,
-        hospital_name=hospital_name,
-        display_name=profile.get("full_name"),
-        is_focal_point=profile.get("is_focal_point"),
-    )
+    try:
+        session_data = session_manager.create_session(
+            response=response,
+            user_id=user_id,
+            email=user_email,
+            hospital_id=str(profile["hospital_id"]),
+            role=profile["role"],
+            access_token=access_token,
+            refresh_token=refresh_token,
+            hospital_name=hospital_name,
+            display_name=profile.get("full_name"),
+            is_focal_point=profile.get("is_focal_point"),
+        )
+        try:
+            issue_csrf_token(session_data, response)
+        except CSRFDependencyUnavailable as exc:
+            session_manager._delete_session_tokens(session_data, tolerate_missing=True)
+            response.delete_cookie(
+                key=session_manager.SESSION_COOKIE_NAME,
+                path="/",
+                secure=settings.environment == "production",
+                samesite="none" if settings.environment == "production" else "lax",
+            )
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="CSRF_STORAGE_UNAVAILABLE",
+                headers={"Retry-After": str(settings.rate_limit_unavailable_retry_after_seconds)},
+            ) from exc
+    except (SessionStorageUnavailable, SessionDependencyUnavailable) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="AUTH_SESSION_REVOCATION_UNAVAILABLE",
+            headers={"Retry-After": str(settings.rate_limit_unavailable_retry_after_seconds)},
+        ) from exc
 
     # Log successful login
     await logger_service.log_auth_success(
         db=db,
         user_id=user_id,
         hospital_id=str(profile["hospital_id"]),
-        email=user_email,
         role=profile["role"],
         ip_address=request.client.host if request.client else "unknown",
         user_agent=request.headers.get("user-agent", "unknown"),
     )
-    logger.info(f"User logged in: {user_email} (role: {profile['role']}, domain: {expected_role})")
+    logger.info(
+        "User login succeeded.",
+        extra={"role": profile["role"], "domain": expected_role},
+    )
 
     return LoginResponse(
         success=True,
@@ -263,8 +310,8 @@ async def login_medico(
         )
     except HTTPException:
         raise
-    except Exception as e:
-        logger.error(f"Login medico error: {str(e)}")
+    except Exception as exc:
+        logger.error("Login medico failed.", extra={"error_type": type(exc).__name__})
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="An error occurred during login",
@@ -302,8 +349,8 @@ async def login_gestor(
         )
     except HTTPException:
         raise
-    except Exception as e:
-        logger.error(f"Login gestor error: {str(e)}")
+    except Exception as exc:
+        logger.error("Login gestor failed.", extra={"error_type": type(exc).__name__})
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="An error occurred during login",
@@ -343,6 +390,7 @@ async def login(
                     logger_service=logger_service,
                     expected_role=role,
                     redirect_url=redirect_url,
+                    apply_rate_limit=role == "doctor",
                 )
             except HTTPException as e:
                 if e.status_code == status.HTTP_403_FORBIDDEN:
@@ -354,8 +402,8 @@ async def login(
         )
     except HTTPException:
         raise
-    except Exception as e:
-        logger.error(f"Login error: {str(e)}")
+    except Exception as exc:
+        logger.error("Login failed.", extra={"error_type": type(exc).__name__})
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="An error occurred during login",
@@ -363,39 +411,73 @@ async def login(
 
 
 @router.post("/refresh")
-async def refresh_session_endpoint(request: Request, response: Response):
+async def refresh_session_endpoint(
+    request: Request,
+    response: Response,
+    current_user: dict = Depends(get_current_user),
+):
     """
     Extend session lifetime (sliding window).
     Called periodically by the frontend to keep active sessions alive.
     Returns 401 if the session has already expired or does not exist.
     """
-    ok = session_manager.refresh_session(request, response)
+    if request.cookies.get(session_manager.SESSION_COOKIE_NAME):
+        validate_mutation_source(request, current_user)
+    try:
+        ok = session_manager.refresh_session(request, response)
+    except (SessionDependencyUnavailable, SessionStorageUnavailable) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="AUTH_SESSION_REVOCATION_UNAVAILABLE",
+            headers={"Retry-After": str(settings.rate_limit_unavailable_retry_after_seconds)},
+        ) from exc
     if not ok:
-        raise HTTPException(status_code=401, detail="Session expired or not found")
+        raise HTTPException(status_code=401, detail="AUTH_SESSION_INVALID")
+    try:
+        issue_csrf_token(current_user, response)
+    except CSRFDependencyUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="CSRF_STORAGE_UNAVAILABLE",
+            headers={"Retry-After": str(settings.rate_limit_unavailable_retry_after_seconds)},
+        ) from exc
     return {"ok": True}
 
 
 @router.post("/logout", response_model=LogoutResponse)
-async def logout(response: Response, current_user: dict = Depends(get_current_user)):
+async def logout(
+    request: Request,
+    response: Response,
+    current_user: dict = Depends(get_current_user),
+):
     """
     Logout user and destroy session
 
     Requires valid session cookie
     """
     try:
-        # Destroy session cookie
-        session_manager.destroy_session(response)
-
-        logger.info(f"User logged out: {current_user['email']}")
+        session = getattr(request.state, "session", None) or current_user
+        validate_mutation_source(request, session)
+        if getattr(request.state, "logout_idempotent", False):
+            session_manager.destroy_session(response, session, already_revoked=True)
+        else:
+            session_manager.destroy_session(response, session)
+        logger.info("User logout completed.")
 
         return LogoutResponse(success=True, message="Logout successful")
 
-    except Exception as e:
-        logger.error(f"Logout error: {str(e)}")
+    except (SessionDependencyUnavailable, SessionStorageUnavailable) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="AUTH_SESSION_REVOCATION_UNAVAILABLE",
+            headers={"Retry-After": str(settings.rate_limit_unavailable_retry_after_seconds)},
+        ) from exc
+    except Exception as exc:
+        logger.error("Logout operation failed.", extra={"error_type": type(exc).__name__})
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="An error occurred during logout",
-        )
+            detail={"code": "INTERNAL_ERROR", "message": "An internal error occurred"},
+        ) from exc
 
 
 @router.get("/me")
@@ -413,7 +495,19 @@ async def get_current_user_info(
     Cached for 15 minutes
     """
     # Refresh session activity timestamp
-    session_manager.refresh_session(request, response)
+    if request.cookies.get(session_manager.SESSION_COOKIE_NAME):
+        try:
+            if not session_manager.refresh_session(request, response):
+                raise HTTPException(status_code=401, detail="AUTH_SESSION_INVALID")
+            issue_csrf_token(current_user, response)
+        except (SessionDependencyUnavailable, SessionStorageUnavailable, CSRFDependencyUnavailable) as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="AUTH_SESSION_REVOCATION_UNAVAILABLE"
+                if not isinstance(exc, CSRFDependencyUnavailable)
+                else "CSRF_STORAGE_UNAVAILABLE",
+                headers={"Retry-After": str(settings.rate_limit_unavailable_retry_after_seconds)},
+            ) from exc
 
     # All essential user data is already in the encrypted session cookie.
     # Return it directly — no Supabase query needed for /me.
@@ -439,62 +533,126 @@ class UpdateProfileBody(BaseModel):
 
 @router.patch("/profile")
 async def update_profile(
+    request: Request,
     body: UpdateProfileBody,
     current_user: dict = Depends(get_current_user),
     db: Client = Depends(get_db),
 ):
     """
+    validate_mutation_source(request, current_user)
     Update the authenticated user's own profile fields.
     Currently supports: display_name.
     """
     updates = {k: v for k, v in body.model_dump().items() if v is not None}
     if not updates:
         return {"ok": True}
-    db.table("profiles").update(updates).eq("id", current_user["user_id"]).execute()
+    try:
+        db.table("profiles").update(updates).eq("id", current_user["user_id"]).execute()
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="AUTH_SESSION_REVOCATION_UNAVAILABLE",
+            headers={"Retry-After": str(settings.rate_limit_unavailable_retry_after_seconds)},
+        ) from exc
     return {"ok": True}
 
 
 @router.delete("/me")
 async def delete_user_account(
+    request: Request,
     response: Response,
     current_user: dict = Depends(get_current_user),
     admin_db: Client = Depends(get_admin_db),
     logger_service: AuditLogger = Depends(get_audit_logger),
 ):
     """
-    Permanently delete user account and all personal data (GDPR Right to be Forgotten)
+    Permanently delete user account and all personal data (GDPR Right to be Forgotten).
 
-    This endpoint:
-    - Permanently deletes user profile
-    - Deletes all test attempts
-    - Deletes all doubts submitted by the user
-    - Anonymizes doubts answered by the user (sets answered_by to NULL)
-    - Deletes the auth user account
-    - Destroys the session
+    A durable global session revocation is persisted before data cleanup. The
+    operation is recoverable and is marked completed only after cleanup, Auth
+    deletion, audit logging, and operation persistence succeed.
 
     This action is IRREVERSIBLE.
 
     Requires valid session cookie
     """
+    user_id = current_user["user_id"]
+    validate_mutation_source(request, current_user)
+
+    # Durable global revocation is the first persisted saga step. No operation
+    # record or user data may be changed when this dependency is unavailable.
     try:
-        user_id = current_user["user_id"]
-        email = current_user["email"]
+        session_manager.revoke_user_sessions(user_id, reason="account_deleted")
+    except (SessionDependencyUnavailable, SessionStorageUnavailable) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "ACCOUNT_DELETION_REVOCATION_FAILED",
+                "message": "Account deletion is recoverable",
+            },
+            headers={"Retry-After": str(settings.rate_limit_unavailable_retry_after_seconds)},
+        ) from exc
+    except Exception as exc:
+        logger.error(
+            "Account deletion global revocation failed.",
+            extra={"error_type": type(exc).__name__},
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "ACCOUNT_DELETION_REVOCATION_FAILED",
+                "message": "Account deletion is recoverable",
+            },
+            headers={"Retry-After": str(settings.rate_limit_unavailable_retry_after_seconds)},
+        ) from exc
 
-        logger.info(f"Starting account deletion for user: {email} (ID: {user_id})")
+    try:
+        operation = claim_account_deletion(admin_db, user_id)
+    except AccountDeletionInProgress as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "ACCOUNT_DELETION_IN_PROGRESS",
+                "message": "Account deletion is already in progress",
+            },
+        ) from exc
+    except AccountDeletionDependencyUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "ACCOUNT_DELETION_OPERATION_UNAVAILABLE",
+                "message": "Account deletion is temporarily unavailable",
+            },
+            headers={"Retry-After": str(settings.rate_limit_unavailable_retry_after_seconds)},
+        ) from exc
 
-        # 1. Delete auth user FIRST — if this fails, no data is lost and the user
-        #    can retry. Reversing the order prevents the ghost-account state where
-        #    data is gone but the user can still authenticate.
-        try:
-            admin_db.auth.admin.delete_user(user_id)
-            logger.info(f"Deleted auth user {user_id}")
-        except Exception as auth_error:
-            logger.error(f"Failed to delete auth user {user_id}: {str(auth_error)}")
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Could not delete authentication account. Please contact support.",
-            )
+    if operation.get("status") == "completed":
+        # DELETE is idempotent. The terminal state was already confirmed by
+        # the claim RPC, so this retry can succeed without a second cleanup.
+        # Cookie removal is still performed only on this successful response.
+        session_manager.destroy_session(response)
+        return {
+            "success": True,
+            "message": "Account and all personal data have been permanently deleted",
+            "deleted": {
+                "test_attempts": 0,
+                "doubts": 0,
+                "doubts_anonymized": 0,
+            },
+        }
 
+    operation_id = str(operation.get("id") or "")
+    if not operation_id:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "ACCOUNT_DELETION_OPERATION_UNAVAILABLE",
+                "message": "Account deletion is temporarily unavailable",
+            },
+        )
+
+    step_error_code = "ACCOUNT_DELETION_CLEANUP_FAILED"
+    try:
         # 2. Delete all test attempts
         test_attempts_response = (
             admin_db.table("test_attempts").delete().eq("profile_id", user_id).execute()
@@ -519,26 +677,33 @@ async def delete_user_account(
         )
         logger.info(f"Anonymized {answered_doubts_count} doubts answered by user {user_id}")
 
-        # 5. Delete user profile (cascades FK children)
+        # Delete the profile before Auth so retries can continue from this step.
         profile_response = admin_db.table("profiles").delete().eq("id", user_id).execute()
         if not profile_response.data:
-            logger.warning(f"Profile not found for user {user_id}, may have been already deleted")
+            logger.info("Account profile was already absent during deletion.")
 
-        # 6. Destroy session
-        session_manager.destroy_session(response)
+        step_error_code = "ACCOUNT_DELETION_AUTH_FAILED"
+        try:
+            admin_db.auth.admin.delete_user(user_id)
+        except Exception as exc:
+            # A retry may reach this step after Auth deletion already succeeded.
+            # Treat only an explicit not-found response as idempotent.
+            status_code = getattr(exc, "status_code", None)
+            if status_code != status.HTTP_404_NOT_FOUND:
+                raise
+            logger.info("Auth account was already absent during deletion.")
 
-        # 7. Log the deletion for audit purposes
         await logger_service.log_account_deletion(
             db=admin_db,
             user_id=None,
-            email=email,
             hospital_id=current_user["hospital_id"],
             test_attempts_deleted=test_attempts_count,
             doubts_deleted=doubts_count,
             doubts_anonymized=answered_doubts_count,
         )
 
-        logger.info(f"Account deletion completed for user: {email} (ID: {user_id})")
+        mark_account_deletion(admin_db, operation_id, "completed")
+        session_manager.destroy_session(response)
 
         return {
             "success": True,
@@ -550,14 +715,46 @@ async def delete_user_account(
             },
         }
 
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Account deletion error: {str(e)}")
+    except SessionDependencyUnavailable as exc:
+        try:
+            mark_account_deletion(admin_db, operation_id, "failed", step_error_code)
+        except AccountDeletionDependencyUnavailable:
+            pass
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"code": step_error_code, "message": "Account deletion is recoverable"},
+            headers={"Retry-After": str(settings.rate_limit_unavailable_retry_after_seconds)},
+        ) from exc
+    except Exception as exc:
+        logger.error(
+            "Account deletion failed.",
+            extra={"error_type": type(exc).__name__, "step": step_error_code},
+        )
+        try:
+            mark_account_deletion(admin_db, operation_id, "failed", step_error_code)
+        except AccountDeletionDependencyUnavailable:
+            pass
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="An error occurred during account deletion",
-        )
+            detail={"code": step_error_code, "message": "Account deletion is recoverable"},
+        ) from exc
+
+
+@router.get("/csrf-token")
+async def get_csrf_token(
+    response: Response,
+    current_user: dict = Depends(get_current_user),
+):
+    """Return a fresh CSRF token while keeping its hash server-side."""
+    try:
+        token = issue_csrf_token(current_user, response)
+    except CSRFDependencyUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="CSRF_STORAGE_UNAVAILABLE",
+            headers={"Retry-After": str(settings.rate_limit_unavailable_retry_after_seconds)},
+        ) from exc
+    return {"csrf_token": token}
 
 
 @router.get("/me/export", response_model=UserDataExport)
@@ -726,15 +923,20 @@ async def export_user_data(
         )
 
         logger.info(
-            f"User data exported: {current_user['email']} ({len(test_attempts)} test attempts, {len(doubts)} doubts, {len(video_history)} videos watched)"
+            "User data export completed.",
+            extra={
+                "test_attempts": len(test_attempts),
+                "doubts": len(doubts),
+                "videos_watched": len(video_history),
+            },
         )
 
         return export_data
 
     except HTTPException:
         raise
-    except Exception as e:
-        logger.error(f"Data export error: {str(e)}")
+    except Exception as exc:
+        logger.error("Data export failed.", extra={"error_type": type(exc).__name__})
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="An error occurred during data export",

@@ -16,7 +16,7 @@ import { useAuth } from '@/lib/hooks/useAuth';
 import {
   LayoutDashboard, BookOpen, Calendar, HelpCircle,
   Settings, MessageSquare, ArrowLeftRight,
-  Users, LogOut, Gauge, ClipboardList, UserRoundCheck,
+  Users, LogOut, Gauge, ClipboardList, UserRoundCheck, BarChart3,
 } from 'lucide-react';
 
 interface DashboardLayoutProps {
@@ -42,6 +42,7 @@ export function DashboardLayout({ children, requiredRole }: DashboardLayoutProps
   const managerItems = [
     { icon: <Gauge size={18} />, label: 'Cockpit Gerencial', href: '/manager/cockpit' },
     { icon: <ClipboardList size={18} />, label: 'Intervenções Educacionais', href: '/manager/interventions' },
+    { icon: <BarChart3 size={18} />, label: 'Resultados do PA', href: '/manager/pa-results' },
     { icon: <ArrowLeftRight size={18} />, label: 'Painel de Escala IA', href: '/manager/rostering' },
     { icon: <Calendar size={18} />, label: 'Escala Operacional', href: '/manager/schedule' },
     { icon: <ArrowLeftRight size={18} />, label: 'Trocas de Plantão', href: '/manager/shift-swaps' },

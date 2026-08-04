@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from supabase import Client
 
 from core.config import settings
+from utils.csrf import validate_csrf_token
 from core.database import get_db
 from models.schedule import (
     NextShiftResponse,
@@ -153,6 +154,11 @@ def _validate_mutation_source(request: Request) -> None:
     source_origin = f"{parsed.scheme}://{parsed.netloc}" if parsed.scheme else source.rstrip("/")
     if source_origin not in settings.cors_origins_list:
         raise HTTPException(status_code=403, detail="Request origin is not allowed")
+    if request.cookies.get("sl_academy_session"):
+        session = getattr(request.state, "session", None)
+        if not session:
+            raise HTTPException(status_code=401, detail="AUTH_SESSION_INVALID")
+        validate_csrf_token(session, request.headers.get("X-CSRF-Token"))
 
 
 def _normalize_slot_for_response(slot: dict) -> dict:

@@ -178,14 +178,27 @@ class TestManagerAIAsyncContract:
                 "api.routes.ai.ManagerAIService.validate_intervention_request",
                 return_value=None,
             ):
-                with patch(
-                    "tasks.ai_tasks.manager_intervention_suggestion_task.delay",
-                    return_value=_Task(),
-                ):
-                    response = _client().post(
-                        "/api/ai/manager/intervention-suggestions",
-                        json=payload,
-                    )
+                with patch("api.routes.ai.AITaskOperationService") as operation_service_class:
+                    operation_service = operation_service_class.return_value
+                    operation_service.claim_operation.return_value = {
+                        "operation_id": "operation-async-1",
+                        "operation_task_id": "task-async-1",
+                        "operation_status": "CREATED",
+                        "idempotency_conflict": False,
+                    }
+                    operation_service.mark_queued.return_value = {
+                        "operation_status": "QUEUED",
+                        "updated": True,
+                    }
+                    with patch(
+                        "tasks.ai_tasks.manager_intervention_suggestion_task.apply_async",
+                        return_value=_Task(),
+                    ):
+                        response = _client().post(
+                            "/api/ai/manager/intervention-suggestions",
+                            json=payload,
+                            headers={"Idempotency-Key": "idem-intervention-1"},
+                        )
 
         assert response.status_code == 202
         assert response.json() == {"task_id": "task-async-1", "status": "queued"}
@@ -230,14 +243,27 @@ class TestManagerAIAsyncContract:
                 "api.routes.ai.ManagerAIService.validate_pattern_summary_request",
                 return_value=None,
             ):
-                with patch(
-                    "tasks.ai_tasks.manager_pattern_summary_task.delay",
-                    return_value=_Task(),
-                ):
-                    response = _client().post(
-                        "/api/ai/manager/pattern-summary",
-                        json=payload,
-                    )
+                with patch("api.routes.ai.AITaskOperationService") as operation_service_class:
+                    operation_service = operation_service_class.return_value
+                    operation_service.claim_operation.return_value = {
+                        "operation_id": "operation-async-2",
+                        "operation_task_id": "task-async-1",
+                        "operation_status": "CREATED",
+                        "idempotency_conflict": False,
+                    }
+                    operation_service.mark_queued.return_value = {
+                        "operation_status": "QUEUED",
+                        "updated": True,
+                    }
+                    with patch(
+                        "tasks.ai_tasks.manager_pattern_summary_task.apply_async",
+                        return_value=_Task(),
+                    ):
+                        response = _client().post(
+                            "/api/ai/manager/pattern-summary",
+                            json=payload,
+                            headers={"Idempotency-Key": "idem-summary-1"},
+                        )
 
         assert response.status_code == 202
         assert response.json() == {"task_id": "task-async-1", "status": "queued"}

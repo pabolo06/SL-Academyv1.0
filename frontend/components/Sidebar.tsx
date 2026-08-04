@@ -5,7 +5,7 @@ import { usePathname } from 'next/navigation';
 import {
   LayoutDashboard, BookOpen, Calendar, HelpCircle,
   Settings, MessageSquare, ArrowLeftRight,
-  Users, Stethoscope, Gauge, ClipboardList, UserRoundCheck
+  Users, Stethoscope, Gauge, ClipboardList, UserRoundCheck, BarChart3
 } from 'lucide-react';
 import { useAuth } from '@/lib/hooks/useAuth';
 
@@ -27,6 +27,7 @@ export function Sidebar() {
   const managerNav = [
     { name: 'Cockpit Gerencial', href: '/manager/cockpit', icon: Gauge },
     { name: 'Intervenções Educacionais', href: '/manager/interventions', icon: ClipboardList },
+    { name: 'Resultados do PA', href: '/manager/pa-results', icon: BarChart3 },
     { name: 'Painel de Escala IA', href: '/manager/rostering', icon: ArrowLeftRight },
     { name: 'Escala Operacional', href: '/manager/schedule', icon: Calendar },
     { name: 'Trocas de Plantão', href: '/manager/shift-swaps', icon: ArrowLeftRight },

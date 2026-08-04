@@ -1,15 +1,30 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { memo, useMemo, useRef, useState } from 'react';
+import {
+  DndContext,
+  DragEndEvent,
+  DragOverlay,
+  DragOverEvent,
+  DragStartEvent,
+  PointerSensor,
+  useDraggable,
+  useDroppable,
+  useSensor,
+  useSensors,
+} from '@dnd-kit/core';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertCircle,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  GripVertical,
   Pencil,
   Plus,
+  Search,
   Trash2,
+  UserPlus,
   X,
 } from 'lucide-react';
 import {
@@ -42,11 +57,15 @@ interface SlotEditorState {
   slot?: ScheduleSlot;
   slotDate: string;
   shiftType: ShiftType;
+  initialDoctorId?: string;
+  initialTeamId?: string;
 }
 
 interface SlotFormState {
   doctorId: string;
   teamId: string;
+  slotDate: string;
+  shiftType: ShiftType;
   notes: string;
 }
 
@@ -61,6 +80,18 @@ interface KanbanBoardProps {
   isLoading?: boolean;
   initialDoctors?: Doctor[];
   teams: HospitalTeamListItem[];
+}
+
+interface DragPayload {
+  type: 'doctor' | 'slot';
+  doctorId: string;
+  doctorName: string;
+  slotId?: string;
+}
+
+interface DropTarget {
+  slotDate: string;
+  shiftType: ShiftType;
 }
 
 function getDateStr(date: Date) {
@@ -81,6 +112,216 @@ function getDoctorName(doctors: Doctor[], slot: ScheduleSlot) {
 function getShiftLabel(shiftType: ShiftType) {
   return DEFAULT_SHIFTS.find((shift) => shift.id === shiftType)?.label ?? shiftType;
 }
+
+const DoctorPill = memo(
+  ({
+    doctor,
+    teamLabel,
+    disabled,
+  }: {
+    doctor: Doctor;
+    teamLabel: string;
+    disabled: boolean;
+  }) => {
+    const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
+      id: `doctor::${doctor.id}`,
+      data: {
+        type: 'doctor',
+        doctorId: doctor.id,
+        doctorName: doctor.fullName,
+      } satisfies DragPayload,
+      disabled,
+    });
+    const initials = doctor.fullName
+      .split(' ')
+      .slice(0, 2)
+      .map((name) => name[0])
+      .join('')
+      .toUpperCase();
+
+    return (
+      <button
+        ref={setNodeRef}
+        type="button"
+        {...listeners}
+        {...attributes}
+        disabled={disabled}
+        className={`flex w-full cursor-grab items-center gap-3 rounded-xl border border-white/5 bg-white/5 px-3 py-3 text-left transition active:cursor-grabbing disabled:cursor-not-allowed disabled:opacity-40 ${
+          isDragging ? 'opacity-30' : 'hover:border-white/15 hover:bg-white/10'
+        }`}
+      >
+        <span className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full border border-[#E9C349]/30 bg-[#E9C349]/20 text-[9px] font-black text-[#E9C349]">
+          {initials}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[11px] font-black text-white">{doctor.fullName}</span>
+          <span className="mt-0.5 block truncate text-[8px] font-bold uppercase tracking-widest text-white/30">
+            {teamLabel}
+          </span>
+        </span>
+        <GripVertical size={13} className="flex-shrink-0 text-white/20" />
+      </button>
+    );
+  }
+);
+DoctorPill.displayName = 'DoctorPill';
+
+const DesktopSlotCard = memo(
+  ({
+    slot,
+    doctorName,
+    shift,
+    disabled,
+    onEdit,
+    onClassify,
+    onRemove,
+  }: {
+    slot: ScheduleSlot;
+    doctorName: string;
+    shift: CustomShift;
+    disabled: boolean;
+    onEdit: () => void;
+    onClassify: () => void;
+    onRemove: () => void;
+  }) => {
+    const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
+      id: `slot::${slot.id}`,
+      data: {
+        type: 'slot',
+        doctorId: slot.doctorId,
+        doctorName,
+        slotId: slot.id,
+      } satisfies DragPayload,
+      disabled,
+    });
+    const color = SHIFT_COLORS[shift.color];
+
+    return (
+      <article
+        ref={setNodeRef}
+        className={`group rounded-lg border ${color.border} ${color.bg} p-2.5 transition ${
+          isDragging ? 'opacity-30' : ''
+        }`}
+      >
+        <div className="flex items-start gap-2">
+          <button
+            type="button"
+            {...listeners}
+            {...attributes}
+            disabled={disabled}
+            aria-label={`Mover plantão de ${doctorName}`}
+            className="mt-0.5 cursor-grab text-white/25 transition hover:text-white/60 active:cursor-grabbing disabled:cursor-not-allowed"
+          >
+            <GripVertical size={13} />
+          </button>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-[10px] font-black text-white">{doctorName}</p>
+            <p className="mt-1 truncate text-[8px] font-bold uppercase tracking-widest text-white/35">
+              {slot.teamName ?? 'Sem equipe'}
+            </p>
+          </div>
+          {slot.isUnclassified && (
+            <span className="rounded-full bg-[#E9C349]/15 px-1.5 py-1 text-[7px] font-black uppercase text-[#E9C349]">
+              Pendente
+            </span>
+          )}
+        </div>
+
+        <div className="mt-2 flex justify-end gap-1">
+          <button
+            type="button"
+            onClick={slot.isUnclassified ? onClassify : onEdit}
+            aria-label={slot.isUnclassified ? 'Classificar plantão' : 'Editar plantão'}
+            className="rounded-md p-1.5 text-white/30 transition hover:bg-white/10 hover:text-white"
+          >
+            <Pencil size={11} />
+          </button>
+          <button
+            type="button"
+            onClick={onRemove}
+            aria-label="Remover plantão"
+            className="rounded-md p-1.5 text-white/30 transition hover:bg-rose-500/10 hover:text-rose-300"
+          >
+            <Trash2 size={11} />
+          </button>
+        </div>
+      </article>
+    );
+  }
+);
+DesktopSlotCard.displayName = 'DesktopSlotCard';
+
+const DropCell = memo(
+  ({
+    slotDate,
+    shift,
+    slots,
+    doctors,
+    isOver,
+    disabled,
+    onEdit,
+    onClassify,
+    onRemove,
+    onCreate,
+  }: {
+    slotDate: string;
+    shift: CustomShift;
+    slots: ScheduleSlot[];
+    doctors: Doctor[];
+    isOver: boolean;
+    disabled: boolean;
+    onEdit: (slot: ScheduleSlot) => void;
+    onClassify: (slot: ScheduleSlot) => void;
+    onRemove: (slotId: string) => void;
+    onCreate: () => void;
+  }) => {
+    const cellId = `cell::${slotDate}::${shift.id}`;
+    const { setNodeRef } = useDroppable({
+      id: cellId,
+      data: { slotDate, shiftType: shift.id } satisfies DropTarget,
+      disabled,
+    });
+    const color = SHIFT_COLORS[shift.color];
+
+    return (
+      <div
+        ref={setNodeRef}
+        data-testid={cellId}
+        className={`min-h-[132px] space-y-2 rounded-xl border p-2 transition ${
+          isOver
+            ? `${color.border} ${color.bg} border-dashed`
+            : 'border-white/[0.04] hover:border-white/10'
+        }`}
+      >
+        {slots.map((slot) => (
+          <DesktopSlotCard
+            key={slot.id}
+            slot={slot}
+            doctorName={getDoctorName(doctors, slot)}
+            shift={shift}
+            disabled={disabled}
+            onEdit={() => onEdit(slot)}
+            onClassify={() => onClassify(slot)}
+            onRemove={() => onRemove(slot.id)}
+          />
+        ))}
+        <button
+          type="button"
+          onClick={onCreate}
+          className={`flex min-h-9 w-full items-center justify-center gap-2 rounded-lg border border-dashed text-[8px] font-black uppercase tracking-widest transition ${
+            isOver
+              ? `${color.border} ${color.text}`
+              : 'border-white/10 text-white/20 hover:border-[#E9C349]/30 hover:bg-[#E9C349]/10 hover:text-[#E9C349]'
+          }`}
+        >
+          <Plus size={11} />
+          {isOver ? 'Soltar aqui' : 'Novo plantão'}
+        </button>
+      </div>
+    );
+  }
+);
+DropCell.displayName = 'DropCell';
 
 function SlotCard({
   slot,
@@ -191,8 +432,10 @@ function SlotEditor({
   isSaving: boolean;
 }) {
   const [form, setForm] = useState<SlotFormState>({
-    doctorId: state.slot?.doctorId ?? '',
-    teamId: state.slot?.teamId ?? '',
+    doctorId: state.slot?.doctorId ?? state.initialDoctorId ?? '',
+    teamId: state.slot?.teamId ?? state.initialTeamId ?? '',
+    slotDate: state.slotDate,
+    shiftType: state.shiftType,
     notes: state.slot?.notes ?? '',
   });
   const [validationError, setValidationError] = useState<string | null>(null);
@@ -279,6 +522,43 @@ function SlotEditor({
             </label>
           )}
 
+          {state.mode === 'edit' && (
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <label className="block space-y-2">
+                <span className="text-[9px] font-black uppercase tracking-[0.3em] text-white/35">
+                  Data do plantão
+                </span>
+                <input
+                  type="date"
+                  value={form.slotDate}
+                  onChange={(event) =>
+                    setForm((prev) => ({ ...prev, slotDate: event.target.value }))
+                  }
+                  className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm font-bold text-white [color-scheme:dark] outline-none transition focus:border-[#E9C349]/50"
+                />
+              </label>
+
+              <label className="block space-y-2">
+                <span className="text-[9px] font-black uppercase tracking-[0.3em] text-white/35">
+                  Turno
+                </span>
+                <select
+                  value={form.shiftType}
+                  onChange={(event) =>
+                    setForm((prev) => ({ ...prev, shiftType: event.target.value as ShiftType }))
+                  }
+                  className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm font-bold text-white [color-scheme:dark] outline-none transition focus:border-[#E9C349]/50"
+                >
+                  {DEFAULT_SHIFTS.map((shift) => (
+                    <option key={shift.id} value={shift.id} className="bg-[#0d1c32] text-white">
+                      {shift.label} ({shift.startTime}–{shift.endTime})
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          )}
+
           <label className="block space-y-2">
             <span className="text-[9px] font-black uppercase tracking-[0.3em] text-white/35">
               Equipe
@@ -350,11 +630,20 @@ export default function KanbanBoard({
   initialDoctors,
   teams,
 }: KanbanBoardProps) {
-  const doctors = initialDoctors ?? [];
+  const doctors = useMemo(() => initialDoctors ?? [], [initialDoctors]);
   const [editor, setEditor] = useState<SlotEditorState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [doctorSearch, setDoctorSearch] = useState('');
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [overId, setOverId] = useState<string | null>(null);
+  const busyRef = useRef(false);
+  const sensors = useSensors(
+    useSensor(PointerSensor, {
+      activationConstraint: { distance: 6 },
+    })
+  );
 
   const dayDates = useMemo(
     () =>
@@ -377,12 +666,73 @@ export default function KanbanBoard({
     return map;
   }, [schedule.slots]);
 
+  const activeTeams = useMemo(() => teams.filter((team) => team.isActive), [teams]);
+  const filteredDoctors = useMemo(() => {
+    const query = doctorSearch.trim().toLocaleLowerCase('pt-BR');
+    if (!query) return doctors;
+    return doctors.filter((doctor) => doctor.fullName.toLocaleLowerCase('pt-BR').includes(query));
+  }, [doctorSearch, doctors]);
+
+  const getDoctorTeams = (doctorId: string) =>
+    activeTeams.filter((team) => team.members.some((member) => member.doctorId === doctorId));
+
+  const inferTeamId = (doctorId: string) => {
+    if (activeTeams.length === 1) return activeTeams[0].id;
+    const doctorTeams = getDoctorTeams(doctorId);
+    return doctorTeams.length === 1 ? doctorTeams[0].id : undefined;
+  };
+
+  const getDoctorTeamLabel = (doctorId: string) => {
+    const doctorTeams = getDoctorTeams(doctorId);
+    if (doctorTeams.length === 1) return doctorTeams[0].name;
+    if (doctorTeams.length > 1) return `${doctorTeams.length} equipes · escolher ao soltar`;
+    if (activeTeams.length === 1) return activeTeams[0].name;
+    return 'Escolher equipe ao soltar';
+  };
+
   const replaceSlot = (updatedSlot: ScheduleSlot) => {
     const nextSlots = schedule.slots.map((slot) => (slot.id === updatedSlot.id ? updatedSlot : slot));
     onSlotsChanged?.(nextSlots);
   };
 
   const closeEditor = () => setEditor(null);
+
+  const openCreateEditor = (
+    slotDate: string,
+    shiftType: ShiftType,
+    initialDoctorId?: string,
+    initialTeamId?: string
+  ) => {
+    setEditor({
+      mode: 'create',
+      slotDate,
+      shiftType,
+      initialDoctorId,
+      initialTeamId,
+    });
+  };
+
+  const openEditEditor = (
+    slot: ScheduleSlot,
+    slotDate = slot.slotDate,
+    shiftType = slot.shiftType
+  ) => {
+    setEditor({
+      mode: 'edit',
+      slot,
+      slotDate,
+      shiftType,
+    });
+  };
+
+  const openClassifyEditor = (slot: ScheduleSlot) => {
+    setEditor({
+      mode: 'classify',
+      slot,
+      slotDate: slot.slotDate,
+      shiftType: slot.shiftType,
+    });
+  };
 
   const handleSave = async (form: SlotFormState) => {
     if (!editor) return;
@@ -399,8 +749,8 @@ export default function KanbanBoard({
         const updatedSlot = await scheduleApi.updateSlot(editor.slot.id, {
           doctorId: form.doctorId,
           teamId: form.teamId,
-          slotDate: editor.slotDate,
-          shiftType: editor.shiftType,
+          slotDate: form.slotDate,
+          shiftType: form.shiftType,
           notes: form.notes,
         });
         replaceSlot(updatedSlot);
@@ -435,10 +785,119 @@ export default function KanbanBoard({
     }
   };
 
+  const handleDragStart = (event: DragStartEvent) => {
+    setActiveId(String(event.active.id));
+    setSuccess(null);
+  };
+
+  const handleDragOver = (event: DragOverEvent) => {
+    setOverId(event.over ? String(event.over.id) : null);
+  };
+
+  const handleDragEnd = async (event: DragEndEvent) => {
+    setActiveId(null);
+    setOverId(null);
+
+    const target = event.over?.data.current as DropTarget | undefined;
+    const payload = event.active.data.current as DragPayload | undefined;
+    if (!target || !payload || busyRef.current) return;
+
+    const duplicate = schedule.slots.some(
+      (slot) =>
+        slot.doctorId === payload.doctorId &&
+        slot.slotDate === target.slotDate &&
+        slot.shiftType === target.shiftType &&
+        slot.id !== payload.slotId
+    );
+    if (duplicate) {
+      setError('Este médico já está escalado neste dia e turno.');
+      return;
+    }
+
+    if (payload.type === 'doctor') {
+      const teamId = inferTeamId(payload.doctorId);
+      if (!teamId) {
+        openCreateEditor(target.slotDate, target.shiftType, payload.doctorId);
+        return;
+      }
+
+      busyRef.current = true;
+      setIsSaving(true);
+      setError(null);
+      try {
+        const newSlot = await scheduleApi.addSlot(schedule.id, {
+          doctorId: payload.doctorId,
+          teamId,
+          slotDate: target.slotDate,
+          shiftType: target.shiftType,
+          notes: '',
+        });
+        onSlotAdded(newSlot);
+        setSuccess('Plantão criado por arrastar e soltar.');
+      } catch (dragError: unknown) {
+        setError(getErrorMessage(dragError, 'Erro ao criar plantão'));
+      } finally {
+        busyRef.current = false;
+        setIsSaving(false);
+      }
+      return;
+    }
+
+    const slot = schedule.slots.find((item) => item.id === payload.slotId);
+    if (!slot || (slot.slotDate === target.slotDate && slot.shiftType === target.shiftType)) return;
+
+    if (!slot.teamId) {
+      setError('Classifique o plantão com uma equipe antes de movê-lo.');
+      openClassifyEditor(slot);
+      return;
+    }
+
+    busyRef.current = true;
+    setIsSaving(true);
+    setError(null);
+    try {
+      const updatedSlot = await scheduleApi.updateSlot(slot.id, {
+        doctorId: slot.doctorId,
+        teamId: slot.teamId,
+        slotDate: target.slotDate,
+        shiftType: target.shiftType,
+        notes: slot.notes,
+      });
+      replaceSlot(updatedSlot);
+      setSuccess('Plantão movido.');
+    } catch (dragError: unknown) {
+      setError(getErrorMessage(dragError, 'Erro ao mover plantão'));
+    } finally {
+      busyRef.current = false;
+      setIsSaving(false);
+    }
+  };
+
+  const handleDragCancel = () => {
+    setActiveId(null);
+    setOverId(null);
+  };
+
+  const activeDrag = activeId
+    ? activeId.startsWith('doctor::')
+      ? doctors.find((doctor) => `doctor::${doctor.id}` === activeId)?.fullName
+      : (() => {
+          const slot = schedule.slots.find((item) => `slot::${item.id}` === activeId);
+          return slot ? getDoctorName(doctors, slot) : undefined;
+        })()
+    : undefined;
+
   const fmtDate = (date: Date) =>
     date.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
 
   return (
+    <DndContext
+      sensors={sensors}
+      onDragStart={handleDragStart}
+      onDragOver={handleDragOver}
+      onDragEnd={handleDragEnd}
+      onDragCancel={handleDragCancel}
+    >
     <div className="space-y-5">
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[240px_minmax(0,1fr)]">
         <aside className="space-y-4">
@@ -467,22 +926,50 @@ export default function KanbanBoard({
             </div>
           </div>
 
-          <div className="rounded-2xl border border-white/5 bg-[#0d1c32] p-4">
-            <p className="text-[9px] font-black uppercase tracking-[0.3em] text-white/30">Equipes</p>
-            <div className="mt-3 space-y-2">
-              {teams.length === 0 ? (
-                <p className="text-[10px] font-bold text-white/35">Nenhuma equipe carregada</p>
+          <div className="hidden rounded-2xl border border-white/5 bg-[#0d1c32] p-4 lg:block">
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-[9px] font-black uppercase tracking-[0.3em] text-white/30">
+                Médicos
+              </p>
+              <span className="text-[9px] font-black text-white/20">{filteredDoctors.length}</span>
+            </div>
+            <p className="mt-2 text-[9px] font-semibold leading-relaxed text-white/35">
+              Arraste um médico até o dia e turno desejados.
+            </p>
+            <label className="relative mt-3 block">
+              <Search
+                size={12}
+                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-white/25"
+              />
+              <span className="sr-only">Buscar médico</span>
+              <input
+                value={doctorSearch}
+                onChange={(event) => setDoctorSearch(event.target.value)}
+                placeholder="Buscar médico"
+                className="w-full rounded-xl border border-white/10 bg-white/5 py-2.5 pl-8 pr-3 text-[10px] font-bold text-white outline-none placeholder:text-white/20 focus:border-[#E9C349]/40"
+              />
+            </label>
+            <div className="mt-3 max-h-[620px] space-y-2 overflow-y-auto pr-1">
+              {filteredDoctors.length === 0 ? (
+                <p className="rounded-xl border border-dashed border-white/10 p-3 text-center text-[10px] font-bold text-white/30">
+                  Nenhum médico encontrado
+                </p>
               ) : (
-                teams.slice(0, 8).map((team) => (
-                  <div key={team.id} className="rounded-xl border border-white/5 bg-white/[0.03] p-3">
-                    <p className="truncate text-[11px] font-black text-white">{team.name}</p>
-                    <p className="mt-0.5 truncate text-[9px] font-bold uppercase tracking-widest text-white/30">
-                      {team.sectorName ?? 'Sem setor'}
-                    </p>
-                  </div>
+                filteredDoctors.map((doctor) => (
+                  <DoctorPill
+                    key={doctor.id}
+                    doctor={doctor}
+                    teamLabel={getDoctorTeamLabel(doctor.id)}
+                    disabled={Boolean(isLoading || isSaving || activeTeams.length === 0)}
+                  />
                 ))
               )}
             </div>
+            {activeTeams.length === 0 && (
+              <p className="mt-3 rounded-lg border border-[#E9C349]/20 bg-[#E9C349]/10 p-2 text-[9px] font-bold text-[#E9C349]">
+                Selecione uma equipe ativa para criar novos plantões.
+              </p>
+            )}
           </div>
         </aside>
 
@@ -533,6 +1020,13 @@ export default function KanbanBoard({
             })}
           </div>
 
+          <div className="hidden lg:block">
+            <div className="mb-3 flex items-center gap-2 rounded-xl border border-white/5 bg-white/[0.03] px-4 py-3">
+              <GripVertical size={13} className="text-[#E9C349]" />
+              <p className="text-[9px] font-bold uppercase tracking-widest text-white/40">
+                Arraste médicos para criar plantões ou mova os cartões entre dia e turno.
+              </p>
+            </div>
           <div className="overflow-x-auto pb-3">
             <div
               className="grid min-w-[1160px] overflow-hidden rounded-2xl border border-white/5 bg-white/5"
@@ -566,49 +1060,21 @@ export default function KanbanBoard({
                     {dayDates.map((date) => {
                       const slotDate = getDateStr(date);
                       const cellSlots = slotsByCell.get(`${slotDate}::${shift.id}`) ?? [];
+                      const cellId = `cell::${slotDate}::${shift.id}`;
                       return (
                         <div key={`${slotDate}-${shift.id}`} className="border-t border-white/5 bg-[#0a1628] p-2">
-                          <div className="min-h-[132px] space-y-2 rounded-xl border border-white/[0.04] p-2">
-                            {cellSlots.map((slot) => (
-                              <SlotCard
-                                key={slot.id}
-                                slot={slot}
-                                doctorName={getDoctorName(doctors, slot)}
-                                shift={shift}
-                                onEdit={() =>
-                                  setEditor({
-                                    mode: 'edit',
-                                    slot,
-                                    slotDate: slot.slotDate,
-                                    shiftType: slot.shiftType,
-                                  })
-                                }
-                                onClassify={() =>
-                                  setEditor({
-                                    mode: 'classify',
-                                    slot,
-                                    slotDate: slot.slotDate,
-                                    shiftType: slot.shiftType,
-                                  })
-                                }
-                                onRemove={() => handleRemove(slot.id)}
-                              />
-                            ))}
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setEditor({
-                                  mode: 'create',
-                                  slotDate,
-                                  shiftType: shift.id,
-                                })
-                              }
-                              className="flex min-h-10 w-full items-center justify-center gap-2 rounded-lg border border-dashed border-white/10 text-[9px] font-black uppercase tracking-widest text-white/20 transition hover:border-[#E9C349]/30 hover:bg-[#E9C349]/10 hover:text-[#E9C349]"
-                            >
-                              <Plus size={12} />
-                              Novo plantão
-                            </button>
-                          </div>
+                          <DropCell
+                            slotDate={slotDate}
+                            shift={shift}
+                            slots={cellSlots}
+                            doctors={doctors}
+                            isOver={overId === cellId}
+                            disabled={Boolean(isLoading || isSaving)}
+                            onEdit={openEditEditor}
+                            onClassify={openClassifyEditor}
+                            onRemove={handleRemove}
+                            onCreate={() => openCreateEditor(slotDate, shift.id)}
+                          />
                         </div>
                       );
                     })}
@@ -616,9 +1082,81 @@ export default function KanbanBoard({
                 );
               })}
             </div>
+            </div>
+          </div>
+
+          <div className="space-y-3 lg:hidden">
+            <p className="rounded-xl border border-white/5 bg-white/[0.03] px-4 py-3 text-[10px] font-semibold text-white/45">
+              No celular, escolha o dia e o turno e toque em novo plantão.
+            </p>
+            {dayDates.map((date, dayIndex) => {
+              const slotDate = getDateStr(date);
+              return (
+                <section
+                  key={slotDate}
+                  className="overflow-hidden rounded-2xl border border-white/5 bg-[#0d1c32]"
+                >
+                  <header className="flex items-center justify-between border-b border-white/5 px-4 py-3">
+                    <p className="text-[10px] font-black uppercase tracking-widest text-white/40">
+                      {dayLabels[dayIndex]}
+                    </p>
+                    <p className="text-sm font-black text-white">{fmtDate(date)}</p>
+                  </header>
+                  <div className="divide-y divide-white/5">
+                    {DEFAULT_SHIFTS.map((shift) => {
+                      const color = SHIFT_COLORS[shift.color];
+                      const cellSlots = slotsByCell.get(`${slotDate}::${shift.id}`) ?? [];
+                      return (
+                        <div key={shift.id} className="space-y-3 p-3">
+                          <div className="flex items-center justify-between gap-3">
+                            <div className="flex items-center gap-2">
+                              <span className={`h-1.5 w-1.5 rounded-full ${color.dot}`} />
+                              <span className="text-[10px] font-black text-white">
+                                {shift.label}
+                              </span>
+                            </div>
+                            <span className="text-[9px] font-bold text-white/30">
+                              {shift.startTime}-{shift.endTime}
+                            </span>
+                          </div>
+                          {cellSlots.map((slot) => (
+                            <SlotCard
+                              key={slot.id}
+                              slot={slot}
+                              doctorName={getDoctorName(doctors, slot)}
+                              shift={shift}
+                              onEdit={() => openEditEditor(slot)}
+                              onClassify={() => openClassifyEditor(slot)}
+                              onRemove={() => handleRemove(slot.id)}
+                            />
+                          ))}
+                          <button
+                            type="button"
+                            onClick={() => openCreateEditor(slotDate, shift.id)}
+                            className="flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border border-dashed border-white/10 text-[9px] font-black uppercase tracking-widest text-white/30 transition hover:border-[#E9C349]/30 hover:bg-[#E9C349]/10 hover:text-[#E9C349]"
+                          >
+                            <Plus size={12} />
+                            Novo plantão
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              );
+            })}
           </div>
         </section>
       </div>
+
+      <DragOverlay dropAnimation={null}>
+        {activeDrag && (
+          <div className="flex items-center gap-2 rounded-xl bg-[#E9C349] px-4 py-2.5 text-[10px] font-black text-[#041329] shadow-xl shadow-[#E9C349]/30">
+            <UserPlus size={12} />
+            {activeDrag}
+          </div>
+        )}
+      </DragOverlay>
 
       <AnimatePresence>
         {editor && (
@@ -633,5 +1171,6 @@ export default function KanbanBoard({
         )}
       </AnimatePresence>
     </div>
+    </DndContext>
   );
 }

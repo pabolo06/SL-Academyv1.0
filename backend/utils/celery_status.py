@@ -107,19 +107,19 @@ def _get_registered_metadata(task_id: str) -> Dict[str, str]:
 
 def _public_status(status_value: str, metadata: Dict[str, str]) -> str:
     """Map Celery internals to the public manager AI polling contract."""
-    if metadata.get("task_scope") != "manager_ai":
+    if metadata.get("status_contract") != "canonical":
         return status_value
 
     return {
-        "PENDING": "queued",
-        "RECEIVED": "queued",
-        "STARTED": "running",
-        "PROCESSING": "running",
-        "RETRY": "running",
-        "SUCCESS": "completed",
-        "FAILURE": "failed",
-        "REVOKED": "failed",
-    }.get(status_value, "running")
+        "PENDING": "PENDING",
+        "RECEIVED": "PENDING",
+        "STARTED": "STARTED",
+        "PROCESSING": "STARTED",
+        "RETRY": "STARTED",
+        "SUCCESS": "SUCCESS",
+        "FAILURE": "FAILURE",
+        "REVOKED": "REVOKED",
+    }.get(status_value, "STARTED")
 
 
 def _safe_error_message(error: Any) -> str:
@@ -148,7 +148,7 @@ def poll_task(
     Returns:
         {
             "task_id": str,
-            "status": str,      # PENDING | PROCESSING | SUCCESS | FAILURE | RETRY
+            "status": str,      # PENDING | STARTED | SUCCESS | FAILURE | REVOKED
             "result": Any,      # populated on SUCCESS / PROCESSING
             "error": str | None # populated on FAILURE
         }
@@ -164,12 +164,56 @@ def poll_task(
     try:
         registered_owner = _get_registered_owner(task_id)
         metadata = _get_registered_metadata(task_id)
+
+        # New manager AI tasks use durable metadata as the authorization
+        # source. The Redis/local registry is only a compatibility index.
+        operation_id = metadata.get("operation_id")
+        operation = None
+        if operation_id:
+            from services.ai_task_operation_service import (
+                AITaskOperationError,
+                AITaskOperationService,
+            )
+
+            try:
+                operation = AITaskOperationService().get_by_task_id(task_id)
+            except AITaskOperationError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail={
+                        "code": "ai_status_timeout",
+                        "message": "AI task metadata unavailable",
+                    },
+                ) from exc
+            if not operation:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Task not found",
+                )
+            metadata = {
+                "task_scope": "manager_ai",
+                "status_contract": "canonical",
+                "hospital_id": str(operation.get("hospital_id")),
+                "operation_status": str(operation.get("status")),
+            }
+            registered_owner = str(operation.get("user_id"))
+
         registered_hospital_id = metadata.get("hospital_id")
         same_hospital_manager_task = (
-            metadata.get("task_scope") == "manager_ai"
+            operation is None
+            and metadata.get("task_scope") == "manager_ai"
             and owner_hospital_id is not None
             and registered_hospital_id == owner_hospital_id
         )
+
+        if operation and (
+            str(operation.get("user_id")) != str(owner_user_id)
+            or str(operation.get("hospital_id")) != str(owner_hospital_id)
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access denied: task belongs to another user or hospital.",
+            )
 
         if (
             registered_owner
@@ -193,9 +237,17 @@ def poll_task(
                 detail="Task not found",
             )
 
+        public_status_value = result.status
+        if (
+            operation
+            and result.status == "PENDING"
+            and metadata.get("operation_status") in {"SUCCESS", "FAILURE", "REVOKED"}
+        ):
+            public_status_value = metadata["operation_status"]
+
         response: Dict[str, Any] = {
             "task_id": task_id,
-            "status": _public_status(result.status, metadata),
+            "status": _public_status(public_status_value, metadata),
             "result": None,
             "error": None,
         }
@@ -223,9 +275,14 @@ def poll_task(
                 except Exception:
                     response["error"] = "Unknown error occurred."
 
-        elif result.status == "PROCESSING":
+        elif result.status in {"PROCESSING", "STARTED"}:
             # Custom state set by update_state() inside the task
             response["result"] = result.info if isinstance(result.info, dict) else None
+
+        if operation and response["status"] == "SUCCESS" and operation.get("result"):
+            response["result"] = operation["result"]
+        if operation and response["status"] == "FAILURE" and not response["error"]:
+            response["error"] = operation.get("error_code") or "Task failed"
 
         return response
 

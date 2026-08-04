@@ -408,7 +408,11 @@ class MandatoryCampaignService:
                 ) from exc
         logger.error(
             "Mandatory campaign mutation failed",
-            extra={"error_type": type(exc).__name__},
+            extra={
+                "error_type": type(exc).__name__,
+                "provider_error_code": str(getattr(exc, "code", "")),
+                "provider_error_message": str(getattr(exc, "message", "")),
+            },
         )
         raise HTTPException(status_code=500, detail="Campaign mutation failed") from exc
 

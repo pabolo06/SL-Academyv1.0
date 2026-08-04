@@ -3,6 +3,16 @@ import CampaignEditorPage from '@/app/manager/tracks/[trackId]/campaign/page';
 import { mandatoryCampaignsApi, teamsApi, userApi } from '@/lib/api';
 import type { MandatoryCampaign, MandatoryCampaignStatusResponse } from '@/types';
 
+// The editor refuses to activate a campaign whose current due date is before
+// today, so the fixture date has to stay ahead of the wall clock.
+const mockDueDate = (() => {
+  const value = new Date();
+  value.setDate(value.getDate() + 30);
+  const month = String(value.getMonth() + 1).padStart(2, '0');
+  const day = String(value.getDate()).padStart(2, '0');
+  return `${value.getFullYear()}-${month}-${day}`;
+})();
+
 jest.mock('next/navigation', () => ({
   useParams: () => ({ trackId: 'track-1' }),
 }));
@@ -18,8 +28,8 @@ jest.mock('@/lib/hooks/useManagerData', () => ({
       trackId: 'track-1',
       trackTitle: 'Trilha UTI',
       status: 'draft',
-      originalDueDate: '2026-07-25',
-      currentDueDate: '2026-07-25',
+      originalDueDate: mockDueDate,
+      currentDueDate: mockDueDate,
       activatedAt: null,
       activatedBy: null,
       archivedAt: null,
@@ -73,8 +83,8 @@ describe('Campaign editor', () => {
           trackId: 'track-1',
           trackTitle: 'Trilha UTI',
           status: 'active',
-          originalDueDate: '2026-07-25',
-          currentDueDate: '2026-07-25',
+          originalDueDate: mockDueDate,
+          currentDueDate: mockDueDate,
           activatedAt: '2026-07-19T13:00:00Z',
           activatedBy: 'manager-1',
           archivedAt: null,
@@ -91,8 +101,8 @@ describe('Campaign editor', () => {
       id: 'campaign-1',
       status: 'archived',
       archivedAt: '2026-07-19T13:00:00Z',
-      originalDueDate: '2026-07-25',
-      currentDueDate: '2026-07-25',
+      originalDueDate: mockDueDate,
+      currentDueDate: mockDueDate,
       assignmentSummary: { currentCount: 0, completedCount: 1, pendingCount: 0, exitedCount: 3 },
     } satisfies MandatoryCampaignStatusResponse);
     jest.mocked(teamsApi.listTeams).mockResolvedValue([
@@ -164,7 +174,7 @@ describe('Campaign editor', () => {
 
     const betaTeam = await screen.findByLabelText(/Equipe Beta/);
     const emergencySector = screen.getByLabelText(/Emergência/);
-    const saveScopeButton = screen.getByRole('button', { name: /Salvar escopo/i });
+    const saveScopeButton = screen.getByRole('button', { name: /Salvar público/i });
     await act(async () => {
       fireEvent.click(betaTeam);
       fireEvent.click(emergencySector);
@@ -207,8 +217,13 @@ describe('Campaign editor', () => {
     fireEvent.click(screen.getByRole('button', { name: /Confirmar ativação/i }));
 
     await waitFor(() => {
+      expect(mandatoryCampaignsApi.replaceScope).toHaveBeenCalledWith('campaign-1', {
+        teamIds: ['team-1'],
+        sectorIds: ['sector-1'],
+        doctorOverrides: [{ doctorId: 'doctor-1', action: 'include' }],
+      });
       expect(mandatoryCampaignsApi.activate).toHaveBeenCalledWith('campaign-1', {
-        currentDueDate: '2026-07-25',
+        currentDueDate: mockDueDate,
       });
     });
   });

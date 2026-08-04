@@ -3,18 +3,19 @@
  */
 
 import { API_URL } from '../config';
-import { supabase, isSupabaseConfigured } from '../supabase';
 import { apiFetch, ApiError } from '../fetch';
 import { cacheClear } from '../cache';
+import { mutate as mutateGlobal } from 'swr';
 
 export { apiFetch, ApiError };
 
-// Token cache — avoids concurrent supabase.auth.getSession() calls that cause
-// "Lock stolen" errors when multiple API requests fire in parallel (Promise.all).
-let _tokenCache: { token: string; expiresAt: number } | null = null;
-let _tokenPromise: Promise<string | null> | null = null;
+let _csrfToken: string | null = null;
+let _csrfPromise: Promise<string> | null = null;
 
-type ApiRequestOptions = RequestInit & { timeoutMs?: number };
+type ApiRequestOptions = RequestInit & {
+  timeoutMs?: number;
+  skipIdempotencyKey?: boolean;
+};
 
 function isAbortError(error: unknown): boolean {
   return (typeof DOMException !== 'undefined' && error instanceof DOMException)
@@ -30,64 +31,118 @@ function createIdempotencyKey(): string {
   return `frontend-${randomId}`;
 }
 
+type ErrorBody = {
+  detail?: unknown;
+  error?: { message?: string };
+  message?: string;
+  request_id?: string;
+};
+
+export function getApiErrorCode(body: unknown): string | null {
+  if (!body || typeof body !== 'object') return null;
+  const detail = (body as ErrorBody).detail;
+  if (
+    typeof detail === 'string'
+    && ['AUTH_SESSION_INVALID', 'AUTH_SESSION_REVOKED', 'CSRF_TOKEN_EXPIRED'].includes(detail)
+  ) {
+    return detail;
+  }
+  if (detail && typeof detail === 'object') {
+    const code = (detail as { code?: unknown }).code;
+    if (typeof code === 'string') return code;
+  }
+  const error = (body as ErrorBody).error;
+  if (error && typeof error === 'object') {
+    const code = (error as { code?: unknown }).code;
+    if (typeof code === 'string') return code;
+  }
+  return null;
+}
+
+export async function getCsrfToken(force = false): Promise<string> {
+  if (_csrfPromise) return _csrfPromise;
+  if (_csrfToken && !force) return _csrfToken;
+  if (force) _csrfToken = null;
+
+  _csrfPromise = (async () => {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 10000);
+    try {
+      const response = await fetch(`${API_URL}/api/auth/csrf-token`, {
+        method: 'GET',
+        credentials: 'include',
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
+      });
+      let body: unknown;
+      try {
+        body = await response.json();
+      } catch {
+        body = undefined;
+      }
+      if (!response.ok) {
+        throw new ApiError(
+          response.status,
+          'Unable to obtain CSRF token',
+          body,
+          getApiErrorCode(body),
+        );
+      }
+      const token = body && typeof body === 'object'
+        ? (body as { csrf_token?: unknown }).csrf_token
+        : undefined;
+      if (typeof token !== 'string' || token.length < 16) {
+        throw new ApiError(503, 'Unable to obtain CSRF token', body);
+      }
+      _csrfToken = token;
+      return token;
+    } catch (error: unknown) {
+      if (error instanceof ApiError) throw error;
+      if (error instanceof Error && error.name === 'AbortError') {
+        throw new ApiError(503, 'Unable to obtain CSRF token');
+      }
+      throw new ApiError(503, 'Unable to obtain CSRF token');
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  })();
+
+  try {
+    return await _csrfPromise;
+  } finally {
+    _csrfPromise = null;
+  }
+}
+
+export function clearCsrfToken(): void {
+  _csrfToken = null;
+}
+
 function clearSessionPresence(): void {
   if (typeof document === 'undefined') return;
   const secure = window.location.protocol === 'https:' ? '; secure' : '';
   document.cookie = `sl_session_presence=; path=/; max-age=0; samesite=lax${secure}`;
 }
 
-function notifySessionExpired(): void {
+async function clearRemoteSWRCache(): Promise<void> {
+  // Session-scoped SWR data must not survive the redirect to login. Disabling
+  // revalidation also prevents mounted hooks from fetching again with a stale session.
+  await mutateGlobal(() => true, undefined, { revalidate: false });
+}
+
+async function notifySessionExpired(): Promise<void> {
   if (typeof window === 'undefined') return;
   cacheClear();
+  await clearRemoteSWRCache();
   clearSessionPresence();
   window.dispatchEvent(new Event('sl-academy:session-expired'));
 }
 
-if (typeof window !== 'undefined' && isSupabaseConfigured()) {
-  supabase.auth.onAuthStateChange(() => { _tokenCache = null; });
-}
-
-async function getAccessToken(): Promise<string | null> {
-  const now = Date.now();
-  if (_tokenCache && now < _tokenCache.expiresAt) return _tokenCache.token;
-  if (_tokenPromise) return _tokenPromise;
-  _tokenPromise = (async () => {
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      const token = session?.access_token ?? null;
-      if (token) _tokenCache = { token, expiresAt: now + 4_000 };
-      return token;
-    } catch (error: unknown) {
-      if (isAbortError(error)) {
-        await new Promise((r) => setTimeout(r, 100));
-        try {
-          const { data: { session } } = await supabase.auth.getSession();
-          const token = session?.access_token ?? null;
-          if (token) _tokenCache = { token, expiresAt: Date.now() + 4_000 };
-          return token;
-        } catch {
-          return null;
-        }
-      }
-      return null;
-    } finally {
-      _tokenPromise = null;
-    }
-  })();
-  return _tokenPromise;
-}
-
+/**
+ * Kept for upload callers during the cookie-session migration. Auth is sent
+ * by the browser cookie, never by a token persisted in browser storage.
+ */
 export async function getAuthHeaders(): Promise<Record<string, string>> {
-  try {
-    if (isSupabaseConfigured()) {
-      const token = await getAccessToken();
-      if (token) return { Authorization: `Bearer ${token}` };
-    }
-  } catch (e) {
-    if (process.env.NODE_ENV !== 'production') {
-      console.warn('Falha ao obter headers de autenticação:', e);
-    }
-  }
   return {};
 }
 
@@ -96,66 +151,89 @@ export async function fetchApi<T>(
   options: ApiRequestOptions = {}
 ): Promise<T> {
   const url = `${API_URL}${endpoint}`;
-  const { timeoutMs = 15000, ...requestOptions } = options;
+  const {
+    timeoutMs = 15000,
+    skipIdempotencyKey = false,
+    signal: externalSignal,
+    ...requestOptions
+  } = options;
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  const abortFromCaller = () => controller.abort();
+  if (externalSignal?.aborted) {
+    controller.abort();
+  } else {
+    externalSignal?.addEventListener('abort', abortFromCaller, { once: true });
+  }
 
   try {
-    const authHeaders = await getAuthHeaders();
     const headers = new Headers(requestOptions.headers);
-    if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
-    Object.entries(authHeaders).forEach(([name, value]) => {
-      if (!headers.has(name)) headers.set(name, value);
-    });
 
     const method = (requestOptions.method ?? 'GET').toUpperCase();
     const isMutation = method !== 'GET' && method !== 'HEAD';
-    if (isMutation && !headers.has('Idempotency-Key')) {
+    if (
+      isMutation
+      && !headers.has('Content-Type')
+      && !(requestOptions.body instanceof FormData)
+    ) {
+      headers.set('Content-Type', 'application/json');
+    }
+    if (isMutation && !skipIdempotencyKey && !headers.has('Idempotency-Key')) {
       headers.set('Idempotency-Key', createIdempotencyKey());
     }
-    if (isMutation && typeof window !== 'undefined' && !headers.has('Origin')) {
-      headers.set('Origin', window.location.origin);
-    }
-
-    const response = await fetch(url, {
-      ...requestOptions,
-      signal: controller.signal,
-      credentials: 'include',
-      headers,
-    });
-    clearTimeout(timeoutId);
-
-    if (!response.ok) {
-      let body: unknown;
-      try {
-        body = await response.json();
-      } catch {
-        body = { message: 'Unknown error' };
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const requestHeaders = new Headers(headers);
+      if (isMutation) {
+        const csrfToken = await getCsrfToken(attempt === 1);
+        requestHeaders.set('X-CSRF-Token', csrfToken);
       }
-      if (response.status === 401) notifySessionExpired();
 
-      const error = body as {
-        detail?: unknown;
-        error?: { message?: string };
-        message?: string;
-      };
-      // FastAPI returns { detail: "..." } or { detail: { message: "...", errors: [...] } }
-      const detail = error.detail;
-      const msg =
-        response.status === 403
-          ? 'Acesso negado'
-          : typeof detail === 'string'
-          ? detail
-          : typeof detail === 'object' && detail !== null && 'message' in detail
-          ? String(detail.message)
-          : error.error?.message || error.message || 'Request failed';
-      throw new ApiError(response.status, msg, body);
-    }
+      const response = await fetch(url, {
+        ...requestOptions,
+        signal: controller.signal,
+        credentials: 'include',
+        headers: requestHeaders,
+      });
 
-    if (response.status === 204 || response.headers.get('content-length') === '0') {
-      return undefined as T;
+      if (!response.ok) {
+        let body: unknown;
+        try {
+          body = await response.json();
+        } catch {
+          body = { message: 'Unknown error' };
+        }
+        const code = getApiErrorCode(body);
+        if (isMutation && attempt === 0 && code === 'CSRF_TOKEN_EXPIRED') {
+          clearCsrfToken();
+          continue;
+        }
+        if (
+          response.status === 401
+          && (code === 'AUTH_SESSION_INVALID' || code === 'AUTH_SESSION_REVOKED')
+        ) {
+          await notifySessionExpired();
+        }
+
+        const error = body as ErrorBody;
+        const detail = error.detail;
+        const msg =
+          typeof detail === 'string'
+            ? detail
+            : typeof detail === 'object' && detail !== null && 'message' in detail
+            ? String(detail.message)
+            : error.error?.message || error.message || 'Request failed';
+        throw new ApiError(response.status, msg, body, code);
+      }
+
+      clearTimeout(timeoutId);
+      if (response.status === 204 || response.headers.get('content-length') === '0') {
+        return undefined as T;
+      }
+      return response.json();
     }
-    return response.json();
+    throw new ApiError(403, 'CSRF token expired', {
+      detail: { code: 'CSRF_TOKEN_EXPIRED', message: 'CSRF token expired' },
+    });
   } catch (error: unknown) {
     clearTimeout(timeoutId);
     if (error instanceof ApiError) throw error;
@@ -165,6 +243,9 @@ export async function fetchApi<T>(
       console.error(`API Error at ${url}:`, message);
     }
     throw new ApiError(500, message, error);
+  } finally {
+    clearTimeout(timeoutId);
+    externalSignal?.removeEventListener('abort', abortFromCaller);
   }
 }
 

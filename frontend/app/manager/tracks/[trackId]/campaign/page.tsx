@@ -373,6 +373,7 @@ export default function CampaignEditorPage() {
     doctorOverrides.some((override) => override.action === 'include');
   const isDraft = campaign?.status === 'draft';
   const isActive = campaign?.status === 'active';
+  const canEditScope = isDraft || isActive;
 
   function toggleId(currentIds: string[], id: string): string[] {
     return currentIds.includes(id) ? currentIds.filter((currentId) => currentId !== id) : [...currentIds, id];
@@ -407,7 +408,7 @@ export default function CampaignEditorPage() {
   }
 
   async function saveScope() {
-    if (!campaign || !isDraft) return;
+    if (!campaign || !canEditScope) return;
     setAction('scope');
     setError(null);
     setNotice(null);
@@ -460,6 +461,11 @@ export default function CampaignEditorPage() {
     setError(null);
     setNotice(null);
     try {
+      await mandatoryCampaignsApi.replaceScope(campaign.id, {
+        teamIds: selectedTeamIds,
+        sectorIds: selectedSectorIds,
+        doctorOverrides,
+      });
       const activated = await mandatoryCampaignsApi.activate(campaign.id, { currentDueDate: dueDate });
       setDueDate(toDateInput(activated.currentDueDate));
       await refresh();
@@ -625,7 +631,7 @@ export default function CampaignEditorPage() {
                                 <input
                                   type="checkbox"
                                   checked={checked}
-                                  disabled={!isDraft}
+                                  disabled={!canEditScope}
                                   onChange={() => setSelectedTeamIds((current) => toggleId(current, team.id))}
                                   className="sr-only"
                                 />
@@ -664,7 +670,7 @@ export default function CampaignEditorPage() {
                                 <input
                                   type="checkbox"
                                   checked={checked}
-                                  disabled={!isDraft}
+                                  disabled={!canEditScope}
                                   onChange={() => setSelectedSectorIds((current) => toggleId(current, sector.id))}
                                   className="sr-only"
                                 />
@@ -701,7 +707,7 @@ export default function CampaignEditorPage() {
                                   <input
                                     type="checkbox"
                                     checked={Boolean(override)}
-                                    disabled={!isDraft}
+                                    disabled={!canEditScope}
                                     onChange={() => toggleDoctor(doctor.id)}
                                     className="sr-only"
                                   />
@@ -716,7 +722,7 @@ export default function CampaignEditorPage() {
                                 {override && (
                                   <select
                                     value={override.action}
-                                    disabled={!isDraft}
+                                    disabled={!canEditScope}
                                     onChange={(event) => updateDoctorAction(doctor.id, event.target.value as CampaignOverrideAction)}
                                     className="border border-white/10 bg-[#0D1C32] px-3 py-2 text-[10px] font-black uppercase tracking-widest text-white outline-none focus:border-[#00F5FF]/60"
                                   >
@@ -736,14 +742,14 @@ export default function CampaignEditorPage() {
                 {isActive && (
                   <div className="flex items-start gap-3 border border-[#00F5FF]/25 bg-[#00F5FF]/5 p-4 text-xs text-[#D6E3FF]/70">
                     <ShieldCheck size={17} className="mt-0.5 shrink-0 text-[#00F5FF]" />
-                    <span>O escopo de uma campanha ativa é histórico e não pode ser substituído. Altere somente o prazo vigente.</span>
+                    <span>Os ajustes de equipes, setores e exceções são aplicados imediatamente e as atribuições são reconciliadas.</span>
                   </div>
                 )}
                 <div className="flex flex-col gap-3 sm:flex-row sm:justify-end">
-                  {isDraft && (
+                  {canEditScope && (
                     <button type="button" onClick={() => void saveScope()} disabled={action !== null} className="inline-flex items-center justify-center gap-2 border border-[#E9C349]/50 px-5 py-3 text-[10px] font-black uppercase tracking-widest text-[#E9C349] hover:bg-[#E9C349]/10 disabled:opacity-50">
                       {action === 'scope' ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
-                      Salvar escopo
+                      {isActive ? 'Salvar ajustes de público' : 'Salvar público'}
                     </button>
                   )}
                   {isDraft && (

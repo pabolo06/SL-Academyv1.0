@@ -132,7 +132,7 @@ class TestIdempotencyOnApprove:
                 headers={"Idempotency-Key": "idem-key-abc"},
             )
 
-        assert resp.status_code == 410
+        assert resp.status_code == 503
 
 
 # ── S2.2.3 — Auth refresh returns ok ─────────────────────────────────────────
@@ -149,7 +149,9 @@ class TestAuthRefresh:
         """POST /api/auth/refresh with valid session returns 200 {"ok": True}."""
         patches = _auth_patches(MOCK_DOCTOR)
         with patches[0], patches[1]:
-            with patch("utils.session.session_manager.refresh_session", return_value=True):
+            with patch("utils.session.session_manager.refresh_session", return_value=True), patch(
+                "api.routes.auth.issue_csrf_token", return_value="csrf-test"
+            ):
                 resp = client.post("/api/auth/refresh")
 
         assert resp.status_code == 200

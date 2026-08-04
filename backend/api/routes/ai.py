@@ -3,11 +3,12 @@ SL Academy Platform - AI Routes
 Handles AI-powered recommendations
 """
 
+import asyncio
 import logging
 from typing import Any, List, Optional
-from uuid import UUID
+from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, status
 from pydantic import BaseModel, Field
 from supabase import Client
 
@@ -19,6 +20,7 @@ from models.ai import (
     ManagerAIQueuedResponse,
     ManagerAIPatternSummaryRequest,
 )
+from services.ai_task_operation_service import AITaskOperationError, AITaskOperationService
 from services.manager_ai_service import ManagerAIService
 from utils.celery_status import register_task
 from utils.rate_limiter import check_ai_request_rate_limit
@@ -54,7 +56,7 @@ class TaskStatusResponse(BaseModel):
     """Task status polling response"""
 
     task_id: str
-    status: str  # PENDING, PROCESSING, SUCCESS, FAILURE, RETRY
+    status: str  # PENDING, STARTED, SUCCESS, FAILURE, REVOKED
     result: Optional[Any] = None
     error: Optional[str] = None
 
@@ -74,16 +76,169 @@ def _require_source_identifier(request_data: ManagerAIInterventionSuggestionRequ
         )
 
 
-def _register_manager_ai_task(task_id: str, current_user: dict, task_type: str) -> None:
+def _register_manager_ai_task(
+    task_id: str,
+    current_user: dict,
+    task_type: str,
+    operation_id: Optional[str] = None,
+) -> None:
+    metadata = {
+        "task_scope": "manager_ai",
+        "task_type": task_type,
+        "hospital_id": str(current_user["hospital_id"]),
+        "status_contract": "canonical",
+    }
+    if operation_id:
+        metadata["operation_id"] = operation_id
     register_task(
         task_id,
         current_user["user_id"],
-        metadata={
-            "task_scope": "manager_ai",
-            "task_type": task_type,
-            "hospital_id": str(current_user["hospital_id"]),
-        },
+        metadata=metadata,
     )
+
+
+async def _run_with_timeout(operation, timeout_seconds: float, error_code: str) -> Any:
+    """Run a synchronous Supabase/Celery adapter outside the event loop."""
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(operation), timeout_seconds)
+    except asyncio.TimeoutError as exc:
+        response_status = (
+            status.HTTP_408_REQUEST_TIMEOUT
+            if error_code == "ai_validation_timeout"
+            else status.HTTP_503_SERVICE_UNAVAILABLE
+        )
+        raise HTTPException(
+            status_code=response_status,
+            detail={"code": error_code, "message": "AI operation timed out"},
+        ) from exc
+    except AITaskOperationError as exc:
+        response_status = (
+            status.HTTP_408_REQUEST_TIMEOUT
+            if error_code == "ai_validation_timeout"
+            else status.HTTP_503_SERVICE_UNAVAILABLE
+        )
+        raise HTTPException(
+            status_code=response_status,
+            detail={"code": error_code, "message": "AI operation metadata unavailable"},
+        ) from exc
+
+
+def _require_idempotency_key(idempotency_key: Optional[str]) -> str:
+    if not idempotency_key:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": "IDEMPOTENCY_KEY_REQUIRED", "message": "Idempotency-Key is required"},
+        )
+    if len(idempotency_key) > 255:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"code": "IDEMPOTENCY_KEY_TOO_LONG", "message": "Idempotency-Key is too long"},
+        )
+    return idempotency_key
+
+
+async def _queue_manager_ai_task(
+    *,
+    request_data: BaseModel,
+    current_user: dict,
+    task_type: str,
+    endpoint: str,
+    idempotency_key: str,
+    task,
+    validate,
+) -> ManagerAIQueuedResponse:
+    """Validate, durably claim, publish and transition one AI operation."""
+    payload = request_data.model_dump(mode="json")
+    task_id = str(uuid4())
+
+    await _run_with_timeout(validate, 3, "ai_validation_timeout")
+
+    def claim_operation() -> dict[str, Any]:
+        return AITaskOperationService().claim_operation(
+            operation_id=str(uuid4()),
+            task_id=task_id,
+            user_id=str(current_user["user_id"]),
+            hospital_id=str(current_user["hospital_id"]),
+            endpoint=endpoint,
+            task_type=task_type,
+            idempotency_key=idempotency_key,
+            payload=payload,
+        )
+
+    operation = await _run_with_timeout(claim_operation, 3, "ai_metadata_timeout")
+
+    if operation.get("idempotency_conflict"):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "IDEMPOTENCY_KEY_REUSED",
+                "message": "Idempotency-Key was already used with a different payload",
+            },
+        )
+
+    operation_id = str(operation.get("operation_id") or operation.get("id"))
+    persisted_task_id = str(
+        operation.get("operation_task_id") or operation.get("task_id") or task_id
+    )
+    operation_status = str(
+        operation.get("operation_status") or operation.get("status") or "CREATED"
+    )
+
+    # A completed or already queued operation is the idempotent response.  A
+    # CREATED operation has a fixed task id and may safely be retried/reconciled.
+    if operation_status != "CREATED":
+        await asyncio.to_thread(
+            _register_manager_ai_task,
+            persisted_task_id,
+            current_user,
+            task_type,
+            operation_id,
+        )
+        return ManagerAIQueuedResponse(task_id=persisted_task_id, status="queued")
+
+    try:
+        await _run_with_timeout(
+            lambda: task.apply_async(
+                args=[operation_id, str(current_user["hospital_id"]), payload],
+                task_id=persisted_task_id,
+            ),
+            5,
+            "ai_queue_timeout",
+        )
+    except HTTPException:
+        # The operation deliberately remains CREATED. A reconciliation retry
+        # can publish the same fixed task id without creating another operation.
+        raise
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"code": "ai_queue_timeout", "message": "AI queue unavailable"},
+        ) from exc
+
+    def mark_queued() -> dict[str, Any]:
+        return AITaskOperationService().mark_queued(operation_id, persisted_task_id)
+
+    try:
+        transition = await _run_with_timeout(mark_queued, 3, "ai_queue_timeout")
+        if not transition.get("updated", True) and transition.get("operation_status") == "CREATED":
+            raise AITaskOperationError("AI operation was not marked queued")
+    except HTTPException:
+        # Celery has accepted the task, but durable state did not advance.
+        raise
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"code": "ai_queue_timeout", "message": "AI queue metadata unavailable"},
+        ) from exc
+
+    await asyncio.to_thread(
+        _register_manager_ai_task,
+        persisted_task_id,
+        current_user,
+        task_type,
+        operation_id,
+    )
+    return ManagerAIQueuedResponse(task_id=persisted_task_id, status="queued")
 
 
 @router.post("/generate-recommendations", status_code=status.HTTP_202_ACCEPTED)
@@ -255,6 +410,7 @@ async def queue_manager_intervention_suggestion(
     request_data: ManagerAIInterventionSuggestionRequest,
     _rate_limit: None = Depends(check_ai_request_rate_limit),
     current_user: dict = Depends(require_role("manager")),
+    idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
 ):
     """
     Queue a reviewable managerial AI intervention draft.
@@ -264,32 +420,20 @@ async def queue_manager_intervention_suggestion(
     """
     try:
         _require_source_identifier(request_data)
-        ManagerAIService().validate_intervention_request(
-            hospital_id=current_user["hospital_id"],
-            payload=request_data,
-        )
-
         from tasks.ai_tasks import manager_intervention_suggestion_task
-
-        task = manager_intervention_suggestion_task.delay(
-            str(current_user["hospital_id"]),
-            request_data.model_dump(mode="json"),
-        )
-        _register_manager_ai_task(
-            task.id,
+        key = _require_idempotency_key(idempotency_key)
+        return await _queue_manager_ai_task(
+            request_data=request_data,
             current_user=current_user,
             task_type="manager_intervention_suggestion",
+            endpoint="/api/ai/manager/intervention-suggestions",
+            idempotency_key=key,
+            task=manager_intervention_suggestion_task,
+            validate=lambda: ManagerAIService().validate_intervention_request(
+                hospital_id=current_user["hospital_id"],
+                payload=request_data,
+            ),
         )
-
-        logger.info(
-            "Queued manager AI intervention suggestion task",
-            extra={
-                "task_id": task.id,
-                "hospital_id": current_user["hospital_id"],
-                "source_type": request_data.source_type.value,
-            },
-        )
-        return ManagerAIQueuedResponse(task_id=task.id, status="queued")
     except HTTPException:
         raise
     except Exception as exc:
@@ -312,6 +456,7 @@ async def queue_manager_pattern_summary(
     request_data: ManagerAIPatternSummaryRequest,
     _rate_limit: None = Depends(check_ai_request_rate_limit),
     current_user: dict = Depends(require_role("manager")),
+    idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
 ):
     """Queue a managerial summary of recurring doubts and educational patterns."""
     try:
@@ -322,31 +467,20 @@ async def queue_manager_pattern_summary(
                     detail="period_start must be before period_end",
                 )
 
-        ManagerAIService().validate_pattern_summary_request(
-            hospital_id=current_user["hospital_id"],
-            payload=request_data,
-        )
-
         from tasks.ai_tasks import manager_pattern_summary_task
-
-        task = manager_pattern_summary_task.delay(
-            str(current_user["hospital_id"]),
-            request_data.model_dump(mode="json"),
-        )
-        _register_manager_ai_task(
-            task.id,
+        key = _require_idempotency_key(idempotency_key)
+        return await _queue_manager_ai_task(
+            request_data=request_data,
             current_user=current_user,
             task_type="manager_pattern_summary",
+            endpoint="/api/ai/manager/pattern-summary",
+            idempotency_key=key,
+            task=manager_pattern_summary_task,
+            validate=lambda: ManagerAIService().validate_pattern_summary_request(
+                hospital_id=current_user["hospital_id"],
+                payload=request_data,
+            ),
         )
-
-        logger.info(
-            "Queued manager AI pattern summary task",
-            extra={
-                "task_id": task.id,
-                "hospital_id": current_user["hospital_id"],
-            },
-        )
-        return ManagerAIQueuedResponse(task_id=task.id, status="queued")
     except HTTPException:
         raise
     except Exception as exc:
@@ -377,10 +511,21 @@ async def get_task_status(
     """
     from utils.celery_status import poll_task
 
-    data = poll_task(
-        task_id,
-        owner_user_id=current_user["user_id"],
-        owner_hospital_id=current_user["hospital_id"],
-    )
+    try:
+        data = await asyncio.wait_for(
+            asyncio.to_thread(
+                poll_task,
+                task_id,
+                owner_user_id=current_user["user_id"],
+                owner_hospital_id=current_user["hospital_id"],
+                require_registered=True,
+            ),
+            2,
+        )
+    except asyncio.TimeoutError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"code": "ai_status_timeout", "message": "AI task status unavailable"},
+        ) from exc
     logger.info(f"Task status polled: {task_id} → {data['status']} (user: {current_user['email']})")
     return TaskStatusResponse(**data)

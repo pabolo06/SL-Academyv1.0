@@ -560,6 +560,7 @@ export interface User {
   is_focal_point: boolean;
   hospital_id?: string;
   primary_team?: PrimaryTeamRef | null;
+  activation_status?: 'active' | 'pending';
   created_at: string;
   deleted_at?: string;
 }
@@ -1299,11 +1300,251 @@ export interface ManagerAIPatternSummaryResult {
   factors_used: string[];
 }
 
-export type ManagerAITaskStatusValue = 'queued' | 'running' | 'completed' | 'failed';
+export type ManagerAITaskStatusValue = 'PENDING' | 'STARTED' | 'SUCCESS' | 'FAILURE' | 'REVOKED';
 
 export interface ManagerAITaskStatus<T = unknown> {
   task_id: string;
   status: ManagerAITaskStatusValue;
   result?: T | null;
   error?: string | null;
+}
+
+// ── PA Results Types ─────────────────────────────────────────────────────────
+
+export type PACampaignStatus = 'draft' | 'active' | 'archived';
+export type PASelectionSource = 'effective_scope' | 'explicit_inclusion' | 'history' | 't0';
+export type PAVersionType = 'initial' | 'correction' | 'void' | 'reopen';
+export type PAEntryStatus = 'active' | 'void';
+export type PAAnalysisWindowDays = 30 | 60 | 90;
+export type PAAnalysisAvailability = 'available' | 'missing' | 'void' | 'excluded';
+export type PAAnalysisRateState = 'available' | 'not_applicable';
+export type PAAnalysisComparisonState =
+  | 'available'
+  | 't0_pending'
+  | 'window_incomplete'
+  | 'inactive_context';
+export type PAT0Status = 'fixed' | 'pending';
+export type PAT0PendingReason = 'no_eligible_doctors' | 'completion_below_threshold';
+
+export interface PACampaign {
+  id: string;
+  trackTitle: string;
+  status: PACampaignStatus;
+  isActive: boolean;
+  hasHistory: boolean;
+  hasT0: boolean;
+}
+
+export interface PASector {
+  id: string;
+  name: string;
+  isActive: boolean;
+  selectionSources: PASelectionSource[];
+  hasHistory: boolean;
+  hasT0: boolean;
+}
+
+export interface PAInsurancePlan {
+  id: string;
+  displayName: string;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PAInsurancePlanStatus {
+  id: string;
+  isActive: boolean;
+  updatedAt: string;
+}
+
+export interface PACounters {
+  paVisits: number;
+  paOriginatedAdmissions: number;
+  wardOriginatedRequests: number;
+  wardDenials: number;
+  icuOriginatedRequests: number;
+  icuAsWardCases: number;
+}
+
+export interface PACountersNullable {
+  paVisits: number | null;
+  paOriginatedAdmissions: number | null;
+  wardOriginatedRequests: number | null;
+  wardDenials: number | null;
+  icuOriginatedRequests: number | null;
+  icuAsWardCases: number | null;
+}
+
+export interface PAEntry extends PACountersNullable {
+  entryId: string;
+  sectorId: string;
+  insurancePlanId: string;
+  competenceMonth: string;
+  currentVersionId: string | null;
+  status: PAEntryStatus;
+  versionType: PAVersionType;
+  reason: string | null;
+  createdBy: string;
+  createdByName: string;
+  createdAt: string;
+}
+
+export interface PAChangedField {
+  field: string;
+  previousValue: unknown;
+  newValue: unknown;
+}
+
+export interface PAVersion extends PACountersNullable {
+  entryId: string;
+  versionId: string;
+  versionType: PAVersionType;
+  status: PAEntryStatus;
+  sectorId: string;
+  insurancePlanId: string;
+  competenceMonth: string;
+  previousVersionId: string | null;
+  reason: string | null;
+  createdBy: string;
+  createdByName: string;
+  createdAt: string;
+  changedFields: PAChangedField[];
+}
+
+export interface PAListResponse<T> {
+  items: T[];
+  nextCursor: string | null;
+}
+
+export interface PAEntryFilters {
+  cursor?: string | null;
+  limit?: number;
+  sectorId?: string | null;
+  insurancePlanId?: string | null;
+  competenceFrom?: string | null;
+  competenceTo?: string | null;
+  includeVoid?: boolean;
+}
+
+export interface PAHistoryFilters {
+  sectorId: string;
+  insurancePlanId: string;
+  competenceMonth?: string | null;
+  versionType?: PAVersionType | null;
+  status?: PAEntryStatus | null;
+  entryId?: string | null;
+  versionId?: string | null;
+  cursor?: string | null;
+  limit?: number;
+}
+
+export interface PAInsurancePlanStatusUpdate {
+  isActive: boolean;
+  campaignId?: string | null;
+  sectorId?: string | null;
+  reason: string;
+}
+
+export interface PAEntryCreate extends PACounters {
+  sectorId: string;
+  competenceMonth: string;
+  insurancePlanId: string;
+}
+
+export interface PAEntryCorrection extends PACounters {
+  expectedVersionId: string;
+  reason: string;
+}
+
+export interface PAEntryVoid {
+  expectedVersionId: string;
+  reason: string;
+}
+
+export interface PAEntryReopen extends PACounters {
+  expectedVersionId: string;
+  reason: string;
+}
+
+export interface PAAnalysisRate {
+  numerator: number | null;
+  denominator: number | null;
+  percentage: number | null;
+  state: PAAnalysisRateState;
+}
+
+export interface PAAnalysisRates {
+  paConversion: PAAnalysisRate;
+  wardDenial: PAAnalysisRate;
+  icuReclassification: PAAnalysisRate;
+}
+
+export interface PAAnalysisT0 {
+  status: PAT0Status;
+  pendingReason: PAT0PendingReason | null;
+  effectiveAt: string | null;
+  fixedAt: string | null;
+  eligibleCount: number;
+  completedCount: number;
+  adherenceState: PAAnalysisRateState;
+  adherencePercentage: number | null;
+}
+
+export interface PAAnalysisMonthly extends PACountersNullable {
+  competenceMonth: string;
+  availability: PAAnalysisAvailability;
+  rates: PAAnalysisRates;
+}
+
+export interface PAConsolidatedPeriod extends PACounters {
+  rates: PAAnalysisRates;
+}
+
+export interface PAAnalysisPeriod {
+  months: string[];
+  consolidated: PAConsolidatedPeriod | null;
+}
+
+export interface PAAbsoluteDifferences extends PACounters {}
+
+export interface PAPercentagePointDifferences {
+  paConversion: number | null;
+  wardDenial: number | null;
+  icuReclassification: number | null;
+}
+
+export interface PAAnalysisComparison {
+  state: PAAnalysisComparisonState;
+  before: PAAnalysisPeriod;
+  after: PAAnalysisPeriod;
+  absoluteDifferences: PAAbsoluteDifferences | null;
+  percentagePointDifferences: PAPercentagePointDifferences | null;
+  label: string;
+}
+
+export interface PAAnalysisContext {
+  campaignId: string;
+  sectorId: string;
+  insurancePlanId: string;
+  windowDays: PAAnalysisWindowDays;
+  campaignActive: boolean;
+  sectorActive: boolean;
+  insurancePlanActive: boolean;
+}
+
+export interface PAAnalysis {
+  context: PAAnalysisContext;
+  t0: PAAnalysisT0;
+  monthly: PAAnalysisMonthly[];
+  comparison: PAAnalysisComparison;
+  pendingCompetences: string[];
+  voidCompetences: string[];
+}
+
+export interface PAContext {
+  campaignId: string;
+  sectorId: string;
+  insurancePlanId: string;
+  windowDays: PAAnalysisWindowDays;
 }

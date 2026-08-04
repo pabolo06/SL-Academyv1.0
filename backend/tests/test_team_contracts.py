@@ -3,7 +3,7 @@
 import os
 import sys
 from typing import Any, Optional
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import UUID
 
 import pytest
@@ -127,6 +127,7 @@ class _FakeDb:
                     "role": "doctor",
                     "is_focal_point": False,
                     "created_at": "2026-01-01T00:00:00",
+                    "activated_at": "2026-01-01T08:00:00+00:00",
                     "deleted_at": None,
                 },
                 {
@@ -136,6 +137,7 @@ class _FakeDb:
                     "role": "doctor",
                     "is_focal_point": False,
                     "created_at": "2026-01-02T00:00:00",
+                    "activated_at": None,
                     "deleted_at": None,
                 },
                 {
@@ -145,6 +147,7 @@ class _FakeDb:
                     "role": "manager",
                     "is_focal_point": False,
                     "created_at": "2026-01-03T00:00:00",
+                    "activated_at": "2026-01-03T08:00:00+00:00",
                     "deleted_at": None,
                 },
                 {
@@ -154,6 +157,7 @@ class _FakeDb:
                     "role": "doctor",
                     "is_focal_point": False,
                     "created_at": "2026-01-04T00:00:00",
+                    "activated_at": None,
                     "deleted_at": None,
                 },
             ],
@@ -606,7 +610,17 @@ class TestAdminUsersPrimaryTeam:
 
     def test_list_users_includes_primary_team_for_doctors(self) -> None:
         patches = _auth_patches(MOCK_MANAGER)
-        with patches[0], patches[1], patch("api.routes.admin.get_admin_db", return_value=_FakeDb()):
+        auth_users = {
+            DOCTOR_ID: {"email": "doctor.assigned@test.com"},
+            UNASSIGNED_DOCTOR_ID: {"email": "doctor.unassigned@test.com"},
+            MANAGER_ID: {"email": "manager@test.com"},
+        }
+        with (
+            patches[0],
+            patches[1],
+            patch("api.routes.admin.get_admin_db", return_value=_FakeDb()),
+            patch("api.routes.admin._load_auth_users_by_id", new=AsyncMock(return_value=auth_users)),
+        ):
             response = _client().get("/api/admin/users")
 
         assert response.status_code == 200
@@ -620,10 +634,21 @@ class TestAdminUsersPrimaryTeam:
         }
         assert data[1]["primary_team"] is None
         assert data[2]["primary_team"] is None
+        assert data[0]["email"] == "doctor.assigned@test.com"
+        assert data[0]["activation_status"] == "active"
+        assert data[1]["activation_status"] == "pending"
 
     def test_list_users_filters_by_primary_team_inside_manager_hospital(self) -> None:
         patches = _auth_patches(MOCK_MANAGER)
-        with patches[0], patches[1], patch("api.routes.admin.get_admin_db", return_value=_FakeDb()):
+        auth_users = {
+            DOCTOR_ID: {"email": "doctor.assigned@test.com"}
+        }
+        with (
+            patches[0],
+            patches[1],
+            patch("api.routes.admin.get_admin_db", return_value=_FakeDb()),
+            patch("api.routes.admin._load_auth_users_by_id", new=AsyncMock(return_value=auth_users)),
+        ):
             response = _client().get(f"/api/admin/users?team_id={TEAM_ID}")
 
         assert response.status_code == 200
@@ -635,6 +660,9 @@ class TestAdminUsersPrimaryTeam:
                 "role": "doctor",
                 "is_focal_point": False,
                 "created_at": "2026-01-01T00:00:00",
+                "activated_at": "2026-01-01T08:00:00+00:00",
+                "email": "doctor.assigned@test.com",
+                "activation_status": "active",
                 "primary_team": {
                     "id": TEAM_ID,
                     "name": "Emergency",
@@ -646,7 +674,12 @@ class TestAdminUsersPrimaryTeam:
 
     def test_list_users_does_not_leak_other_hospital_team_filter(self) -> None:
         patches = _auth_patches(MOCK_MANAGER)
-        with patches[0], patches[1], patch("api.routes.admin.get_admin_db", return_value=_FakeDb()):
+        with (
+            patches[0],
+            patches[1],
+            patch("api.routes.admin.get_admin_db", return_value=_FakeDb()),
+            patch("api.routes.admin._load_auth_users_by_id", new=AsyncMock(return_value={})),
+        ):
             response = _client().get(f"/api/admin/users?team_id={OTHER_TEAM_ID}")
 
         assert response.status_code == 200

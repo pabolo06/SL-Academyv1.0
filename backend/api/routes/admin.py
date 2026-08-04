@@ -5,23 +5,41 @@ Handles administrative operations like purging deleted records and user manageme
 
 import logging
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Optional, Self
 from urllib.parse import parse_qs, urlencode, urlparse
 from uuid import UUID
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 from supabase import Client
 
-from core.cache import get_cache_stats
+from core.cache import CacheDependencyUnavailable, get_cache_stats
 from core.config import settings
 from core.database import get_admin_db, get_db
 from middleware.auth import require_role
 from services.admin_supabase import get_admin_supabase
 from utils.purge_deleted import purge_service
+from utils.csrf import validate_mutation_source
+from utils.session import SessionDependencyUnavailable, session_manager
 
 logger = logging.getLogger(__name__)
+
+
+def _raise_admin_dependency_unavailable(operation: str, exc: Exception) -> None:
+    """Convert administrative dependency failures into a stable 503 response."""
+    logger.error(
+        "Administrative dependency unavailable.",
+        extra={"operation": operation, "error_type": type(exc).__name__},
+    )
+    raise HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail={
+            "code": "AUTH_SESSION_REVOCATION_UNAVAILABLE",
+            "message": "A required service is temporarily unavailable",
+        },
+        headers={"Retry-After": str(settings.rate_limit_unavailable_retry_after_seconds)},
+    ) from exc
 
 
 class InviteUserRequest(BaseModel):
@@ -31,12 +49,96 @@ class InviteUserRequest(BaseModel):
 
 
 class UpdateUserRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     full_name: Optional[str] = None
     role: Optional[str] = None
     is_focal_point: Optional[bool] = None
 
+    @model_validator(mode="after")
+    def reject_explicit_nulls(self) -> Self:
+        for field_name in self.model_fields_set:
+            if getattr(self, field_name) is None:
+                raise ValueError(f"{field_name} cannot be null")
+        return self
+
+
+class PurgeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    confirm: StrictBool = False
+
+
+class PurgeResponse(BaseModel):
+    """Stable response shared by both destructive purge aliases."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    dry_run: bool
+    total_purged: int = Field(ge=0)
+    purged_by_table: dict[str, int]
+
 
 router = APIRouter()
+
+
+def _get_purge_hospital_id(current_user: dict) -> str:
+    """Return the canonical tenant id from the authoritative session."""
+    raw_hospital_id = current_user.get("hospital_id")
+    try:
+        return str(UUID(str(raw_hospital_id)))
+    except (AttributeError, TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"code": "AUTH_FORBIDDEN", "message": "A valid hospital is required"},
+        ) from exc
+
+
+def _require_purge_confirmation(dry_run: bool, body: Optional[PurgeRequest]) -> None:
+    """Require an explicit JSON confirmation only for permanent execution."""
+    if dry_run or (body is not None and body.confirm is True):
+        return
+    raise HTTPException(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        detail={
+            "code": "REQUEST_VALIDATION_ERROR",
+            "message": "confirm=true is required for destructive execution",
+            "errors": [
+                {
+                    "field": "confirm",
+                    "message": "confirm must be true when dry_run is false",
+                    "type": "value_error",
+                }
+            ],
+        },
+    )
+
+
+async def _load_auth_users_by_id() -> dict[str, dict]:
+    """Load Auth records so managers can see whether invited accounts were activated."""
+    admin_svc = get_admin_supabase()
+    service_key = admin_svc.supabase_key
+    auth_users: dict[str, dict] = {}
+    page = 1
+    per_page = 1000
+
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        while True:
+            response = await client.get(
+                f"{settings.supabase_url}/auth/v1/admin/users",
+                headers={
+                    "apikey": service_key,
+                    "Authorization": f"Bearer {service_key}",
+                },
+                params={"page": page, "per_page": per_page},
+            )
+            response.raise_for_status()
+            users = response.json().get("users", []) or []
+
+            auth_users.update({user["id"]: user for user in users if user.get("id")})
+            if len(users) < per_page:
+                return auth_users
+            page += 1
 
 
 # ─── Invite-link helpers ───────────────────────────────────────────────────────
@@ -126,7 +228,7 @@ async def list_users(
 
     query = (
         svc.from_("profiles")
-        .select("id, full_name, role, is_focal_point, created_at, hospital_id")
+        .select("id, full_name, role, is_focal_point, created_at, activated_at, hospital_id")
         .eq("hospital_id", hospital_id)
         .is_("deleted_at", "null")
     )
@@ -135,10 +237,13 @@ async def list_users(
 
     response = query.order("created_at", desc=False).execute()
     users = response.data or []
+    auth_users_by_id = await _load_auth_users_by_id()
 
     return [
         {
             **user,
+            "email": auth_users_by_id.get(user["id"], {}).get("email"),
+            "activation_status": "active" if user.get("activated_at") else "pending",
             "primary_team": primary_teams_by_doctor.get(user["id"])
             if user.get("role") == "doctor"
             else None,
@@ -198,9 +303,11 @@ def _load_primary_teams_by_doctor(
     }
 
 
-@router.post("/purge", status_code=status.HTTP_200_OK)
-@router.post("/purge-deleted", status_code=status.HTTP_200_OK)
+@router.post("/purge", response_model=PurgeResponse, status_code=status.HTTP_200_OK)
+@router.post("/purge-deleted", response_model=PurgeResponse, status_code=status.HTTP_200_OK)
 async def purge_deleted_records(
+    request: Request,
+    body: Optional[PurgeRequest] = Body(default=None),
     dry_run: bool = Query(False, description="If true, only count records without deleting"),
     current_user: dict = Depends(require_role("manager")),
     db: Client = Depends(get_db),
@@ -215,14 +322,32 @@ async def purge_deleted_records(
 
     Returns summary with count of purged records per table.
     """
+    validate_mutation_source(request, current_user, require_token=True)
+    hospital_id = _get_purge_hospital_id(current_user)
+    _require_purge_confirmation(dry_run, body)
     try:
         result = await purge_service.purge_all_tables(
-            db=db, hospital_id=current_user["hospital_id"], dry_run=dry_run
+            db=db, hospital_id=hospital_id, dry_run=dry_run
         )
+        if result.get("errors"):
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail={
+                    "code": "AUTH_SESSION_REVOCATION_UNAVAILABLE",
+                    "message": "Purge dependencies are temporarily unavailable",
+                },
+                headers={
+                    "Retry-After": str(settings.rate_limit_unavailable_retry_after_seconds)
+                },
+            )
 
         logger.info(
-            f"Purge operation {'(dry run) ' if dry_run else ''}completed by {current_user['email']}: "
-            f"{result['total_purged']} records"
+            "Purge operation completed.",
+            extra={
+                "dry_run": dry_run,
+                "total_purged": result["total_purged"],
+                "operation": "purge_deleted_records",
+            },
         )
 
         # Log purge operation
@@ -232,7 +357,7 @@ async def purge_deleted_records(
             db=db,
             event_type="purge_deleted_records",
             user_id=current_user["user_id"],
-            hospital_id=current_user["hospital_id"],
+            hospital_id=hospital_id,
             details={
                 "dry_run": dry_run,
                 "total_purged": result["total_purged"],
@@ -240,14 +365,40 @@ async def purge_deleted_records(
             },
         )
 
-        return result
-
-    except Exception as e:
-        logger.error(f"Error during purge operation: {str(e)}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="An error occurred during purge operation",
+        return PurgeResponse(
+            dry_run=dry_run,
+            total_purged=result["total_purged"],
+            purged_by_table=result["purged_by_table"],
         )
+
+    except HTTPException:
+        raise
+    except CacheDependencyUnavailable as exc:
+        logger.error(
+            "Purge dependency unavailable.",
+            extra={"error_type": type(exc).__name__},
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "AUTH_SESSION_REVOCATION_UNAVAILABLE",
+                "message": "A required service is temporarily unavailable",
+            },
+            headers={"Retry-After": str(settings.rate_limit_unavailable_retry_after_seconds)},
+        ) from exc
+    except Exception as exc:
+        logger.error(
+            "Purge operation failed.",
+            extra={"error_type": type(exc).__name__},
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "AUTH_SESSION_REVOCATION_UNAVAILABLE",
+                "message": "A required service is temporarily unavailable",
+            },
+            headers={"Retry-After": str(settings.rate_limit_unavailable_retry_after_seconds)},
+        ) from exc
 
 
 @router.get("/cache/stats", status_code=status.HTTP_200_OK)
@@ -266,16 +417,32 @@ async def get_cache_statistics(current_user: dict = Depends(require_role("manage
     try:
         stats = await get_cache_stats()
 
-        logger.info(f"Cache stats requested by {current_user['email']}")
+        logger.info("Cache statistics requested.")
 
         return stats
 
-    except Exception as e:
-        logger.error(f"Error getting cache stats: {str(e)}")
+    except CacheDependencyUnavailable as exc:
+        logger.error(
+            "Cache statistics dependency unavailable.",
+            extra={"error_type": type(exc).__name__},
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "AUTH_SESSION_REVOCATION_UNAVAILABLE",
+                "message": "A required service is temporarily unavailable",
+            },
+            headers={"Retry-After": str(settings.rate_limit_unavailable_retry_after_seconds)},
+        ) from exc
+    except Exception as exc:
+        logger.error(
+            "Cache statistics operation failed.",
+            extra={"error_type": type(exc).__name__},
+        )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="An error occurred while fetching cache statistics",
-        )
+            detail={"code": "INTERNAL_ERROR", "message": "An internal error occurred"},
+        ) from exc
 
 
 # ─── User Management ──────────────────────────────────────────────────────────
@@ -517,7 +684,7 @@ async def invite_user(
             on_conflict="id",
         ).execute()
 
-        logger.info(f"User {request.email} invited by {current_user['email']}")
+        logger.info("User invitation completed.")
         return {
             "status": "invited",
             "user_id": user_id,
@@ -527,10 +694,16 @@ async def invite_user(
 
     except HTTPException:
         raise
-    except Exception as e:
+    except Exception as exc:
         # Log only type to avoid exposing tokens or sensitive URLs in logs.
-        logger.error(f"Unexpected error inviting user {request.email}: {type(e).__name__}")
-        raise HTTPException(status_code=500, detail="Error inviting user")
+        logger.error(
+            "User invitation failed.",
+            extra={"error_type": type(exc).__name__},
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={"code": "INTERNAL_ERROR", "message": "An internal error occurred"},
+        ) from exc
 
 
 @router.patch("/users/{user_id}", status_code=status.HTTP_200_OK)
@@ -543,45 +716,73 @@ async def update_user(
     """Update a user profile (manager only, same hospital)"""
     hospital_id = current_user["hospital_id"]
 
-    check = (
-        db.from_("profiles")
-        .select("hospital_id")
-        .eq("id", user_id)
-        .is_("deleted_at", "null")
-        .maybe_single()
-        .execute()
-    )
+    try:
+        check = (
+            db.from_("profiles")
+            .select("id, hospital_id, full_name, role, is_focal_point")
+            .eq("id", user_id)
+            .eq("hospital_id", hospital_id)
+            .is_("deleted_at", "null")
+            .maybe_single()
+            .execute()
+        )
+    except Exception as exc:
+        _raise_admin_dependency_unavailable("update_user_scope_lookup", exc)
     if not check.data or check.data["hospital_id"] != hospital_id:
         raise HTTPException(status_code=404, detail="User not found")
 
+    current_profile = check.data
+    if current_profile.get("role") not in ("manager", "doctor"):
+        raise HTTPException(status_code=409, detail="User role is not eligible for update")
+
     updates: dict = {}
-    if request.full_name is not None:
+    if "full_name" in request.model_fields_set and request.full_name != current_profile.get(
+        "full_name"
+    ):
         updates["full_name"] = request.full_name
-    if request.role is not None:
+    if "role" in request.model_fields_set:
         if request.role not in ("manager", "doctor"):
             raise HTTPException(status_code=400, detail="Invalid role")
-        updates["role"] = request.role
-    if request.is_focal_point is not None:
+        if request.role != current_profile.get("role"):
+            updates["role"] = request.role
+    if (
+        "is_focal_point" in request.model_fields_set
+        and request.is_focal_point != current_profile.get("is_focal_point")
+    ):
         updates["is_focal_point"] = request.is_focal_point
 
     if not updates:
         raise HTTPException(status_code=400, detail="No updates provided")
 
-    get_admin_db().from_("profiles").update(updates).eq("id", user_id).execute()
+    try:
+        admin_db = get_admin_db()
+    except Exception as exc:
+        _raise_admin_dependency_unavailable("update_user_admin_client", exc)
 
-    # Revoke existing sessions immediately when a role change is applied
     if "role" in updates:
         try:
-            get_admin_db().table("session_revocations").insert(
-                {
-                    "user_id": user_id,
-                    "reason": f"Role changed to {updates['role']}",
-                }
-            ).execute()
-        except Exception as _e:
-            logger.warning(f"Could not insert session revocation for {user_id}: {_e}")
+            session_manager.revoke_user_sessions(user_id, reason="role_changed")
+        except (SessionDependencyUnavailable, ValueError) as exc:
+            _raise_admin_dependency_unavailable("update_user_session_revocation", exc)
 
-    logger.info(f"User {user_id} updated by {current_user['email']}: {updates}")
+    try:
+        update_query = (
+            admin_db.from_("profiles")
+            .update(updates)
+            .eq("id", user_id)
+            .eq("role", current_profile["role"])
+        )
+        update_response = update_query.execute()
+    except Exception as exc:
+        _raise_admin_dependency_unavailable("update_user_write", exc)
+
+    if not update_response.data:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="User changed concurrently; retry the operation",
+        )
+
+    logger.info("Administrative user update completed.", extra={"fields": sorted(updates)})
     return {"status": "updated", "user_id": user_id}
 
 
@@ -657,8 +858,11 @@ async def delete_user(
         raise HTTPException(status_code=400, detail="Cannot delete your own account")
 
     # Service-role client: tenancy enforced server-side via current_user
-    svc = get_admin_db()
-    check = svc.from_("profiles").select("hospital_id, deleted_at").eq("id", user_id).execute()
+    try:
+        svc = get_admin_db()
+        check = svc.from_("profiles").select("hospital_id, deleted_at").eq("id", user_id).execute()
+    except Exception as exc:
+        _raise_admin_dependency_unavailable("delete_user_scope_lookup", exc)
     if not check.data:
         raise HTTPException(status_code=404, detail="User not found")
     row = check.data[0]
@@ -667,8 +871,11 @@ async def delete_user(
     if row.get("deleted_at"):
         raise HTTPException(status_code=400, detail="User already deleted")
 
-    svc.from_("profiles").update({"deleted_at": datetime.now(timezone.utc).isoformat()}).eq(
-        "id", user_id
-    ).execute()
+    try:
+        svc.from_("profiles").update({"deleted_at": datetime.now(timezone.utc).isoformat()}).eq(
+            "id", user_id
+        ).execute()
+    except Exception as exc:
+        _raise_admin_dependency_unavailable("delete_user_write", exc)
     logger.info(f"User {user_id} soft-deleted by {current_user['email']}")
     return {"status": "deleted", "user_id": user_id}

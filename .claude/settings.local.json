@@ -118,7 +118,25 @@
       "Bash(python -c \"import re; f=open\\('.env'\\); lines=[l.strip\\(\\) for l in f if 'SERVICE_ROLE' in l]; f.close\\(\\); k = lines[0].split\\('=',1\\)[1] if lines else ''; print\\('format:', k[:15] if k else 'EMPTY', '...'\\); jwt_ok = bool\\(re.match\\(r'^[A-Za-z0-9-_=]+\\\\.[A-Za-z0-9-_=]+\\\\\\\\.?[A-Za-z0-9-_.+/=]*$', k or ''\\)\\); print\\('is_valid_jwt:', jwt_ok\\)\")",
       "Bash(python -c \"f=open\\('.env'\\); lines=[l.strip\\(\\) for l in f if l.strip\\(\\) and not l.startswith\\('#'\\)]; f.close\\(\\); [print\\(l.split\\('='\\)[0]\\) for l in lines]\")",
       "Bash(supabase --version)",
-      "Bash(echo \"exit: $?\")"
+      "Bash(echo \"exit: $?\")",
+      "Bash(.venv311/Scripts/python.exe -m flake8 /tmp/head_main.py --max-line-length=100 --ignore=E501,W503 --select=F811,E402)",
+      "Bash(.venv311/Scripts/python.exe -m flake8 /tmp/head_celery.py --max-line-length=100 --ignore=E501,W503 --select=E402)",
+      "Bash(echo \"=== TSC EXIT: $? ===\")",
+      "Bash(.venv311/Scripts/python.exe -m pytest tests/ -q -p no:cacheprovider)",
+      "Bash(grep -vE \"PydanticDeprecated|warnings.warn|class-based|min_items|max_items|@validator|migration|Docs:|^\\\\s*$|models\\\\\\\\\\\\\\\\|api\\\\\\\\\\\\\\\\|^\\\\s+class |^\\\\s+options|^\\\\s+@\")",
+      "Bash(.venv311/Scripts/python.exe -m pytest tests/test_rostering_routes.py tests/test_shift_swap_routes.py tests/test_sprint0_routes.py -q -p no:cacheprovider)",
+      "Bash(.venv311/Scripts/python.exe -m pytest \"tests/test_shift_swap_routes.py::TestMyEliteStatus::test_ouro_rank\" -q)",
+      "Bash(.venv311/Scripts/python.exe -m pytest tests/test_rostering_routes.py::TestApproveSwap::test_approve_swap_not_manager tests/test_rostering_routes.py::TestApproveSwapExists::test_approve_swap_exists tests/test_shift_swap_routes.py::TestRejectSwapRequest::test_reject_happy_path_returns_rejected_status tests/test_sprint0_routes.py::TestIdempotencyOnApprove::test_idempotency_on_approve_cached tests/test_shift_swap_routes.py::TestValidateSwapConstraintsPerRuleIsolation::test_rule4_exception_does_not_block_is_valid --tb=line -q)",
+      "mcp__vercel__list_deployments",
+      "mcp__vercel__get_deployment",
+      "Bash(git check-ignore *)",
+      "Bash(grep -iE \"eyJ[A-Za-z0-9_-]{20,}|service_role|sk-[A-Za-z0-9]{20,}|SUPABASE_SERVICE|password\\\\s*[:=]\\\\s*[\\\\\"'][^\\\\\"']+\")",
+      "Bash(echo \"=== JEST EXIT: $? ===\")",
+      "Bash(NEXT_PUBLIC_SUPABASE_URL=https://placeholder.supabase.co NEXT_PUBLIC_API_URL=http://localhost:8000 NEXT_PUBLIC_SUPABASE_ANON_KEY=placeholder_anon_key rtk npm run test:ci)",
+      "Bash(echo \"JEST_REAL_EXIT=$?\")",
+      "Bash(py --version)",
+      "Bash(python \"C:/Users/pablo/AppData/Local/Temp/claude/c--Users-pablo-OneDrive-Documentos-Oslo/8826fcf0-c832-41ff-a766-72b4f1ed3b8d/scratchpad/inspect.py\")",
+      "Bash(python -c \"import ftfy; print\\('ftfy', ftfy.__version__\\)\")"
     ],
     "additionalDirectories": [
       "\\dev"

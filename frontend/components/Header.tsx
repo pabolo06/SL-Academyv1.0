@@ -2,10 +2,12 @@
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
-import { Bell, Settings, LogOut, MessageSquare, Check, X, Edit2, Loader2, HelpCircle, Sparkles } from 'lucide-react';
+import { Bell, Settings, LogOut, MessageSquare, Check, X, Edit2, Loader2, HelpCircle, Sparkles, Database, Trash2 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
+import Link from 'next/link';
 import { useAuth } from '@/lib/hooks/useAuth';
 import { useTheme } from '@/lib/hooks/useTheme';
+import { DeleteAccountDialog } from '@/components/DeleteAccountDialog';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -193,7 +195,7 @@ function NotificationsDropdown({ onClose }: { onClose: () => void }) {
 
 // ─── Settings Dropdown ────────────────────────────────────────────────────────
 
-function SettingsDropdown({ onClose }: { onClose: () => void }) {
+function SettingsDropdown({ onClose, isManager, onDeleteAccount }: { onClose: () => void; isManager: boolean; onDeleteAccount: () => void }) {
   const { theme, toggle } = useTheme();
   const ref = useRef<HTMLDivElement>(null);
   useClickOutside(ref, onClose);
@@ -243,6 +245,24 @@ function SettingsDropdown({ onClose }: { onClose: () => void }) {
           <Sparkles size={16} className="text-[#E9C349]" />
           <span className="text-sm font-semibold text-[#041329] dark:text-white">Novidades do sistema</span>
         </button>
+        {isManager && (
+          <Link
+            href="/admin/purge"
+            onClick={onClose}
+            className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 transition-colors hover:bg-[#f7f9fb] dark:hover:bg-[#041329]"
+          >
+            <Database size={16} className="text-red-500" />
+            <span className="text-sm font-semibold text-[#041329] dark:text-white">Limpeza administrativa</span>
+          </Link>
+        )}
+        <button
+          type="button"
+          onClick={() => { onDeleteAccount(); onClose(); }}
+          className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-red-50 dark:hover:bg-red-500/10"
+        >
+          <Trash2 size={16} className="text-red-500" />
+          <span className="text-sm font-semibold text-red-700 dark:text-red-300">Excluir conta</span>
+        </button>
       </div>
     </motion.div>
   );
@@ -285,6 +305,7 @@ export function Header({ onMenuOpen }: HeaderProps) {
   const [showNotif, setShowNotif] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [editingName, setEditingName] = useState(false);
+  const [showDeleteAccount, setShowDeleteAccount] = useState(false);
   const [notifCount, setNotifCount] = useState(0);
   const [notifCountError, setNotifCountError] = useState(false);
 
@@ -322,6 +343,7 @@ export function Header({ onMenuOpen }: HeaderProps) {
     if (pathname.includes('/manager/tracks')) return 'Trilhas de Treinamento';
     if (pathname.includes('/manager/users')) return 'Equipe Hospitalar';
     if (pathname.includes('/manager/doubts')) return 'Central de Dúvidas';
+    if (pathname.includes('/admin/purge')) return 'Limpeza administrativa';
     if (pathname.includes('/tracks')) return 'Trilhas';
     if (pathname.includes('/doubts')) return 'Dúvidas';
     if (pathname.includes('/shifts')) return 'Escala';
@@ -337,7 +359,8 @@ export function Header({ onMenuOpen }: HeaderProps) {
   };
 
   return (
-    <header className="sticky top-0 z-40 bg-white/80 dark:bg-[#0d1c32]/80 backdrop-blur-xl border-b border-[#eceef0] dark:border-white/5 h-24 flex items-center shadow-[0_4px_20px_-10px_rgba(4,19,41,0.05)] dark:shadow-none transition-colors duration-300">
+    <>
+      <header className="sticky top-0 z-40 bg-white/80 dark:bg-[#0d1c32]/80 backdrop-blur-xl border-b border-[#eceef0] dark:border-white/5 h-24 flex items-center shadow-[0_4px_20px_-10px_rgba(4,19,41,0.05)] dark:shadow-none transition-colors duration-300">
       <div className="flex-1 px-8 flex justify-between items-center w-full">
 
         {/* Left: Mobile menu + Page title */}
@@ -396,13 +419,17 @@ export function Header({ onMenuOpen }: HeaderProps) {
           <div className="relative">
             <button
               onClick={() => { setShowSettings(v => !v); setShowNotif(false); }}
-              className="w-11 h-11 rounded-full flex items-center justify-center text-[#041329] dark:text-white hover:bg-[#f2f4f6] dark:hover:bg-white/5 transition-colors hidden sm:flex"
+              className="flex h-11 w-11 items-center justify-center rounded-full text-[#041329] transition-colors hover:bg-[#f2f4f6] dark:text-white dark:hover:bg-white/5"
             >
               <Settings size={19} />
             </button>
             <AnimatePresence>
               {showSettings && (
-                <SettingsDropdown onClose={() => setShowSettings(false)} />
+                <SettingsDropdown
+                  onClose={() => setShowSettings(false)}
+                  isManager={user?.role === 'manager'}
+                  onDeleteAccount={() => setShowDeleteAccount(true)}
+                />
               )}
             </AnimatePresence>
           </div>
@@ -450,6 +477,8 @@ export function Header({ onMenuOpen }: HeaderProps) {
         </div>
 
       </div>
-    </header>
+      </header>
+      <DeleteAccountDialog open={showDeleteAccount} onClose={() => setShowDeleteAccount(false)} />
+    </>
   );
 }

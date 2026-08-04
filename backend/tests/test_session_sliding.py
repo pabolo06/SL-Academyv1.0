@@ -133,14 +133,69 @@ def test_create_session_stores_access_token_in_redis_not_cookie():
 
     assert "access_token" not in session_data
     redis_client.setex.assert_called_once_with(
-        "session_token:user-test",
+        f"session_token:{session_data['session_id']}:access",
         60 * 60,
         "supabase-token",
     )
 
 
-def test_get_session_migrates_legacy_cookie_access_token_to_redis():
-    """Legacy cookies with access_token keep working and are migrated to Redis."""
+def test_create_session_stores_refresh_token_in_redis_not_cookie():
+    """Refresh credentials must be server-side when Redis is available."""
+    manager = _make_manager()
+    redis_client = MagicMock()
+    resp = _fake_response()
+
+    with patch("core.cache.get_sync_redis_client", return_value=redis_client):
+        manager.create_session(
+            response=resp,
+            user_id="user-test",
+            email="test@test.com",
+            hospital_id="hosp-test",
+            role="doctor",
+            access_token="supabase-token",
+            refresh_token="supabase-refresh-token",
+        )
+
+    cookie_value = resp.set_cookie.call_args[1]["value"]
+    session_data = _decrypt_cookie(manager, cookie_value)
+
+    assert "access_token" not in session_data
+    assert "refresh_token" not in session_data
+    redis_client.setex.assert_any_call(
+        f"session_token:{session_data['session_id']}:access",
+        60 * 60,
+        "supabase-token",
+    )
+    redis_client.setex.assert_any_call(
+        f"session_token:{session_data['session_id']}:refresh",
+        60 * 60 * 4,
+        "supabase-refresh-token",
+    )
+
+
+def test_create_session_fails_closed_when_redis_is_unavailable():
+    """A session is never issued when server-side token storage is unavailable."""
+    manager = _make_manager()
+    resp = _fake_response()
+    from utils.session import SessionStorageUnavailable
+
+    with patch("core.cache.get_sync_redis_client", return_value=None):
+        with pytest.raises(SessionStorageUnavailable):
+            manager.create_session(
+                response=resp,
+                user_id="user-test",
+                email="test@test.com",
+                hospital_id="hosp-test",
+                role="doctor",
+                access_token="supabase-token",
+                refresh_token="supabase-refresh-token",
+            )
+
+    resp.set_cookie.assert_not_called()
+
+
+def test_get_session_rejects_legacy_cookie_tokens():
+    """Legacy cookies carrying raw tokens are not accepted as sessions."""
     manager = _make_manager()
     redis_client = MagicMock()
     session_data = {
@@ -160,13 +215,8 @@ def test_get_session_migrates_legacy_cookie_access_token_to_redis():
             mD.get_client.return_value = _mock_db_no_revocations()
             result = manager.get_session(req)
 
-    assert result is not None
-    assert result["access_token"] == "legacy-token"
-    redis_client.setex.assert_called_once_with(
-        "session_token:user-test",
-        60 * 60,
-        "legacy-token",
-    )
+    assert result is None
+    redis_client.setex.assert_not_called()
 
 
 def test_get_session_respects_expires_at():

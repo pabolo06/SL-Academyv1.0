@@ -108,6 +108,12 @@ describe('Sidebar — gestor: presença de labels aprovados', () => {
     render(<Sidebar />);
     expect(screen.getByText('Central de Dúvidas')).toBeInTheDocument();
   });
+
+  it('exibe Resultados do PA apontando para a área gerencial', () => {
+    render(<Sidebar />);
+    const link = screen.getByText('Resultados do PA').closest('a');
+    expect(link).toHaveAttribute('href', '/manager/pa-results');
+  });
 });
 
 // ─── Gestor: links apontam para rotas corretas ────────────────────────────────
@@ -233,6 +239,11 @@ describe('Sidebar — médico: isolamento de itens gerenciais', () => {
   it('não exibe "Painel de Escala IA" para médico', () => {
     render(<Sidebar />);
     expect(screen.queryByText('Painel de Escala IA')).not.toBeInTheDocument();
+  });
+
+  it('não exibe Resultados do PA para médico', () => {
+    render(<Sidebar />);
+    expect(screen.queryByText('Resultados do PA')).not.toBeInTheDocument();
   });
 
   it('exibe apenas a navegação operacional do médico', () => {

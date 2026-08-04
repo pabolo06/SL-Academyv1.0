@@ -11,10 +11,10 @@ import { useAuthFlow } from './useAuthFlow';
 const SPINNER = <div className="min-h-screen flex items-center justify-center bg-[#041329]"><div className="w-8 h-8 border-2 border-[#E9C349] border-t-transparent rounded-full animate-spin" /></div>;
 
 function LoginPageContent() {
-  const { login, loading, error } = useAuthFlow();
+  const { login, loading, error, status } = useAuthFlow();
 
   return (
-    <div className="min-h-screen flex bg-[#041329] selection:bg-[#E9C349]/30">
+    <div className="min-h-screen flex bg-[#041329] selection:bg-[#E9C349]/30" data-login-status={status}>
       <LeftPanel />
       <div className="flex-1 flex flex-col items-center justify-center px-6 lg:px-20 relative p-12 bg-[#041329]">
         <div className="w-full max-w-md">
@@ -27,7 +27,7 @@ function LoginPageContent() {
             </p>
           </div>
           <motion.div initial={{ opacity: 0, x: 10 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.2 }}>
-            {error && <div className="mb-8 p-5 bg-[#C41E3A]/10 border-l-4 border-[#C41E3A] flex gap-4 items-center"><Lock className="text-[#C41E3A]" size={16} /><p className="text-xs font-bold text-[#D6E3FF]">{error}</p></div>}
+            {error && <div role="alert" aria-live="polite" className="mb-8 p-5 bg-[#C41E3A]/10 border-l-4 border-[#C41E3A] flex gap-4 items-center"><Lock className="text-[#C41E3A]" size={16} /><p className="text-xs font-bold text-[#D6E3FF]">{error}</p></div>}
             <LoginForm loading={loading} onSubmit={login} />
           </motion.div>
           <div className="mt-16 pt-12 border-t border-white/5">

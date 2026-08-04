@@ -94,6 +94,8 @@ REVOKE ALL ON FUNCTION public.validate_shift_swap_request_tenant() FROM PUBLIC;
 -- CDSS calls this RPC only from the trusted backend service-role client.
 REVOKE ALL ON FUNCTION public.match_lessons(public.vector, UUID, double precision, integer)
     FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION public.match_lessons(public.vector, UUID, double precision, integer)
+    FROM anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.match_lessons(public.vector, UUID, double precision, integer)
     TO service_role;
 

@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
+import { API_URL } from '@/lib/config';
 import { motion } from 'framer-motion';
 import { CheckCircle2, AlertCircle, Loader2, Lock, ShieldCheck } from 'lucide-react';
 
@@ -106,10 +107,29 @@ export default function AcceptInvitePage() {
                 setStage('form');
                 return;
             }
+
+            const response = await fetch(`${API_URL}/api/auth/login`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                credentials: 'include',
+                body: JSON.stringify({ email, password, accept_terms: true }),
+            });
+            const login = await response.json();
+            if (!response.ok) {
+                setErrorMsg(login?.detail ?? 'Não foi possível entrar no sistema.');
+                setStage('form');
+                return;
+            }
+
+            const secure = window.location.protocol === 'https:' ? '; secure' : '';
+            document.cookie = `sl_session_presence=1; path=/; max-age=14400; samesite=lax${secure}`;
             setStage('success');
-            setTimeout(() => router.push('/dashboard'), 1500);
-        } catch (err: any) {
-            setErrorMsg(err?.message || 'Erro ao definir senha');
+            setTimeout(
+                () => router.push(login.user?.role === 'manager' ? '/manager/dashboard' : '/dashboard'),
+                1500
+            );
+        } catch (err: unknown) {
+            setErrorMsg(err instanceof Error ? err.message : 'Erro ao definir senha');
             setStage('form');
         }
     };

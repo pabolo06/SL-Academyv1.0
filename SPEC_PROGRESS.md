@@ -1,7 +1,7 @@
 # SPEC_PROGRESS - Oslo - IA Gestor e Limpeza de Fluxos Ativos
 
 ## Status: TODAS AS SPRINTS CONCLUIDAS (incluindo Sprint Cobertura, Segurança e Hardening Final)
-Ultima atualizacao: 2026-07-20T01:23:42.985Z
+Ultima atualizacao: 2026-07-31T00:16:53.909Z
 
 ---
 
@@ -660,3 +660,107 @@ Adicionado a `TestManagerAIAsyncContract`:
 ## Sprint 019 - Home medica: duvida, troca e acesso [CONCLUIDA]
 - Duvida pendente e troca de plantao: Criar PendingDoubtCard e ShiftSwapLink para a duvida pending mais recente e acesso permanente a /shifts/swap.
 - Responsividade e protecao de acesso: Integrar DoctorHome a /dashboard com protecao para doctor e estados de sessao sem vazar dados gerenciais.
+
+## Sprint 001 - Fundação de dados e isolamento [CONCLUIDA]
+- Tabelas e constraints do domínio: Criar pa_insurance_plans, pa_operational_entries, pa_operational_entry_versions e pa_campaign_sector_t0 conforme o contrato da SPEC, incluindo FKs simples e compostas, unicidades, tipos, defaults e constraints de contadores, status, versões e competência.
+- RLS e permissões das tabelas: Habilitar RLS e criar políticas de leitura e escrita para gestores do mesmo hospital, revogando escritas diretas e mantendo mutações restritas às RPCs autorizadas.
+- Índices, triggers e ausência de seed: Adicionar os índices especificados e os triggers de timestamp, validação de tenant e proteção append-only, preservando a auditoria existente como integração posterior.
+
+## Sprint 002 - Avaliador temporal do T0 [CONCLUIDA]
+- População elegível temporal: Implementar a composição da população elegível na data efetiva do evento, usando médicos ativos do mesmo hospital, equipes e atribuições vigentes, escopos efetivos, inclusões explícitas e exclusões com precedência.
+- Fixação determinística e imutável do T0: Criar a avaliação do primeiro marco de 70% com ordenação por effective_at e event_id, lock concorrente, snapshot escalar e auditoria vinculada ao evento de origem.
+
+## Sprint 003 - Base da API e contexto analítico [CONCLUIDA]
+- Modelos, autorização e serviço base: Adicionar models/serviço/router do domínio, protegendo todas as rotas com sessão válida e role manager e usando o cliente de get_db em todas as leituras e RPCs.
+- Contexto de campanhas e setores: Implementar GET /campaigns e GET /sectors com cursor opaco, limite padrão 50 e máximo 100, filtros de atividade e regras de histórico.
+- Cadastro e status de convênio: Implementar listagem, criação, desativação e reativação de convênios com auditoria, validação de nome e confirmação contextual na reativação.
+
+## Sprint 004 - Mutações versionadas de lançamentos [CONCLUIDA]
+- Lançamento inicial: Implementar POST /api/manager/pa-results/entries para criar contexto único e versão initial ativa com os seis contadores obrigatórios.
+- Correção e anulação: Implementar os endpoints de correção e anulação usando expected_version_id, lock transacional e cadeia linear de versões.
+- Reabertura e atomicidade: Implementar POST /reopen a partir da última versão void, exigindo nova revisão dos seis contadores e mantendo auditoria e ponteiro na mesma transação.
+
+## Sprint 005 - Leituras vigentes e histórico [CONCLUIDA]
+- Listagem de lançamentos: Implementar GET /api/manager/pa-results/entries para retornar a versão vigente por contexto, com filtros de setor, convênio, competência e include_void.
+- Histórico append-only: Implementar GET /api/manager/pa-results/history com filtros obrigatórios de setor e convênio, cadeia completa e changed_fields.
+
+## Sprint 006 - Análise backend autoritativa do PA [CONCLUIDA]
+- Snapshot analítico e taxas: Criar AnalysisResponse e o serviço de análise para um contexto completo de campanha, setor, convênio e janela 30, 60 ou 90.
+
+## Sprint 007 - Integração final de T0 e contexto inativo [CONCLUIDA]
+- Janelas, lacunas e comparação: Implementar exclusão do mês que contém o T0, consolidação ponderada de competências completas e estados de comparação sem inferência causal.
+- Contexto inativo e consistência: Permitir consulta histórica de contexto inativo ou arquivado sem liberar mutações nem inventar resultados.
+
+## Sprint 008 - Camada frontend e shell gerencial [CONCLUIDA]
+- Tipos, adapters e cliente API: Adicionar frontend/lib/api/pa-results.ts e os tipos de transporte e domínio em frontend/types/index.ts, cobrindo todos os endpoints e conversões snake_case para camelCase.
+- Shell, navegação e contexto reproduzível: Adicionar PAResultsShell, navegação local e item Resultados do PA em Sidebar e MobileDrawer somente para gestores, com query string reproduzível.
+- Estados globais de acesso e carregamento: Integrar estados de sessão, acesso negado, loading, erro, vazio e revalidação SWR ao shell e aos seletores.
+
+## Sprint 009 - Lançamentos e convênios no frontend [CONCLUIDA]
+- Gestão de convênios: Implementar PAInsurancePlansPage, InsurancePlanForm, InsurancePlanTable e StatusConfirmationDialog para criar, desativar e reativar convênios.
+- Formulário e tabela de lançamentos: Implementar PAEntriesPage, EntryForm e EntryTable para lançamento inicial, consulta de vigentes e localização de voids.
+- Confirmação e transições de versão: Adicionar fluxos de correção, anulação e reabertura com revisão dos dados, reason obrigatório e revalidação do estado remoto.
+
+## Sprint 010 - Histórico de versões no frontend [CONCLUIDA]
+- Filtros e URL do histórico: Implementar HistoryFilters e integração com usePAHistory para setor, convênio, competência, version_type e status.
+- Cadeia somente leitura: Implementar VersionChainTable e VersionReadOnlyDetail para exibir a cadeia da mais recente para a mais antiga e os campos alterados.
+
+## Sprint 011 - Painel analítico e visualizações [CONCLUIDA]
+- Painel de T0 e métricas: Implementar PAResultsDashboardPage, T0StatusPanel, MetricSummary e ComparisonStatus consumindo diretamente AnalysisResponse.
+- Tabela analítica mensal: Implementar AnalyticalTable para apresentar competências, disponibilidade, seis contadores, taxas derivadas e estados da comparação.
+- Gráficos de volume e taxas: Implementar VolumeChart e RateCharts com eixo mensal, marcador T0 e séries quebradas por null sem interpolação.
+
+## Sprint 011 - Painel analítico e visualizações [CONCLUIDA]
+- Painel de T0 e métricas: Implementar PAResultsDashboardPage, T0StatusPanel, MetricSummary e ComparisonStatus consumindo diretamente AnalysisResponse.
+- Tabela analítica mensal: Implementar AnalyticalTable para apresentar competências, disponibilidade, seis contadores, taxas derivadas e estados da comparação.
+- Gráficos de volume e taxas: Implementar VolumeChart e RateCharts com eixo mensal, marcador T0 e séries quebradas por null sem interpolação.
+
+## Sprint 012 - Validação backend e RLS [CONCLUIDA]
+- Testes backend de domínio e análise: Criar testes automatizados para contadores, competência, convênios, versões, auditoria, T0, taxas, lacunas e comparação.
+- Testes de segurança e isolamento: Validar autenticação, autorização, RLS, tenant, CORS, rate limiting, formatos de entrada e ausência de dados sensíveis.
+
+## Sprint 001 - Fundação de persistência de segurança [CONCLUIDA]
+- Schema de revogação de sessões: Criar uma migration versionada que complemente session_revocations com identificadores de sessão e token, timestamps, índices e políticas RLS compatíveis com registros legados.
+- Controle de operações de exclusão: Criar a tabela account_deletion_operations para acompanhar exclusões idempotentes, preservar tombstones e permitir reconciliação sem acesso de usuários finais.
+
+## Sprint 002 - Núcleo de sessão, JWT e rate limiting [CONCLUIDA]
+- Gerenciamento de sessão e revogação: Atualizar o gerenciamento central de sessões para criar session_id aleatório, manter tokens somente no armazenamento server-side, consultar revogações por sessão ou por tempo global e distinguir invalidez de indisponibilidade.
+- Validação estrita de JWT: Corrigir a autenticação local para exigir algoritmo, issuer, audience e claims temporais obrigatórios, mantendo fallback remoto somente nas condições permitidas para ambientes não produtivos.
+- Rate limiting de login fail-closed: Ajustar o limite de login para usar Redis como fonte compartilhada e negar a tentativa quando o cliente estiver ausente ou qualquer operação falhar.
+
+## Sprint 004 - Fluxos de autenticação e logout [CONCLUIDA]
+- Login, refresh e sessão atual: Atualizar os fluxos de login, refresh e /me para criar, renovar e validar sessões server-side com todos os controles de segurança.
+- Logout server-side: Atualizar o logout para revogar a sessão corrente, remover seus tokens no Redis, apagar cookies e tratar sessão já revogada de forma idempotente.
+
+## Sprint 005 - Exclusão de conta e mudança de papel [CONCLUIDA]
+- Saga idempotente de exclusão: Atualizar DELETE /api/auth/me para usar account_deletion_operations, revogar globalmente antes das etapas destrutivas, remover tokens, executar limpeza existente, excluir Auth e concluir somente após confirmação integral.
+- Atualização de papel com revogação: Corrigir PATCH /api/admin/users/{user_id} para validar tenant e papel atual no servidor e confirmar a alteração somente junto com a revogação global das sessões do alvo.
+
+## Sprint 006 - Purge destrutivo protegido [CONCLUIDA]
+- Proteção dos aliases de purge: Atualizar /api/admin/purge e /api/admin/purge-deleted para compartilharem exatamente a mesma autenticação, autorização, validação de origem e CSRF.
+- Preview e execução permanente: Preservar o fluxo dry_run e exigir confirmação explícita somente na execução destrutiva, retornando contagens por tabela no contrato definido.
+
+## Sprint - Fila de IA sem bloqueio [CONCLUIDA]
+- Enfileiramento assíncrono: as rotas de sugestão e resumo executam validações, metadata Supabase e `apply_async` fora do event loop, com timeouts de validação, metadata e broker.
+- Idempotência durável: adicionada `ai_task_operations` com RPCs transacionais; `Idempotency-Key` é escopada por usuário, hospital e endpoint, com hash de payload e conflito `IDEMPOTENCY_KEY_REUSED`.
+- Task e reconciliação: operações usam `operation_id` e `task_id` fixo desde `CREATED`; a task reivindica processamento uma vez, valida novamente o tenant e permite reconciliar `CREATED` para `QUEUED` sem duplicar processamento.
+- Status seguro: polling assíncrono com timeout de 2 segundos valida usuário/hospital na metadata persistida e expõe apenas `PENDING`, `STARTED`, `SUCCESS`, `FAILURE` e `REVOKED` para as operações novas.
+- Validações: frontend ESLint, `tsc --noEmit`, `npm run test:ci` (276/276) e `NODE_ENV=production npm run build` passaram; testes Python ficaram bloqueados pelo shim local sem a instalação Python 3.11 apontada.
+
+## Sprint 007 - Fila de IA sem bloqueio [CONCLUIDA]
+- Enfileiramento assíncrono e idempotente: Atualizar a rota de sugestões, o serviço de IA e os adaptadores de fila para executar validações e enqueue sem bloquear o event loop e respeitar Idempotency-Key.
+- Task, status e reconciliação: Atualizar a task Celery, consulta de status e reconciliação de operações CREATED para manter idempotência, segurança de tenant e estados canônicos.
+
+## Sprint 008 - Base frontend de sessão e CSRF [CONCLUIDA]
+- Wrapper de API e CSRF: Implementar a obtenção em memória do token CSRF e integrar fetchApi para credenciais, Content-Type, header automático, normalização de detail.code e retry único após expiração.
+- Contexto de autenticação: Integrar AuthContext, auth.ts e ProtectedRoute aos endpoints de /me, refresh e logout com estados corretos de indisponibilidade e revogação.
+- Login e estados de erro: Atualizar LoginForm para os modos doctor e manager e para o tratamento de credenciais inválidas, limite excedido e indisponibilidade.
+
+## Sprint 009 - Workflows frontend administrativos [CONCLUIDA]
+- Exclusão de conta: Criar DeleteAccountDialog e conectá-lo ao Header ou ao menu de configurações para aguardar a conclusão server-side da saga.
+- Editor de papel: Criar UserRoleEditor para PATCH administrativo, refletindo a lista apenas após confirmação backend e tratando revogação inconsistente.
+- Purge e confirmação destrutiva: Criar PurgeDeletedRecordsPanel e PurgeConfirmationDialog para preview e execução permanente nos dois aliases protegidos pelo backend.
+
+## Sprint 010 - Frontend de sugestões de IA [CONCLUIDA]
+- Enfileiramento e status de IA: Atualizar ManagerAiActions para usar os hooks existentes ou criados para enfileirar sugestões e consultar TaskStatusResponse sem bloquear a interface.
+- Integração nas áreas manager: Montar ManagerAiActions nos fluxos existentes de dashboard, cockpit, doctors, doubts e teams, respeitando papel, tenant e estados vazios.

@@ -2,7 +2,7 @@
 
 import { FormEvent, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { AlertTriangle, Edit3, Filter, Loader2, Plus, RefreshCw } from 'lucide-react';
+import { AlertTriangle, Ban, Edit3, Filter, Loader2, Plus, RefreshCw } from 'lucide-react';
 import { DashboardLayout } from '@/components/DashboardLayout';
 import { InterventionDrawer } from '@/components/manager/InterventionDrawer';
 import { useInterventions, useTeams } from '@/lib/hooks/useManagerData';
@@ -54,9 +54,14 @@ function getOriginLabel(value?: string | null): string {
   return value ? labels[value] ?? value : 'Manual';
 }
 
-function getErrorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : 'Não foi possível carregar intervenções.';
+function getErrorMessage(
+  error: unknown,
+  fallback = 'Não foi possível carregar intervenções.'
+): string {
+  return error instanceof Error ? error.message : fallback;
 }
+
+const CANCELLABLE_STATUSES: InterventionStatus[] = ['open', 'in_progress'];
 
 function normalizeFilters(filters: InterventionFilters): InterventionFilters {
   return {
@@ -72,10 +77,19 @@ function normalizeFilters(filters: InterventionFilters): InterventionFilters {
 export default function ManagerInterventionsPage() {
   const [filters, setFilters] = useState<InterventionFilters>({ status: 'open' });
   const normalizedFilters = useMemo(() => normalizeFilters(filters), [filters]);
-  const { interventions = [], isLoading, isError, refresh } = useInterventions(normalizedFilters);
+  const {
+    interventions = [],
+    isLoading,
+    isError,
+    refresh,
+    updateIntervention,
+  } = useInterventions(normalizedFilters);
   const { teams = [] } = useTeams({ includeInactive: true });
   const [draft, setDraft] = useState<InterventionCreate | null>(null);
   const [editing, setEditing] = useState<EducationalIntervention | null>(null);
+  const [cancelTarget, setCancelTarget] = useState<EducationalIntervention | null>(null);
+  const [cancelError, setCancelError] = useState<string | null>(null);
+  const [isCancelling, setIsCancelling] = useState(false);
   const [manualForm, setManualForm] = useState({
     teamId: '',
     title: '',
@@ -96,6 +110,20 @@ export default function ManagerInterventionsPage() {
       }
       return next;
     });
+  }
+
+  async function confirmCancel() {
+    if (!cancelTarget) return;
+    setIsCancelling(true);
+    setCancelError(null);
+    try {
+      await updateIntervention(cancelTarget.id, { status: 'cancelled' });
+      setCancelTarget(null);
+    } catch (error: unknown) {
+      setCancelError(getErrorMessage(error, 'Não foi possível cancelar a intervenção.'));
+    } finally {
+      setIsCancelling(false);
+    }
   }
 
   function handleManualSubmit(event: FormEvent<HTMLFormElement>) {
@@ -336,14 +364,29 @@ export default function ManagerInterventionsPage() {
                         Atualizada {formatDateTime(intervention.updatedAt)}
                       </td>
                       <td className="px-4 py-3">
-                        <button
-                          type="button"
-                          onClick={() => setEditing(intervention)}
-                          className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs font-black uppercase tracking-widest text-slate-700 hover:bg-slate-50 dark:border-white/10 dark:text-white dark:hover:bg-white/5"
-                        >
-                          <Edit3 size={13} />
-                          Editar
-                        </button>
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setEditing(intervention)}
+                            className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs font-black uppercase tracking-widest text-slate-700 hover:bg-slate-50 dark:border-white/10 dark:text-white dark:hover:bg-white/5"
+                          >
+                            <Edit3 size={13} />
+                            Editar
+                          </button>
+                          {CANCELLABLE_STATUSES.includes(intervention.status) && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCancelTarget(intervention);
+                                setCancelError(null);
+                              }}
+                              className="inline-flex items-center gap-2 rounded-lg border border-red-200 px-3 py-2 text-xs font-black uppercase tracking-widest text-red-700 hover:bg-red-50 dark:border-red-900/50 dark:text-red-300 dark:hover:bg-red-950/30"
+                            >
+                              <Ban size={13} />
+                              Cancelar
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -353,6 +396,60 @@ export default function ManagerInterventionsPage() {
           </section>
         )}
       </div>
+
+      {cancelTarget && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/60 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="cancel-intervention-title"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-white/10 dark:bg-[#0d1c32]">
+            <div className="flex items-start gap-3">
+              <AlertTriangle size={20} className="mt-0.5 shrink-0 text-red-600" />
+              <div>
+                <h2 id="cancel-intervention-title" className="text-lg font-black text-slate-950 dark:text-white">
+                  Cancelar intervenção?
+                </h2>
+                <p className="mt-2 text-sm font-semibold leading-6 text-slate-600 dark:text-slate-300">
+                  &ldquo;{cancelTarget.title}&rdquo; sai da operação corrente e passa para
+                  {' '}<strong>Canceladas</strong>. O histórico é preservado e a intervenção
+                  continua consultável pela aba correspondente.
+                </p>
+              </div>
+            </div>
+
+            {cancelError && (
+              <div
+                role="alert"
+                className="mt-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm font-bold text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200"
+              >
+                {cancelError}
+              </div>
+            )}
+
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setCancelTarget(null)}
+                disabled={isCancelling}
+                className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-black uppercase tracking-widest text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-white/10 dark:text-slate-200 dark:hover:bg-white/5"
+              >
+                Manter intervenção
+              </button>
+              <button
+                type="button"
+                onClick={() => void confirmCancel()}
+                disabled={isCancelling}
+                className="inline-flex items-center gap-2 rounded-lg bg-red-600 px-4 py-2 text-xs font-black uppercase tracking-widest text-white hover:bg-red-700 disabled:opacity-50"
+              >
+                {isCancelling ? <Loader2 size={14} className="animate-spin" /> : <Ban size={14} />}
+                Cancelar intervenção
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <InterventionDrawer
         isOpen={Boolean(draft)}

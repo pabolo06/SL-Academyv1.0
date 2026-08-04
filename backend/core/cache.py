@@ -15,6 +15,10 @@ import redis.asyncio as redis
 
 logger = logging.getLogger(__name__)
 
+
+class CacheDependencyUnavailable(RuntimeError):
+    """Raised when a required Redis cache operation cannot be completed."""
+
 # Lazy async client — initialized on first use inside an async context
 _redis_client: Optional[redis.Redis] = None
 _redis_disabled: bool = False  # set to True after a failed connection attempt
@@ -71,8 +75,14 @@ async def _get_redis() -> Optional[redis.Redis]:
                 try:
                     await client.aclose()
                 except Exception as close_error:
-                    logger.debug(f"Error closing failed Redis client: {close_error}")
-            logger.warning(f"Redis unavailable, cache disabled: {e}")
+                    logger.debug(
+                        "Failed Redis client cleanup failed.",
+                        extra={"error_type": type(close_error).__name__},
+                    )
+            logger.warning(
+                "Redis unavailable; cache disabled.",
+                extra={"error_type": type(e).__name__},
+            )
             _redis_disabled = True  # persists across calls — read at the top of this function
             return None
 
@@ -119,7 +129,7 @@ def cached(ttl: int = 300, prefix: str = ""):
                 return result
 
             except Exception as e:
-                logger.error(f"Cache error: {str(e)}")
+                logger.error("Cache operation failed.", extra={"error_type": type(e).__name__})
                 return await func(*args, **kwargs)
 
         return wrapper
@@ -156,7 +166,10 @@ async def invalidate_cache(pattern: str) -> None:
         if deleted_count:
             logger.info(f"Invalidated {deleted_count} cache keys matching pattern: {pattern}")
     except Exception as e:
-        logger.error(f"Cache invalidation error: {str(e)}")
+        logger.error(
+            "Cache invalidation failed.",
+            extra={"error_type": type(e).__name__},
+        )
 
 
 async def get_redis_client() -> Optional[redis.Redis]:
@@ -219,7 +232,10 @@ def get_sync_redis_client() -> Optional[redis_sync.Redis]:
         return _sync_redis_client
 
     except Exception as e:
-        logger.warning(f"Sync Redis unavailable, cache disabled: {e}")
+        logger.warning(
+            "Sync Redis unavailable; cache disabled.",
+            extra={"error_type": type(e).__name__},
+        )
         _sync_redis_disabled = True
         return None
 
@@ -233,7 +249,7 @@ async def get_cache_stats() -> dict:
     """
     client = await _get_redis()
     if client is None:
-        return {"status": "disabled", "message": "Redis is not available"}
+        raise CacheDependencyUnavailable("Cache dependency unavailable")
 
     try:
         info = await client.info()
@@ -264,6 +280,9 @@ async def get_cache_stats() -> dict:
                 "total": await client.dbsize(),
             },
         }
-    except Exception as e:
-        logger.error(f"Error getting cache stats: {str(e)}")
-        return {"status": "error", "message": str(e)}
+    except Exception as exc:
+        logger.error(
+            "Cache statistics operation failed.",
+            extra={"error_type": type(exc).__name__},
+        )
+        raise CacheDependencyUnavailable("Cache dependency unavailable") from exc

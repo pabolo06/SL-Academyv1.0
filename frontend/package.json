@@ -1,6 +1,6 @@
 {
   "name": "sl-academy-frontend",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "SL Academy Platform - Frontend Application",
   "private": true,
   "scripts": {

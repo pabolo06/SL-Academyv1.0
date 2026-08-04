@@ -42,4 +42,5 @@ export const TTL = {
   COCKPIT:          60_000,  // 60 s max — managerial cockpit (SPEC requirement)
   DOUBTS_SLA:       60_000,  // 60 s max — pending/SLA doubts (SPEC requirement)
   INTERVENTIONS:    60_000,  // 60 s max — open interventions (SPEC requirement)
+  PA_RESULTS:       60_000,  // 60 s — PA context, entries and analysis
 } as const;

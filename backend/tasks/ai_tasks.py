@@ -14,6 +14,7 @@ import httpx
 from groq import APIConnectionError, RateLimitError
 
 from core.celery_app import celery_app
+from services.ai_task_operation_service import AITaskOperationError, AITaskOperationService
 
 logger = logging.getLogger(__name__)
 TRANSIENT_TASK_EXCEPTIONS = (
@@ -21,6 +22,7 @@ TRANSIENT_TASK_EXCEPTIONS = (
     httpx.ConnectError,
     APIConnectionError,
     RateLimitError,
+    AITaskOperationError,
 )
 PERMANENT_TASK_EXCEPTIONS = (ValueError, KeyError, AttributeError, TypeError)
 
@@ -309,6 +311,7 @@ def assistant_chat_task(
 )
 def manager_intervention_suggestion_task(
     self,
+    operation_id: str,
     hospital_id: str,
     payload: dict,
 ) -> dict:
@@ -318,10 +321,26 @@ def manager_intervention_suggestion_task(
     This task does not create rows in educational_interventions and does not
     mutate doubts, tracks, schedules, users, or teams.
     """
+    operation_service = AITaskOperationService()
     try:
+        operation = operation_service.claim_processing(
+            operation_id=operation_id,
+            task_id=self.request.id,
+            hospital_id=hospital_id,
+        )
+        if not operation.get("claimed", False):
+            if operation.get("operation_status") == "SUCCESS" and operation.get("operation_result"):
+                return operation["operation_result"]
+            if operation.get("operation_status") in {"FAILURE", "REVOKED"}:
+                raise RuntimeError("AI operation is already terminal")
+            return {
+                "operation_id": operation_id,
+                "status": "already_processing",
+            }
+
         logger.info("Celery task: manager intervention suggestion")
         self.update_state(
-            state="PROCESSING",
+            state="STARTED",
             meta={
                 "hospital_id": hospital_id,
                 "task_type": "manager_intervention_suggestion",
@@ -339,9 +358,20 @@ def manager_intervention_suggestion_task(
                 payload=request_data,
             )
         )
+        operation_service.mark_succeeded(operation_id, result)
         return result
 
     except Exception as exc:
+        if not isinstance(exc, AITaskOperationError) and not isinstance(
+            exc, TRANSIENT_TASK_EXCEPTIONS
+        ):
+            try:
+                operation_service.mark_failed(operation_id, "AI_TASK_FAILED")
+            except Exception as transition_error:
+                logger.error(
+                    "Failed to persist manager AI failure",
+                    extra={"error_type": type(transition_error).__name__},
+                )
         _handle_task_error(self, "manager_intervention_suggestion", exc)
 
 
@@ -356,6 +386,7 @@ def manager_intervention_suggestion_task(
 )
 def manager_pattern_summary_task(
     self,
+    operation_id: str,
     hospital_id: str,
     payload: dict,
 ) -> dict:
@@ -365,10 +396,26 @@ def manager_pattern_summary_task(
     The task reads hospital-scoped managerial data only and returns text for
     review; it never mutates operational state.
     """
+    operation_service = AITaskOperationService()
     try:
+        operation = operation_service.claim_processing(
+            operation_id=operation_id,
+            task_id=self.request.id,
+            hospital_id=hospital_id,
+        )
+        if not operation.get("claimed", False):
+            if operation.get("operation_status") == "SUCCESS" and operation.get("operation_result"):
+                return operation["operation_result"]
+            if operation.get("operation_status") in {"FAILURE", "REVOKED"}:
+                raise RuntimeError("AI operation is already terminal")
+            return {
+                "operation_id": operation_id,
+                "status": "already_processing",
+            }
+
         logger.info("Celery task: manager pattern summary")
         self.update_state(
-            state="PROCESSING",
+            state="STARTED",
             meta={
                 "hospital_id": hospital_id,
                 "task_type": "manager_pattern_summary",
@@ -386,7 +433,18 @@ def manager_pattern_summary_task(
                 payload=request_data,
             )
         )
+        operation_service.mark_succeeded(operation_id, result)
         return result
 
     except Exception as exc:
+        if not isinstance(exc, AITaskOperationError) and not isinstance(
+            exc, TRANSIENT_TASK_EXCEPTIONS
+        ):
+            try:
+                operation_service.mark_failed(operation_id, "AI_TASK_FAILED")
+            except Exception as transition_error:
+                logger.error(
+                    "Failed to persist manager AI failure",
+                    extra={"error_type": type(transition_error).__name__},
+                )
         _handle_task_error(self, "manager_pattern_summary", exc)

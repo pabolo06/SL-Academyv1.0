@@ -16,7 +16,9 @@ Coverage:
 """
 
 import os
+import re
 import sys
+from contextlib import ExitStack
 from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -43,8 +45,9 @@ with patch("core.database.Database") as _mock_db:
     from main import app  # noqa: E402
 
 from core.database import get_db  # noqa: E402
+from core.cache import CacheDependencyUnavailable  # noqa: E402
 from models.shift_swap import ShiftSwapStatus  # noqa: E402
-from utils.session import get_current_user  # noqa: E402
+from utils.session import SessionDependencyUnavailable, get_current_user  # noqa: E402
 
 # ── Shared IDs ─────────────────────────────────────────────────────────────────
 
@@ -1316,3 +1319,191 @@ class TestNoServiceRoleKeyInAuth:
 
         # Must be authenticated (not 401)
         assert resp.status_code != 401
+
+
+# ==============================================================================
+# 5. Cross-cutting dependency-failure and tenant/RLS contract matrix
+# ==============================================================================
+
+
+SECURITY_DEPENDENCY_FAILURE_MATRIX = (
+    ("refresh", "database"),
+    ("refresh", "redis"),
+    ("refresh", "storage"),
+    ("logout", "database"),
+    ("logout", "redis"),
+    ("logout", "storage"),
+    ("purge", "database"),
+    ("purge", "redis"),
+    ("purge", "storage"),
+    ("admin_cache", "redis"),
+    ("admin_update", "database"),
+    ("admin_delete", "database"),
+)
+
+
+class TestSecurityDependencyFailureMatrix:
+    """Exercise controlled dependency failures through the HTTP application."""
+
+    def setup_method(self) -> None:
+        _clear()
+
+    def teardown_method(self) -> None:
+        _clear()
+
+    @staticmethod
+    def _assert_unavailable(response) -> None:
+        assert response.status_code == 503
+        payload = response.json()
+        assert payload["detail"]["code"] == "AUTH_SESSION_REVOCATION_UNAVAILABLE"
+        assert payload["request_id"]
+        assert payload.get("success") is not True
+
+    @staticmethod
+    def _failing_db() -> MagicMock:
+        db = MagicMock()
+        chain = MagicMock()
+        chain.select.return_value = chain
+        chain.eq.return_value = chain
+        chain.is_.return_value = chain
+        chain.maybe_single.return_value = chain
+        chain.execute.side_effect = RuntimeError("database unavailable")
+        db.from_.return_value = chain
+        return db
+
+    @pytest.mark.parametrize(
+        ("flow", "dependency"),
+        SECURITY_DEPENDENCY_FAILURE_MATRIX,
+        ids=[f"{item[0]}-{item[1]}" for item in SECURITY_DEPENDENCY_FAILURE_MATRIX],
+    )
+    def test_flow_has_controlled_unavailability_contract(
+        self, flow: str, dependency: str
+    ) -> None:
+        assert dependency in {"database", "redis", "storage"}
+        _override_user(MOCK_MANAGER_A)
+        patches = _auth_patches(MOCK_MANAGER_A)
+        if flow in {"purge", "admin_cache"} and dependency in {"redis", "storage"}:
+            failure = CacheDependencyUnavailable("cache unavailable")
+        elif flow == "purge" and dependency == "database":
+            failure = RuntimeError("database unavailable")
+        else:
+            failure = SessionDependencyUnavailable("security dependency unavailable")
+
+        with ExitStack() as stack:
+            stack.enter_context(patches[0])
+            stack.enter_context(patches[1])
+
+            if flow == "refresh":
+                stack.enter_context(
+                    patch("api.routes.auth.session_manager.refresh_session", side_effect=failure)
+                )
+                response = client.post("/api/auth/refresh")
+            elif flow == "logout":
+                stack.enter_context(
+                    patch("api.routes.auth.validate_mutation_source", return_value=None)
+                )
+                stack.enter_context(
+                    patch("api.routes.auth.session_manager.destroy_session", side_effect=failure)
+                )
+                response = client.post("/api/auth/logout")
+            elif flow == "purge":
+                _override_db(MagicMock())
+                stack.enter_context(
+                    patch("api.routes.admin.validate_mutation_source", return_value=None)
+                )
+                stack.enter_context(
+                    patch("api.routes.admin.purge_service.purge_all_tables", side_effect=failure)
+                )
+                response = client.post("/api/admin/purge", json={"confirm": True})
+            elif flow == "admin_cache":
+                stack.enter_context(
+                    patch("api.routes.admin.get_cache_stats", side_effect=failure)
+                )
+                response = client.get("/api/admin/cache/stats")
+            elif flow == "admin_update":
+                _override_db(self._failing_db())
+                response = client.patch(
+                    f"/api/admin/users/{DOC_A}", json={"full_name": "Updated name"}
+                )
+            else:
+                stack.enter_context(
+                    patch(
+                        "api.routes.admin.get_admin_db",
+                        side_effect=RuntimeError("database unavailable"),
+                    )
+                )
+                response = client.delete(f"/api/admin/users/{DOC_A}")
+
+        self._assert_unavailable(response)
+
+    def test_logout_idempotency_is_the_only_success_exception(self) -> None:
+        auth_source = (Path(__file__).resolve().parents[1] / "api/routes/auth.py").read_text(
+            encoding="utf-8"
+        )
+        middleware_source = (
+            Path(__file__).resolve().parents[1] / "middleware/auth.py"
+        ).read_text(encoding="utf-8")
+
+        assert "logout_idempotent" in auth_source
+        assert "get_cookie_session_metadata" in middleware_source
+        assert "already_revoked=True" in auth_source
+
+    def test_redis_cache_health_never_reports_disabled_as_success(self) -> None:
+        cache_source = (Path(__file__).resolve().parents[1] / "core/cache.py").read_text(
+            encoding="utf-8"
+        )
+        admin_source = (Path(__file__).resolve().parents[1] / "api/routes/admin.py").read_text(
+            encoding="utf-8"
+        )
+
+        assert "class CacheDependencyUnavailable" in cache_source
+        assert "raise CacheDependencyUnavailable" in cache_source
+        assert '"status": "disabled"' not in cache_source
+        assert "HTTP_503_SERVICE_UNAVAILABLE" in admin_source
+
+
+class TestTenantScopedQueriesAndRLSAssertions:
+    """Verify source-level tenant filters and database RLS enablement."""
+
+    def test_purge_queries_require_session_hospital_id(self) -> None:
+        source = (Path(__file__).resolve().parents[1] / "utils/purge_deleted.py").read_text(
+            encoding="utf-8"
+        )
+        assert source.count(".eq(hospital_filter_column, str(hospital_id))") >= 2
+        assert "hospital_id: str" in source
+        assert "request" not in source
+
+    def test_ai_queries_require_hospital_id_and_do_not_accept_client_tenant(self) -> None:
+        source = (
+            Path(__file__).resolve().parents[1] / "services/manager_ai_service.py"
+        ).read_text(encoding="utf-8")
+        assert source.count("hospital_id: str") >= 1
+        assert '.eq("hospital_id", hospital_id)' in source
+        assert '.eq("lessons.tracks.hospital_id", hospital_id)' in source
+        assert "payload.hospital_id" not in source
+
+    def test_admin_queries_filter_session_hospital_and_models_reject_client_tenant(self) -> None:
+        source = (Path(__file__).resolve().parents[1] / "api/routes/admin.py").read_text(
+            encoding="utf-8"
+        )
+        assert source.count('.eq("hospital_id", hospital_id)') >= 1
+        assert "class PurgeRequest" in source
+        assert "hospital_id" not in source[
+            source.index("class PurgeRequest"):source.index("router =")
+        ]
+        assert "hospital_id" not in source[
+            source.index("class UpdateUserRequest"):source.index("class PurgeRequest")
+        ]
+
+    def test_rls_is_enabled_for_business_tables_used_by_these_flows(self) -> None:
+        migrations = Path(__file__).resolve().parents[2] / "supabase" / "migrations"
+        sql = "\n".join(path.read_text(encoding="utf-8") for path in migrations.glob("*.sql"))
+
+        for table_name in ("profiles", "tracks", "doubts", "test_attempts", "hospital_teams"):
+            assert re.search(
+                rf"ALTER TABLE (?:public\.)?{table_name}\s+ENABLE ROW LEVEL SECURITY",
+                sql,
+                flags=re.IGNORECASE,
+            ), table_name
+
+        assert "session_revocations_service_only" in sql

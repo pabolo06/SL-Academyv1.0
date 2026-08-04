@@ -72,7 +72,7 @@ async def health_check():
     return HealthResponse(
         status=status,
         timestamp=time.time(),
-        version=os.getenv("APP_VERSION", "1.0.0"),
+        version=os.getenv("APP_VERSION", "2.0.0"),
         environment=os.getenv("ENVIRONMENT", "development"),
         checks=checks,
     )

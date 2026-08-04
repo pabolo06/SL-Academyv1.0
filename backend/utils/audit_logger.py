@@ -75,16 +75,18 @@ class AuditLogger:
                 f"IP: {ip_address or 'N/A'}"
             )
 
-        except Exception as e:
+        except Exception as exc:
             # Don't fail the request if audit logging fails
-            logger.error(f"Failed to log audit event: {str(e)}")
+            logger.error(
+                "Failed to log audit event.",
+                extra={"error_type": type(exc).__name__},
+            )
 
     @staticmethod
     async def log_auth_success(
         db: Client,
         user_id: str,
         hospital_id: str,
-        email: str,
         role: str = "unknown",
         ip_address: Optional[str] = None,
         user_agent: Optional[str] = None,
@@ -95,7 +97,7 @@ class AuditLogger:
             event_type="AUTH_LOGIN_SUCCESS",
             user_id=user_id,
             hospital_id=hospital_id,
-            details={"email": email, "role": role},
+            details={"role": role},
             ip_address=ip_address,
             user_agent=user_agent,
         )
@@ -103,7 +105,6 @@ class AuditLogger:
     @staticmethod
     async def log_auth_failure(
         db: Client,
-        email: str,
         reason: str,
         ip_address: Optional[str] = None,
         user_agent: Optional[str] = None,
@@ -114,7 +115,7 @@ class AuditLogger:
             event_type="AUTH_LOGIN_FAILURE",
             user_id=None,
             hospital_id=None,
-            details={"email": email, "reason": reason},
+            details={"reason": reason},
             ip_address=ip_address,
             user_agent=user_agent,
         )
@@ -200,7 +201,6 @@ class AuditLogger:
     async def log_account_deletion(
         db: Client,
         user_id: str,
-        email: str,
         hospital_id: str,
         test_attempts_deleted: int,
         doubts_deleted: int,
@@ -214,7 +214,6 @@ class AuditLogger:
             user_id=user_id,
             hospital_id=hospital_id,
             details={
-                "email": email,
                 "test_attempts_deleted": test_attempts_deleted,
                 "doubts_deleted": doubts_deleted,
                 "doubts_anonymized": doubts_anonymized,

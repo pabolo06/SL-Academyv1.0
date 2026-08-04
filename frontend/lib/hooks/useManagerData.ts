@@ -1,5 +1,6 @@
 'use client';
 
+import { useCallback, useEffect, useState } from 'react';
 import useSWR, { mutate as mutateGlobal } from 'swr';
 import type {
   ManagerCockpitFilters,
@@ -17,6 +18,7 @@ import type {
   InterventionUpdate,
   ManagerialDoubtFilters,
   ManagerAITaskStatus,
+  ManagerAITaskStatusValue,
   MandatoryCampaign,
   TeamDossier,
   TrackManagementIndicatorsFilters,
@@ -30,6 +32,7 @@ import {
   teamsApi,
   trackApi,
 } from '@/lib/api';
+import { ApiError } from '@/lib/api/client';
 import type { TeamListFilters } from '@/lib/api/teams';
 import { useAuth } from '@/lib/hooks/useAuth';
 
@@ -42,6 +45,25 @@ const swrConfig = {
   revalidateOnReconnect: true,
   errorRetryCount: 2,
 };
+
+export const MANAGER_AI_POLL_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 10_000] as const;
+export const MANAGER_AI_MAX_POLLS = 30;
+export const MANAGER_AI_TIMEOUT_MS = 120_000;
+const MANAGER_AI_TERMINAL_STATUSES: ManagerAITaskStatusValue[] = [
+  'SUCCESS',
+  'FAILURE',
+  'REVOKED',
+];
+
+function isAbortError(error: unknown): boolean {
+  return (typeof DOMException !== 'undefined' && error instanceof DOMException)
+    ? error.name === 'AbortError'
+    : error instanceof Error && error.name === 'AbortError';
+}
+
+export function isRetryableManagerAiError(error: unknown): boolean {
+  return error instanceof ApiError && [404, 408, 429, 503].includes(error.status);
+}
 
 function isManagerKey(key: unknown, prefixes: string[]): boolean {
   return Array.isArray(key) && typeof key[0] === 'string' && prefixes.includes(key[0]);
@@ -81,6 +103,12 @@ export async function invalidateManagerSWR(prefixes?: string[]): Promise<void> {
     'manager-doubts',
     'manager-track-indicators',
     'mandatory-campaign',
+    'pa-campaigns',
+    'pa-sectors',
+    'pa-insurance-plans',
+    'pa-entries',
+    'pa-history',
+    'pa-analysis',
   ];
 
   await mutateGlobal(
@@ -366,26 +394,81 @@ export function useTrackIndicators(filters: TrackManagementIndicatorsFilters = {
 
 export function useAiTask<T = unknown>(taskId: string | null) {
   const sessionKey = useSessionKey();
-  const key: ManagerKey | null = sessionKey && taskId
-    ? ['manager-ai-task', sessionKey, taskId]
-    : null;
-  const { data, error, isLoading, mutate } = useSWR<ManagerAITaskStatus<T> | null>(
-    key,
-    () => (taskId ? aiApi.getManagerTask<T>(taskId) : null),
-    {
-      ...swrConfig,
-      refreshInterval: (latestData) => {
-        if (!latestData) return 2_000;
-        return latestData.status === 'completed' || latestData.status === 'failed' ? 0 : 2_000;
-      },
+  const [task, setTask] = useState<ManagerAITaskStatus<T> | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const [isLoading, setIsLoading] = useState(false);
+  const [isTimeout, setIsTimeout] = useState(false);
+  const [retryToken, setRetryToken] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const controller = new AbortController();
+    const startedAt = Date.now();
+    let queryCount = 0;
+
+    setTask(null);
+    setError(null);
+    setIsTimeout(false);
+
+    if (!sessionKey || !taskId) {
+      setIsLoading(false);
+      return () => controller.abort();
     }
-  );
+
+    setIsLoading(true);
+
+    const poll = async (): Promise<void> => {
+      if (cancelled) return;
+      if (queryCount >= MANAGER_AI_MAX_POLLS || Date.now() - startedAt >= MANAGER_AI_TIMEOUT_MS) {
+        setIsLoading(false);
+        setIsTimeout(true);
+        return;
+      }
+
+      queryCount += 1;
+      try {
+        const nextTask = await aiApi.getManagerTask<T>(taskId, controller.signal);
+        if (cancelled) return;
+        setTask(nextTask);
+        if (MANAGER_AI_TERMINAL_STATUSES.includes(nextTask.status)) {
+          setIsLoading(false);
+          return;
+        }
+
+        const delay = MANAGER_AI_POLL_DELAYS_MS[
+          Math.min(queryCount - 1, MANAGER_AI_POLL_DELAYS_MS.length - 1)
+        ];
+        timer = setTimeout(() => void poll(), delay);
+      } catch (pollError: unknown) {
+        if (cancelled || isAbortError(pollError)) return;
+        setError(pollError);
+        setIsLoading(false);
+      }
+    };
+
+    void poll();
+    return () => {
+      cancelled = true;
+      controller.abort();
+      if (timer) clearTimeout(timer);
+    };
+  }, [retryToken, sessionKey, taskId]);
+
+  const refresh = useCallback(() => {
+    setTask(null);
+    setError(null);
+    setIsTimeout(false);
+    setRetryToken((value) => value + 1);
+  }, []);
 
   return {
-    task: data,
+    task,
     isLoading,
     isError: error,
-    refresh: mutate,
+    isTimeout,
+    canRetry: Boolean(error) && isRetryableManagerAiError(error),
+    refresh,
   };
 }
 

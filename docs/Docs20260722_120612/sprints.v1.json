@@ -1,0 +1,853 @@
+{
+  "project": {
+    "id": "2c0a7367cbaf91bf881c12946a6a5321",
+    "name": "Resultados operacionais do PA - reinício",
+    "description": "Implementar o MVP de resultados operacionais do Pronto Atendimento (PA) para gestores hospitalares. Permitir lançamento manual por hospital, setor, período mensal e convênio dos indicadores agregados: atendimentos no PA, internações originadas no PA, solicitações de internação em enfermaria, solicitações/glosas de enfermaria, solicitações de UTI e solicitações de UTI autorizadas como enfermaria. Incluir apenas casos iniciados no PA. Exibir volumes absolutos e taxas de conversão PA para internação, glosa de enfermaria e downgrade de UTI, comparando competências completas antes e depois do T0, definido como a primeira data em que o setor atinge 70% de conclusão integral da trilha entre profissionais ativos e elegíveis. Tratar os resultados como associação observada, sem causalidade e sem classificação automática da taxa de conversão. Excluir receita, margem, custo por paciente e quaisquer dados individuais de pacientes, prontuários, diagnósticos ou identificadores clínicos. Correções e anulações devem preservar histórico auditável por versionamento. Adotar isolamento multi-tenant e RLS.",
+    "path": "C:\\Users\\pablo\\OneDrive\\Documentos\\Oslo",
+    "stack": [
+      "FastAPI",
+      "Python 3.11",
+      "Pydantic v2",
+      "Supabase PostgreSQL",
+      "Next.js 14",
+      "React 18",
+      "TypeScript",
+      "Tailwind CSS",
+      "SWR",
+      "Jest"
+    ],
+    "config": {
+      "max_rounds_per_sprint": 3,
+      "use_playwright": false,
+      "evaluator_agent_id": "harness-evaluator",
+      "planner_agent_id": "harness-planner"
+    }
+  },
+  "sprints": [
+    {
+      "id": "sprint-001",
+      "index": 0,
+      "name": "Fundação de dados e isolamento",
+      "description": "Criar o schema persistente das quatro entidades de Resultados do PA, suas constraints, índices, RLS e mecanismos de imutabilidade, sem dados fictícios.",
+      "coder_agent_id": "postgres-pro",
+      "stack": [
+        "PostgreSQL",
+        "Supabase",
+        "SQL",
+        "RLS"
+      ],
+      "features": [
+        {
+          "id": "feat-001",
+          "name": "Tabelas e constraints do domínio",
+          "description": "Criar pa_insurance_plans, pa_operational_entries, pa_operational_entry_versions e pa_campaign_sector_t0 conforme o contrato da SPEC, incluindo FKs simples e compostas, unicidades, tipos, defaults e constraints de contadores, status, versões e competência.",
+          "acceptance_criteria": [
+            "A migration cria as quatro tabelas com todos os campos obrigatórios da SPEC e não cria campaign_id em pa_operational_entries nem dados de pacientes.",
+            "A unicidade de convênios usa hospital_id e lower(btrim(display_name)), e a unicidade de lançamentos usa hospital_id, sector_id, competence_month e insurance_plan_id.",
+            "As FKs compostas de current_version_id, previous_version_id, entry_id e hospital_id impedem referências a outra entrada ou outro hospital.",
+            "CHECKs rejeitam contadores negativos, relações inválidas entre contadores, competência que não seja o primeiro dia do mês e combinações inválidas de version_type e status."
+          ]
+        },
+        {
+          "id": "feat-002",
+          "name": "RLS e permissões das tabelas",
+          "description": "Habilitar RLS e criar políticas de leitura e escrita para gestores do mesmo hospital, revogando escritas diretas e mantendo mutações restritas às RPCs autorizadas.",
+          "acceptance_criteria": [
+            "Um gestor autenticado só consegue consultar registros cujo hospital_id seja o hospital da sessão.",
+            "Médico, usuário sem sessão e gestor de outro hospital não conseguem consultar registros das quatro tabelas.",
+            "INSERT, UPDATE e DELETE diretos para authenticated e anon ficam revogados nas quatro tabelas.",
+            "As permissões de execução das RPCs mutáveis ficam revogadas para PUBLIC e anon e concedidas somente ao papel authenticated."
+          ]
+        },
+        {
+          "id": "feat-003",
+          "name": "Índices, triggers e ausência de seed",
+          "description": "Adicionar os índices especificados e os triggers de timestamp, validação de tenant e proteção append-only, preservando a auditoria existente como integração posterior.",
+          "acceptance_criteria": [
+            "Os índices para consultas por hospital, contexto, status, versão anterior, ponteiro vigente e T0 existem conforme a SPEC.",
+            "UPDATE de pa_insurance_plans e mudança do ponteiro de pa_operational_entries atualizam updated_at.",
+            "UPDATE ou DELETE em versões operacionais e T0 são rejeitados, e inserções inválidas de contadores ou transições são rejeitadas antes do commit.",
+            "A migration não insere convênios, lançamentos, snapshots T0 ou qualquer seed fictício."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "supabase/migrations/",
+          "backend/core/database.py",
+          "backend/services/audit_logger.py"
+        ],
+        "key_interfaces": [
+          "user_hospital_id()",
+          "hospitals.timezone",
+          "audit_logs_immutable"
+        ],
+        "architecture_notes": "Usar migrations aplicáveis pela Supabase CLI. Preservar as policies e constraints existentes. Toda regra de tenant deve usar hospital_id derivado da sessão ou da referência relacional, nunca valor enviado pelo cliente."
+      },
+      "dependencies": [],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-002",
+      "index": 1,
+      "name": "Avaliador temporal do T0",
+      "description": "Implementar a avaliação determinística e síncrona do primeiro alcance de 70% por campanha e setor, respeitando vigências históricas, precedência de escopos e imutabilidade do snapshot.",
+      "coder_agent_id": "postgres-pro",
+      "stack": [
+        "PostgreSQL",
+        "Supabase RPC",
+        "RLS",
+        "SQL transacional"
+      ],
+      "features": [
+        {
+          "id": "feat-004",
+          "name": "População elegível temporal",
+          "description": "Implementar a composição da população elegível na data efetiva do evento, usando médicos ativos do mesmo hospital, equipes e atribuições vigentes, escopos efetivos, inclusões explícitas e exclusões com precedência.",
+          "acceptance_criteria": [
+            "A avaliação inclui somente médicos ativos do hospital, com atribuições e regras de escopo vigentes no effective_at.",
+            "Inclusão explícita pode incluir médico ativo fora do escopo organizacional, enquanto exclusão explícita vigente sempre remove o médico.",
+            "Conclusões integrais são contadas apenas quando completed_at <= effective_at, sem reconstruir a população usando estado atual ou now().",
+            "Médicos inativos, de outro hospital, fora da vigência ou fora da composição efetiva não entram no denominador."
+          ]
+        },
+        {
+          "id": "feat-005",
+          "name": "Fixação determinística e imutável do T0",
+          "description": "Criar a avaliação do primeiro marco de 70% com ordenação por effective_at e event_id, lock concorrente, snapshot escalar e auditoria vinculada ao evento de origem.",
+          "acceptance_criteria": [
+            "O primeiro evento que atinge pelo menos 70% é selecionado por effective_at e event_id, de forma determinística.",
+            "Execuções concorrentes não criam dois snapshots para a mesma combinação hospital_id, campaign_id e sector_id.",
+            "O snapshot grava eligible_count, completed_count, adherence_percentage, effective_at e fixed_at, sem lista de médicos ou dados clínicos.",
+            "Evento retroativo posterior não substitui nem recalcula T0 já fixado, e a fixação gera auditoria usando o ator e a referência do evento de origem."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "supabase/migrations/",
+          "supabase/migrations/<migration_pa_results>.sql"
+        ],
+        "key_interfaces": [
+          "pa_campaign_sector_t0",
+          "mandatory_track_campaigns",
+          "mandatory_campaign_assignments",
+          "mandatory_campaign_effective_scope",
+          "doctor_team_assignments",
+          "lesson_completions",
+          "audit_logs_immutable"
+        ],
+        "architecture_notes": "As regras temporais existentes de campanhas, equipes, atribuições, escopos e overrides são a fonte de verdade. A avaliação deve permanecer síncrona e transacional; não criar job assíncrono para T0."
+      },
+      "dependencies": [
+        "sprint-001"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-003",
+      "index": 2,
+      "name": "Base da API e contexto analítico",
+      "description": "Criar modelos Pydantic, autenticação de rota, serviço com cliente RLS autenticado, rate limiting compartilhado e endpoints de campanhas, setores e convênios.",
+      "coder_agent_id": "python-pro",
+      "stack": [
+        "FastAPI",
+        "Python 3.11",
+        "Pydantic v2",
+        "Supabase",
+        "Redis"
+      ],
+      "features": [
+        {
+          "id": "feat-006",
+          "name": "Modelos, autorização e serviço base",
+          "description": "Adicionar models/serviço/router do domínio, protegendo todas as rotas com sessão válida e role manager e usando o cliente de get_db em todas as leituras e RPCs.",
+          "acceptance_criteria": [
+            "As rotas sob /api/manager/pa-results rejeitam sessão ausente com 401 e papel diferente de manager com 403.",
+            "Nenhum endpoint aceita hospital_id, actor_id ou role como fonte de escopo; o hospital é derivado da sessão.",
+            "pa_results_service.py recebe o cliente autenticado de get_db e não possui fallback para get_admin_db.",
+            "Os schemas usam Pydantic v2, snake_case, limites de texto definidos na SPEC e erros compatíveis com detail string ou detail objeto."
+          ]
+        },
+        {
+          "id": "feat-007",
+          "name": "Contexto de campanhas e setores",
+          "description": "Implementar GET /campaigns e GET /sectors com cursor opaco, limite padrão 50 e máximo 100, filtros de atividade e regras de histórico.",
+          "acceptance_criteria": [
+            "Campanhas ativas e elegíveis são listadas por padrão; draft nunca aparece e archived só aparece com include_inactive=true quando houver histórico ou T0.",
+            "Setores retornam selection_sources, incluindo somente fontes verdadeiras entre effective_scope, explicit_inclusion, history e t0.",
+            "Setor inativo só aparece com include_inactive=true quando houver histórico operacional ou T0 para a campanha.",
+            "As respostas incluem next_cursor e usam ordenação determinística created_at DESC, id DESC quando aplicável."
+          ]
+        },
+        {
+          "id": "feat-008",
+          "name": "Cadastro e status de convênio",
+          "description": "Implementar listagem, criação, desativação e reativação de convênios com auditoria, validação de nome e confirmação contextual na reativação.",
+          "acceptance_criteria": [
+            "POST cria convênio ativo, preserva display_name após trim apenas nas extremidades e rejeita nome vazio ou fora de 1 a 120 caracteres.",
+            "Duplicidade por nome normalizado do mesmo hospital retorna 409 sem revelar dados de outro tenant.",
+            "PATCH exige reason de 3 a 500 caracteres e, na reativação, exige campaign_id e sector_id ativos do mesmo hospital.",
+            "Toda mutação aplica o rate limit de 30 mutações por 5 minutos por usuário e hospital, retorna Retry-After em 429 e grava auditoria sem payload bruto ou segredo."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/api/routes/",
+          "backend/models/",
+          "backend/services/",
+          "backend/middleware/auth.py",
+          "backend/middleware/error_handler.py",
+          "backend/core/database.py",
+          "backend/core/cache.py",
+          "backend/services/audit_logger.py",
+          "backend/main.py",
+          "supabase/migrations/<migration_pa_results>.sql"
+        ],
+        "key_interfaces": [
+          "SessionValidationMiddleware",
+          "get_current_user",
+          "require_role(\"manager\")",
+          "get_db",
+          "get_admin_db",
+          "invalidateManagerSWR"
+        ],
+        "architecture_notes": "Seguir os padrões atuais de router, dependências, tratamento de erros, Redis e auditoria. O cliente HTTP não deve controlar tenant. Requisições mutáveis por cookie continuam sujeitas à validação de Origin existente."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-004",
+      "index": 3,
+      "name": "Mutações versionadas de lançamentos",
+      "description": "Implementar o domínio completo de criação, correção, anulação e reabertura de lançamentos operacionais agregados com transições append-only e controle de versão esperada.",
+      "coder_agent_id": "python-pro",
+      "stack": [
+        "FastAPI",
+        "Python 3.11",
+        "Pydantic v2",
+        "Supabase RPC",
+        "PostgreSQL"
+      ],
+      "features": [
+        {
+          "id": "feat-009",
+          "name": "Lançamento inicial",
+          "description": "Implementar POST /api/manager/pa-results/entries para criar contexto único e versão initial ativa com os seis contadores obrigatórios.",
+          "acceptance_criteria": [
+            "O endpoint aceita somente application/json e valida seis inteiros entre zero e o máximo técnico de integer.",
+            "pa_originated_admissions <= pa_visits, ward_denials <= ward_originated_requests e icu_as_ward_cases <= icu_originated_requests são validados antes da persistência.",
+            "Competência futura, mês diferente do primeiro dia, setor ou convênio de outro hospital e convênio inativo são rejeitados.",
+            "A criação retorna entry_id, version_id, version_type initial, status active, contadores, autor UUID e created_at, com transação atômica e auditoria."
+          ]
+        },
+        {
+          "id": "feat-010",
+          "name": "Correção e anulação",
+          "description": "Implementar os endpoints de correção e anulação usando expected_version_id, lock transacional e cadeia linear de versões.",
+          "acceptance_criteria": [
+            "Correção só parte da versão ativa mais recente e cria uma sucessora correction com reason obrigatório.",
+            "Anulação só parte da versão ativa mais recente, repete os seis contadores, cria versão void e zera current_version_id.",
+            "Versão esperada divergente, entrada inexistente ou transição inválida retornam 409 ou 404 conforme o middleware sem alterar o estado.",
+            "Versões anteriores permanecem imutáveis e os valores anterior e novo da auditoria são calculados no servidor."
+          ]
+        },
+        {
+          "id": "feat-011",
+          "name": "Reabertura e atomicidade",
+          "description": "Implementar POST /reopen a partir da última versão void, exigindo nova revisão dos seis contadores e mantendo auditoria e ponteiro na mesma transação.",
+          "acceptance_criteria": [
+            "Reabertura só é aceita quando expected_version_id aponta para a última versão void e cria sucessora reopen ativa.",
+            "A reabertura exige reason e os seis contadores explícitos, aplicando as mesmas relações de consistência do lançamento inicial.",
+            "Falha de validação, auditoria, trigger, timeout de 30 segundos ou RPC faz rollback integral de versão, ponteiro e auditoria.",
+            "Todas as mutações de lançamento respeitam o rate limit compartilhado e não aceitam semântica de idempotência por Idempotency-Key."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/api/routes/pa_results.py",
+          "backend/models/pa_results.py",
+          "backend/services/pa_results_service.py",
+          "backend/core/database.py",
+          "backend/core/cache.py",
+          "backend/services/audit_logger.py",
+          "supabase/migrations/<migration_pa_results>.sql",
+          "supabase/migrations/<migration_pa_results_t0>.sql"
+        ],
+        "key_interfaces": [
+          "pa_operational_entries",
+          "pa_operational_entry_versions",
+          "previous_version_id",
+          "current_version_id",
+          "expected_version_id",
+          "audit_logs_immutable"
+        ],
+        "architecture_notes": "A autorização e a transição devem ser reforçadas pelas RPCs SECURITY DEFINER com search_path fixo. O serviço não deve duplicar regras que permitam bypass da RPC ou acesso administrativo."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-005",
+      "index": 4,
+      "name": "Leituras vigentes e histórico",
+      "description": "Implementar consultas de lançamentos vigentes e cadeias completas de versões, incluindo paginação, filtros reproduzíveis, diferenças e nome sanitizado do autor.",
+      "coder_agent_id": "python-pro",
+      "stack": [
+        "FastAPI",
+        "Python 3.11",
+        "Pydantic v2",
+        "Supabase",
+        "PostgreSQL"
+      ],
+      "features": [
+        {
+          "id": "feat-012",
+          "name": "Listagem de lançamentos",
+          "description": "Implementar GET /api/manager/pa-results/entries para retornar a versão vigente por contexto, com filtros de setor, convênio, competência e include_void.",
+          "acceptance_criteria": [
+            "Sem include_void, a resposta retorna somente versões ativas vigentes; com include_void=true, permite localizar contextos anulados.",
+            "Filtros de competência aceitam somente meses válidos e a consulta nunca atravessa o tenant da sessão.",
+            "Cada item inclui os seis contadores, status, version_type, current_version_id, autor UUID, created_by_name sanitizado, reason e timestamps.",
+            "A listagem usa cursor opaco, limit padrão 50, máximo 100, next_cursor e ordenação determinística."
+          ]
+        },
+        {
+          "id": "feat-013",
+          "name": "Histórico append-only",
+          "description": "Implementar GET /api/manager/pa-results/history com filtros obrigatórios de setor e convênio, cadeia completa e changed_fields.",
+          "acceptance_criteria": [
+            "A cadeia é retornada da versão mais recente para a mais antiga, incluindo void, independentemente do filtro status quando ele não for informado.",
+            "Cada versão inclui previous_version_id, seis contadores, reason, status, version_type, autor UUID, created_by_name e created_at.",
+            "changed_fields compara cada versão com o predecessor imediato e não expõe IP, user-agent, HMAC, email ou payload bruto.",
+            "IDs de setor, convênio, entrada ou versão de outro hospital retornam 404 ou acesso negado sem revelar existência."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/api/routes/pa_results.py",
+          "backend/models/pa_results.py",
+          "backend/services/pa_results_service.py",
+          "supabase/migrations/<migration_pa_results>.sql"
+        ],
+        "key_interfaces": [
+          "GET /api/manager/pa-results/entries",
+          "GET /api/manager/pa-results/history",
+          "created_by_name",
+          "changed_fields",
+          "next_cursor"
+        ],
+        "architecture_notes": "A leitura deve seguir a ordenação e paginação definidas na SPEC. Histórico é somente leitura e não deve depender de tabela paralela de auditoria para reconstruir versões."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003",
+        "sprint-004"
+      ],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    },
+    {
+      "id": "sprint-006",
+      "index": 5,
+      "name": "Análise autoritativa do PA",
+      "description": "Implementar GET /api/manager/pa-results/analysis com T0 pendente ou fixo, competências mensais, taxas derivadas, lacunas e comparação observada.",
+      "coder_agent_id": "python-pro",
+      "stack": [
+        "FastAPI",
+        "Python 3.11",
+        "Pydantic v2",
+        "Supabase",
+        "PostgreSQL"
+      ],
+      "features": [
+        {
+          "id": "feat-014",
+          "name": "Snapshot analítico e taxas",
+          "description": "Criar AnalysisResponse e o serviço de análise para um contexto completo de campanha, setor, convênio e janela 30, 60 ou 90.",
+          "acceptance_criteria": [
+            "A análise só executa com campanha, setor e convênio completos, valida pertencimento ao mesmo hospital e retorna o estado de atividade de cada entidade.",
+            "Quando T0 está pendente por no_eligible_doctors, eligible_count e completed_count são 0, adherence_state é not_applicable e adherence_percentage é null; quando há elegíveis, mostra completion_below_threshold e percentual atual.",
+            "monthly retorna competências em ordem crescente, seis contadores como integer|null, availability e as três taxas com numerador, denominador, percentage e state.",
+            "O backend calcula todas as taxas, preserva seis casas decimais e mantém zero informado diferente de null, sem exigir cálculo do cliente."
+          ]
+        },
+        {
+          "id": "feat-015",
+          "name": "Janelas, lacunas e comparação",
+          "description": "Implementar exclusão do mês que contém o T0, consolidação ponderada de competências completas e estados de comparação sem inferência causal.",
+          "acceptance_criteria": [
+            "A competência que contém t0.effective_at aparece como excluded e não entra nos agregados antes ou depois.",
+            "As janelas usam competências-calendário completas imediatamente anteriores e posteriores no timezone do hospital, limitadas a 1, 2 ou 3 competências por lado.",
+            "Missing e void permanecem distintos, aparecem em pending_competences e void_competences conforme aplicável e impedem comparison.state available.",
+            "Quando disponível, comparison calcula depois menos antes para os seis contadores e diferenças em pontos percentuais; denominador zero produz null individual e nunca divisão inválida.",
+            "Enquanto indisponível, before.consolidated, after.consolidated, absolute_differences e percentage_point_differences são null, e o label permanece variação observada."
+          ]
+        },
+        {
+          "id": "feat-016",
+          "name": "Contexto inativo e consistência",
+          "description": "Permitir consulta histórica de contexto inativo ou arquivado sem liberar mutações nem inventar resultados.",
+          "acceptance_criteria": [
+            "Análise histórica de campanha, setor ou convênio inativo retorna dados pertinentes e usa comparison.state inactive_context quando a comparação não puder ser usada.",
+            "Contexto inexistente, referência cross-tenant ou combinação inválida retorna o status de erro definido sem revelar registros.",
+            "A resposta representa ausência, denominador zero, T0 pendente e versão void com estados explícitos, sem transformar nenhum deles em zero disponível.",
+            "O endpoint usa timeout operacional de 30 segundos para avaliações que possam fixar T0 e falha sem persistência parcial."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/api/routes/pa_results.py",
+          "backend/models/pa_results.py",
+          "backend/services/pa_results_service.py",
+          "backend/services/pa_t0_service.py",
+          "supabase/migrations/<migration_pa_results>.sql",
+          "supabase/migrations/<migration_pa_results_t0>.sql"
+        ],
+        "key_interfaces": [
+          "AnalysisResponse",
+          "ConsolidatedPeriod",
+          "AbsoluteDifferences",
+          "PercentagePointDifferences",
+          "pa_campaign_sector_t0"
+        ],
+        "architecture_notes": "A análise é autoritativa no backend. Não usar média simples de taxas, não incluir mês parcial ou mês do T0 nos agregados e não afirmar causalidade, meta ou classificação bom/ruim."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003",
+        "sprint-004",
+        "sprint-005"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-007",
+      "index": 6,
+      "name": "Camada frontend e shell gerencial",
+      "description": "Criar tipos, adapters, cliente API, hooks SWR, navegação protegida e shell local das quatro rotas de Resultados do PA.",
+      "coder_agent_id": "nextjs-developer",
+      "stack": [
+        "Next.js 14",
+        "React 18",
+        "TypeScript",
+        "SWR",
+        "Tailwind CSS"
+      ],
+      "features": [
+        {
+          "id": "feat-017",
+          "name": "Tipos, adapters e cliente API",
+          "description": "Adicionar frontend/lib/api/pa-results.ts e os tipos de transporte e domínio em frontend/types/index.ts, cobrindo todos os endpoints e conversões snake_case para camelCase.",
+          "acceptance_criteria": [
+            "O cliente dedicado implementa os hooks e mutações da SPEC para campanhas, setores, convênios, lançamentos, histórico e análise.",
+            "Adapters convertem explicitamente snake_case para o modelo interno e preservam null, zero informado, estados de disponibilidade e erros detail string ou objeto.",
+            "usePASectors só executa quando campaign_id existe; usePAAnalysis só executa com campanha, setor e convênio completos.",
+            "Mutações não injetam Idempotency-Key, usam timeout de 30 segundos quando aplicável e invalidam somente chaves ou prefixos afetados."
+          ]
+        },
+        {
+          "id": "feat-018",
+          "name": "Shell, navegação e contexto reproduzível",
+          "description": "Adicionar PAResultsShell, navegação local e item Resultados do PA em Sidebar e MobileDrawer somente para gestores, com query string reproduzível.",
+          "acceptance_criteria": [
+            "As rotas /manager/pa-results, /entries, /history e /insurance-plans usam DashboardLayout com requiredRole manager.",
+            "Sidebar e MobileDrawer exibem Resultados do PA somente para manager e oferecem navegação para as quatro rotas.",
+            "campaign_id, sector_id, insurance_plan_id e window_days são persistidos e restaurados via useSearchParams e useRouter.",
+            "Não existe hospital_id selecionável, store global novo ou mecanismo de autenticação novo."
+          ]
+        },
+        {
+          "id": "feat-019",
+          "name": "Estados globais de acesso e carregamento",
+          "description": "Integrar estados de sessão, acesso negado, loading, erro, vazio e revalidação SWR ao shell e aos seletores.",
+          "acceptance_criteria": [
+            "Usuário sem sessão segue o fluxo global de login/401 e usuário sem manager recebe acesso negado/403 sem navegação do domínio.",
+            "Loading preserva contexto conhecido, mostra skeleton e não apaga filtros durante revalidação.",
+            "Erro mostra mensagem não sensível e nova tentativa, preservando os parâmetros da URL.",
+            "Sessão expirada limpa dados remotos sensíveis e interrompe mutações sem criar token ou header novo."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "frontend/lib/api/",
+          "frontend/lib/api/query.ts",
+          "frontend/lib/cache.ts",
+          "frontend/lib/managerApi.ts",
+          "frontend/lib/api/mandatoryCampaignsApi.ts",
+          "frontend/types/index.ts",
+          "frontend/components/DashboardLayout.tsx",
+          "frontend/components/Sidebar.tsx",
+          "frontend/components/MobileDrawer.tsx",
+          "frontend/app/manager/"
+        ],
+        "key_interfaces": [
+          "fetchApi",
+          "DashboardLayout",
+          "requiredRole=\"manager\"",
+          "invalidateManagerSWR",
+          "useSearchParams",
+          "useRouter"
+        ],
+        "architecture_notes": "Reutilizar o sistema visual e os mecanismos de autenticação existentes. O cliente não calcula taxas nem consolidações; todos os componentes devem consumir os contratos do backend."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003",
+        "sprint-004",
+        "sprint-005",
+        "sprint-006"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-008",
+      "index": 7,
+      "name": "Lançamentos e convênios no frontend",
+      "description": "Construir as páginas gerenciais de convênios e lançamentos, incluindo formulários, tabelas, confirmação de mutações, validações e estados de conflito.",
+      "coder_agent_id": "nextjs-developer",
+      "stack": [
+        "Next.js 14",
+        "React 18",
+        "TypeScript",
+        "SWR",
+        "Tailwind CSS",
+        "lucide-react"
+      ],
+      "features": [
+        {
+          "id": "feat-020",
+          "name": "Gestão de convênios",
+          "description": "Implementar PAInsurancePlansPage, InsurancePlanForm, InsurancePlanTable e StatusConfirmationDialog para criar, desativar e reativar convênios.",
+          "acceptance_criteria": [
+            "A página lista ativos e inativos usando include_inactive=true e mostra display_name, status e timestamps sem metadados técnicos.",
+            "Criação valida nome de 1 a 120 caracteres após btrim e apresenta erros de domínio sem interpretar texto livre como código.",
+            "Desativação e reativação exigem confirmação e reason; reativação envia campaign_id e sector_id do contexto ativo.",
+            "Após sucesso, somente as chaves de convênios e seletores afetados são revalidadas; 409 e 429 preservam o formulário."
+          ]
+        },
+        {
+          "id": "feat-021",
+          "name": "Formulário e tabela de lançamentos",
+          "description": "Implementar PAEntriesPage, EntryForm e EntryTable para lançamento inicial, consulta de vigentes e localização de voids.",
+          "acceptance_criteria": [
+            "O formulário exige contexto completo e exibe os seis contadores como inteiros, permitindo zero explícito e validando as três relações antes de enviar.",
+            "O seletor de convênio para novo lançamento usa include_inactive=false e oferece somente convênios ativos.",
+            "A listagem vigente usa include_void=false por padrão e oferece include_void=true para localizar versões anuladas quando necessário.",
+            "A tabela exibe competência, contexto, seis contadores, status, version_type, autor e data sem expor dados clínicos."
+          ]
+        },
+        {
+          "id": "feat-022",
+          "name": "Confirmação e transições de versão",
+          "description": "Adicionar fluxos de correção, anulação e reabertura com revisão dos dados, reason obrigatório e revalidação do estado remoto.",
+          "acceptance_criteria": [
+            "Correção mostra valores anterior e novo, exige reason e envia expected_version_id da versão atualmente exibida.",
+            "Anulação mostra revisão dos seis contadores e reason; reabertura exige revisão explícita dos seis contadores e reason.",
+            "Resposta 409 informa que a versão deixou de ser vigente e solicita recarregar a cadeia, sem alterar estado local como se tivesse sucesso.",
+            "Loading, timeout e erro não permitem clique duplicado nem deixam conteúdo sobreposto em mobile."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "frontend/app/manager/pa-results/",
+          "frontend/lib/api/pa-results.ts",
+          "frontend/types/index.ts",
+          "frontend/lib/cache.ts",
+          "frontend/components/DashboardLayout.tsx",
+          "frontend/components/ui/"
+        ],
+        "key_interfaces": [
+          "PAContextSelector",
+          "EntryForm",
+          "MutationConfirmationDialog",
+          "usePAEntries",
+          "createPAEntry",
+          "correctPAEntry",
+          "voidPAEntry",
+          "reopenPAEntry"
+        ],
+        "architecture_notes": "Usar componentes base, Tailwind e lucide-react existentes. Formulários não devem recalcular taxas. A UI deve diferenciar zero informado, ausência e void."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003",
+        "sprint-004",
+        "sprint-005",
+        "sprint-006",
+        "sprint-007"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-009",
+      "index": 8,
+      "name": "Histórico de versões no frontend",
+      "description": "Construir a página de histórico com filtros reproduzíveis, cadeia linear somente leitura, diferenças de campos e consulta em contextos inativos.",
+      "coder_agent_id": "nextjs-developer",
+      "stack": [
+        "Next.js 14",
+        "React 18",
+        "TypeScript",
+        "SWR",
+        "Tailwind CSS"
+      ],
+      "features": [
+        {
+          "id": "feat-023",
+          "name": "Filtros e URL do histórico",
+          "description": "Implementar HistoryFilters e integração com usePAHistory para setor, convênio, competência, version_type e status.",
+          "acceptance_criteria": [
+            "Setor e convênio são obrigatórios para a consulta e todos os filtros aplicáveis são refletidos na query string.",
+            "A página restaura os filtros ao recarregar ou compartilhar a URL, sem substituir autenticação ou hospital da sessão.",
+            "Loading, erro, vazio e acesso negado são estados explícitos e não apresentam ausência de histórico como contagem zero.",
+            "Contextos inativos pertinentes podem ser consultados, mas nenhuma mutação é exibida como disponível."
+          ]
+        },
+        {
+          "id": "feat-024",
+          "name": "Cadeia somente leitura",
+          "description": "Implementar VersionChainTable e VersionReadOnlyDetail para exibir a cadeia da mais recente para a mais antiga e os campos alterados.",
+          "acceptance_criteria": [
+            "A tabela mostra version_id, previous_version_id, competência, status, version_type, seis contadores, reason, autor e created_at.",
+            "changed_fields exibe valores anterior e novo, diferenciando claramente zero, null e ausência de alteração.",
+            "Versões void permanecem visíveis e a cadeia não oferece controles de edição ou exclusão.",
+            "A apresentação usa rolagem horizontal controlada em telas pequenas sem overflow geral ou sobreposição de texto."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "frontend/app/manager/pa-results/history/",
+          "frontend/lib/api/pa-results.ts",
+          "frontend/types/index.ts",
+          "frontend/lib/api/query.ts",
+          "frontend/components/DashboardLayout.tsx"
+        ],
+        "key_interfaces": [
+          "usePAHistory",
+          "HistoryFilters",
+          "VersionChainTable",
+          "VersionReadOnlyDetail",
+          "PAVersion"
+        ],
+        "architecture_notes": "Histórico é leitura somente. Preservar os nomes e estados do contrato do backend, sem inferir status pelo conteúdo dos contadores."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003",
+        "sprint-004",
+        "sprint-005",
+        "sprint-006",
+        "sprint-007",
+        "sprint-008"
+      ],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    },
+    {
+      "id": "sprint-010",
+      "index": 9,
+      "name": "Painel analítico e visualizações",
+      "description": "Construir o painel principal de análise com contexto visível, T0, métricas, tabela mensal, comparação observada e gráficos consistentes com a mesma AnalysisResponse.",
+      "coder_agent_id": "nextjs-developer",
+      "stack": [
+        "Next.js 14",
+        "React 18",
+        "TypeScript",
+        "SWR",
+        "Tailwind CSS",
+        "Recharts",
+        "lucide-react"
+      ],
+      "features": [
+        {
+          "id": "feat-025",
+          "name": "Painel de T0 e métricas",
+          "description": "Implementar PAResultsDashboardPage, T0StatusPanel, MetricSummary e ComparisonStatus consumindo diretamente AnalysisResponse.",
+          "acceptance_criteria": [
+            "O painel não faz request de análise enquanto campanha, setor e convênio não estiverem completos e mantém os quatro seletores e a janela visíveis.",
+            "T0 pendente por no_eligible_doctors mostra 0 elegíveis, 0 conclusões e não aplicável; T0 pendente por completion_below_threshold mostra percentual atual e bloqueia comparação.",
+            "T0 fixo mostra effective_at, fixed_at, snapshot escalar e janela relativa sem apresentar causalidade, meta ou classificação bom/ruim.",
+            "Métricas exibem os seis contadores, as três taxas, numeradores, denominadores, zero informado e não aplicável conforme o contrato."
+          ]
+        },
+        {
+          "id": "feat-026",
+          "name": "Tabela analítica mensal",
+          "description": "Implementar AnalyticalTable para apresentar competências, disponibilidade, seis contadores, taxas derivadas e estados da comparação.",
+          "acceptance_criteria": [
+            "A tabela usa a mesma AnalysisResponse dos gráficos e não recalcula taxas, diferenças ou consolidações no cliente.",
+            "Missing, void e excluded aparecem como estados textuais; os seis contadores são null nesses estados e zero quando o dado disponível foi informado como zero.",
+            "Competências pendentes e anuladas são listadas de forma explícita, e comparison indisponível nunca é representado por objeto vazio.",
+            "A tabela mantém leitura utilizável em mobile com rolagem horizontal controlada e sem ocultar o contexto analítico."
+          ]
+        },
+        {
+          "id": "feat-027",
+          "name": "Gráficos de volume e taxas",
+          "description": "Implementar VolumeChart e RateCharts com eixo mensal, marcador T0 e séries quebradas por null sem interpolação.",
+          "acceptance_criteria": [
+            "VolumeChart usa competence_month no eixo X e contagens inteiras no eixo Y para as seis séries.",
+            "Cada RateCharts usa a mesma escala mensal e eixo percentual independente para uma taxa específica.",
+            "Valores null de missing, void ou denominador zero quebram a série com connectNulls=false; zero informado continua como ponto zero.",
+            "O marcador T0 aparece na fronteira entre competências anteriores e posteriores, com rótulo T0, sem classificar o mês do evento como antes ou depois."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "frontend/app/manager/pa-results/page.tsx",
+          "frontend/lib/api/pa-results.ts",
+          "frontend/types/index.ts",
+          "frontend/components/DashboardLayout.tsx",
+          "frontend/components/ui/",
+          "frontend/lib/cache.ts"
+        ],
+        "key_interfaces": [
+          "AnalysisResponse",
+          "T0StatusPanel",
+          "MetricSummary",
+          "AnalyticalTable",
+          "VolumeChart",
+          "RateCharts",
+          "usePAAnalysis"
+        ],
+        "architecture_notes": "Tabela é a fonte precisa e gráficos são auxiliares. Consumir AnalysisResponse sem transformar os dados em outro contrato e usar o sistema visual existente, com layout denso e responsivo."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003",
+        "sprint-004",
+        "sprint-005",
+        "sprint-006",
+        "sprint-007",
+        "sprint-008",
+        "sprint-009"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-011",
+      "index": 10,
+      "name": "Testes de segurança e regressão",
+      "description": "Adicionar cobertura automatizada dos contratos, regras de domínio, isolamento multi-tenant, transições, análise e estados principais do frontend.",
+      "coder_agent_id": "qa-engineer",
+      "stack": [
+        "Pytest",
+        "FastAPI",
+        "Supabase",
+        "Jest",
+        "TypeScript"
+      ],
+      "features": [
+        {
+          "id": "feat-028",
+          "name": "Testes backend de domínio e análise",
+          "description": "Criar testes automatizados para contadores, competência, convênios, versões, auditoria, T0, taxas, lacunas e comparação.",
+          "acceptance_criteria": [
+            "Os testes cobrem criação, correção, void e reopen, incluindo expected_version_id divergente, transições inválidas e imutabilidade.",
+            "Os testes cobrem as três relações de contadores, zero informado, denominador zero, seis casas decimais e ausência de divisão por zero.",
+            "Os testes cobrem T0 temporal com inclusão, exclusão, escopo, vigência, completed_at, desempate por event_id e concorrência.",
+            "Os testes cobrem missing, void, excluded, T0 pendente, janela incompleta, contexto inativo e comparação disponível."
+          ]
+        },
+        {
+          "id": "feat-029",
+          "name": "Testes de segurança e isolamento",
+          "description": "Validar autenticação, autorização, RLS, tenant, CORS, rate limiting, formatos de entrada e ausência de dados sensíveis.",
+          "acceptance_criteria": [
+            "Testes cobrem sem sessão, médico, role adulterado, gestor de outro hospital e IDs cross-tenant em path, query e body.",
+            "Testes confirmam que escritas diretas nas tabelas são bloqueadas e que RPCs derivam ator, papel e hospital da sessão.",
+            "Testes confirmam JSON obrigatório, Origin para cookie, limite de 30 mutações por 5 minutos, Retry-After e comportamento fail-open documentado do Redis.",
+            "Respostas e logs testados não contêm token, secret, email completo, IP, user-agent, HMAC, payload bruto ou dados clínicos."
+          ]
+        },
+        {
+          "id": "feat-030",
+          "name": "Testes frontend e verificação de contratos",
+          "description": "Adicionar testes Jest dos adapters, hooks, formulários, estados de UI, query string e gráficos, além de executar typecheck e lint.",
+          "acceptance_criteria": [
+            "Testes confirmam conversão snake_case, preservação de null versus zero, suporte a detail string e objeto e inclusão de todos os parâmetros nas chaves SWR.",
+            "Testes confirmam que análise não dispara sem contexto completo, mutações invalidam somente chaves afetadas e 409 preserva o estado local.",
+            "Testes confirmam renderização de T0 pendente, não aplicável, lacunas, void, contexto inativo, comparação indisponível e marcador T0.",
+            "O projeto passa no typecheck e nos testes Jest configurados, e os erros restantes de lint são corrigidos ou documentados com causa verificável."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/tests/",
+          "backend/api/routes/pa_results.py",
+          "backend/models/pa_results.py",
+          "backend/services/pa_results_service.py",
+          "backend/services/pa_t0_service.py",
+          "frontend/e2e/",
+          "frontend/__tests__/",
+          "frontend/lib/api/pa-results.ts",
+          "frontend/types/index.ts",
+          "frontend/app/manager/pa-results/"
+        ],
+        "key_interfaces": [
+          "AnalysisResponse",
+          "pa_operational_entry_versions",
+          "pa_campaign_sector_t0",
+          "usePAAnalysis",
+          "usePAHistory",
+          "MutationConfirmationDialog",
+          "SessionValidationMiddleware",
+          "require_role(\"manager\")"
+        ],
+        "architecture_notes": "Adicionar testes sem modificar código de produção para mascarar falhas. Respeitar a configuração use_playwright=false; usar pytest e Jest existentes, além dos comandos oficiais de typecheck e lint."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003",
+        "sprint-004",
+        "sprint-005",
+        "sprint-006",
+        "sprint-007",
+        "sprint-008",
+        "sprint-009",
+        "sprint-010"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    }
+  ],
+  "metadata": {
+    "version": 1,
+    "created_at": "2026-07-22T16:34:39.086Z",
+    "total_sprints": 11,
+    "total_features": 30
+  }
+}

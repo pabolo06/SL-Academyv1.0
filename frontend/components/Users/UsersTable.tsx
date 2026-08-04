@@ -10,6 +10,7 @@ import {
 import type { CreateUserRequest, HospitalTeamListItem, PrimaryTeamRef, User } from '@/types';
 import { ApiError, teamsApi, userApi } from '@/lib/api';
 import { API_URL } from '@/lib/config';
+import { UserRoleEditor } from '@/components/UserRoleEditor';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -18,6 +19,12 @@ const roleBadge = (role: string) =>
   role === 'manager'
     ? 'bg-violet-100 dark:bg-violet-900/30 text-violet-700 dark:text-violet-300'
     : 'bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300';
+const activationLabel = (status?: User['activation_status']) =>
+  status === 'active' ? 'Ativado' : 'Convite pendente';
+const activationBadge = (status?: User['activation_status']) =>
+  status === 'active'
+    ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'
+    : 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300';
 
 const initials = (name: string) =>
   name.split(' ').slice(0, 2).map(w => w[0]).join('').toUpperCase();
@@ -234,17 +241,17 @@ function InviteModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (
 // ─── Edit Modal ───────────────────────────────────────────────────────────────
 
 function EditModal({ user, onClose, onSuccess }: { user: User; onClose: () => void; onSuccess: () => void }) {
-  const initialRole = user.role === 'doctor' ? 'doctor' : 'manager';
-  const [role, setRole] = useState<'manager' | 'doctor'>(initialRole);
   const [isFocal, setIsFocal] = useState(user.is_focal_point);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
   const handleSave = async () => {
+    if (isFocal === user.is_focal_point) return;
     setLoading(true);
     setError('');
     try {
-      await userApi.update(user.id, { role, is_focal_point: isFocal });
+      const response = await userApi.update(user.id, { is_focal_point: isFocal });
+      if (response.status !== 'updated') throw new Error('Unexpected user update response');
       onSuccess();
       onClose();
     } catch (err: unknown) {
@@ -283,24 +290,10 @@ function EditModal({ user, onClose, onSuccess }: { user: User; onClose: () => vo
 
           {/* Role */}
           <div>
-            <label className="block text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide mb-2">
-              Papel
+            <label className="mb-2 block text-xs font-bold uppercase tracking-wide text-[#76849f] dark:text-[#b9c7e4]">
+              Papel administrativo
             </label>
-            <div className="grid grid-cols-2 gap-3">
-              {(['doctor', 'manager'] as const).map(r => (
-                <button
-                  key={r}
-                  onClick={() => setRole(r)}
-                  className={`py-3 rounded-xl text-sm font-semibold border transition-all ${
-                    role === r
-                      ? 'border-[#00dce5] bg-[#00dce5]/10 text-[#00dce5]'
-                      : 'border-gray-200 dark:border-[#1a3a4f] text-[#76849f] dark:text-[#b9c7e4] hover:border-[#00dce5]/50'
-                  }`}
-                >
-                  {roleLabel(r)}
-                </button>
-              ))}
-            </div>
+            <UserRoleEditor user={user} onUpdated={onSuccess} />
           </div>
 
           {/* Focal point toggle */}
@@ -334,8 +327,8 @@ function EditModal({ user, onClose, onSuccess }: { user: User; onClose: () => vo
               Cancelar
             </button>
             <button
-              onClick={handleSave}
-              disabled={loading}
+              onClick={() => void handleSave()}
+              disabled={loading || isFocal === user.is_focal_point}
               className="flex-1 py-3 rounded-xl bg-[#00dce5] text-[#041329] text-sm font-bold hover:bg-[#00c4cc] transition-colors disabled:opacity-60 flex items-center justify-center gap-2"
             >
               {loading ? <Loader2 size={16} className="animate-spin" /> : <Check size={16} />}
@@ -815,6 +808,9 @@ export function UsersTable({
                     Papel <SortIcon field="role" />
                   </th>
                   <th className="hidden md:table-cell px-5 py-3.5 text-left text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide">
+                    Acesso
+                  </th>
+                  <th className="hidden md:table-cell px-5 py-3.5 text-left text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide">
                     Ponto Focal
                   </th>
                   <th
@@ -848,6 +844,9 @@ export function UsersTable({
                         </div>
                         <div className="min-w-0">
                           <span className="block truncate font-semibold text-sm text-[#041329] dark:text-white">{u.full_name}</span>
+                          <span className={`mt-1 inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold md:hidden ${activationBadge(u.activation_status)}`}>
+                            {activationLabel(u.activation_status)}
+                          </span>
                         </div>
                       </div>
                     </td>
@@ -857,6 +856,12 @@ export function UsersTable({
                     <td className="px-3 sm:px-5 py-4">
                       <span className={`inline-block px-2.5 py-1 rounded-full text-xs font-semibold ${roleBadge(u.role)}`}>
                         {roleLabel(u.role)}
+                      </span>
+                    </td>
+                    {/* Activation */}
+                    <td className="hidden md:table-cell px-5 py-4">
+                      <span className={`inline-block rounded-full px-2.5 py-1 text-xs font-semibold ${activationBadge(u.activation_status)}`}>
+                        {activationLabel(u.activation_status)}
                       </span>
                     </td>
                     {/* Focal */}

@@ -37,6 +37,13 @@ class Settings(BaseSettings):
     supabase_service_key: str = Field(default="placeholder")
     # JWT secret for local token validation (Settings > API > JWT Secret in Supabase dashboard)
     supabase_jwt_secret: str = Field(default="")
+    # Strict local JWT validation settings. These are intentionally empty by
+    # default so production startup cannot silently trust another issuer.
+    supabase_jwt_issuer: str = Field(default="")
+    supabase_jwt_audience: str = Field(default="")
+    jwt_clock_skew_seconds: int = Field(default=60, ge=0, le=300)
+    allow_remote_jwt_fallback: bool = Field(default=False)
+    jwt_validation_timeout_seconds: float = Field(default=8.0, gt=0, le=30)
 
     # Database
     # S4.3: In production, point to Supabase Pooler (port 6543, transaction mode)
@@ -54,12 +61,24 @@ class Settings(BaseSettings):
         default="http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:3003,http://localhost:3004,http://localhost:3005,http://localhost:3006,http://localhost:3007,http://localhost:3008,http://localhost:3009,http://localhost:3010,https://sl-academy.vercel.app",
     )
 
+    # CSRF protection for browser-cookie sessions. Keep this list explicit so
+    # an origin allowed for another integration cannot silently become trusted.
+    csrf_allowed_origins: str = Field(default="")
+    csrf_previous_token_grace_seconds: int = Field(default=30, ge=1, le=300)
+    csrf_token_ttl_seconds: int = Field(default=3600, ge=60, le=86400)
+
     @property
     def cors_origins_list(self) -> List[str]:
         """Returns the parsed list of CORS origins."""
         if not self.cors_origins:
             return ["http://localhost:3000"]
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    @property
+    def csrf_allowed_origins_list(self) -> List[str]:
+        """Return the CSRF allowlist, falling back to the CORS allowlist."""
+        raw = self.csrf_allowed_origins or self.cors_origins
+        return [origin.strip().rstrip("/") for origin in raw.split(",") if origin.strip()]
 
     # Session Configuration
     session_secret_key: str = Field(default="temporary_secret_key_change_me_in_production_32_chars")
@@ -96,6 +115,7 @@ class Settings(BaseSettings):
 
     # Rate Limiting
     rate_limit_enabled: bool = Field(default=True)
+    rate_limit_unavailable_retry_after_seconds: int = Field(default=30, ge=1, le=3600)
 
     # Environment
     environment: str = Field(default="development")
@@ -158,6 +178,27 @@ class Settings(BaseSettings):
                 "These fields are required for constructing invite and recovery links. "
                 "Set FRONTEND_URL (e.g. https://sl-academy.vercel.app) in your environment."
             )
+        return self
+
+    @model_validator(mode="after")
+    def validate_production_jwt_config(self) -> "Settings":
+        """Require every local JWT trust boundary to be explicit in production."""
+        if self.environment.lower() == "production":
+            missing = [
+                name
+                for name, value in (
+                    ("SUPABASE_JWT_SECRET", self.supabase_jwt_secret),
+                    ("SUPABASE_JWT_ISSUER", self.supabase_jwt_issuer),
+                    ("SUPABASE_JWT_AUDIENCE", self.supabase_jwt_audience),
+                )
+                if not value
+            ]
+            if missing:
+                raise ValueError(
+                    "Production requires explicit JWT configuration: " + ", ".join(missing)
+                )
+            if self.allow_remote_jwt_fallback:
+                raise ValueError("ALLOW_REMOTE_JWT_FALLBACK must be false in production")
         return self
 
 

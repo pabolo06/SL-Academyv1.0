@@ -2,6 +2,7 @@
 
 import { FormEvent, useEffect, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { DashboardLayout } from '@/components/DashboardLayout';
 import { trackApi } from '@/lib/api';
 import type { Track } from '@/types';
@@ -30,6 +31,7 @@ function SkeletonTrack() {
 }
 
 export default function TrackManagementPage() {
+  const router = useRouter();
   const [tracks, setTracks] = useState<Track[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -84,8 +86,9 @@ export default function TrackManagementPage() {
         await trackApi.update(editingTrack.id, formData);
         setSuccessMsg('TRILHA ATUALIZADA');
       } else {
-        await trackApi.create(formData);
-        setSuccessMsg('NOVA TRILHA REGISTRADA');
+        const createdTrack = await trackApi.create(formData);
+        router.push(`/manager/tracks/${createdTrack.id}/campaign`);
+        return;
       }
       setShowForm(false);
       setFormData({ title: '', description: '' });
@@ -226,12 +229,20 @@ export default function TrackManagementPage() {
                 />
               </label>
               <div className="flex gap-3 md:col-span-2 md:justify-end">
+                {editingTrack && (
+                  <Link
+                    href={`/manager/tracks/${editingTrack.id}/campaign`}
+                    className="inline-flex items-center justify-center gap-2 border border-[#E9C349]/50 px-6 py-3 text-[9px] font-black uppercase tracking-widest text-[#E9C349] hover:bg-[#E9C349]/10"
+                  >
+                    <Target size={12} /> Equipes e setores
+                  </Link>
+                )}
                 <button type="button" onClick={handleCancel} className="bg-[#1C2A41] px-6 py-3 text-[9px] font-black uppercase tracking-widest text-white">
                   Cancelar
                 </button>
                 <button type="submit" disabled={isSubmitting} className="inline-flex items-center gap-2 bg-[#E9C349] px-8 py-3 text-[9px] font-black uppercase tracking-widest text-[#041329] disabled:opacity-50">
                   {isSubmitting && <RefreshCw size={12} className="animate-spin" />}
-                  {editingTrack ? 'Salvar alterações' : 'Criar trilha'}
+                  {editingTrack ? 'Salvar alterações' : 'Criar e definir público'}
                 </button>
               </div>
             </form>
@@ -289,7 +300,7 @@ export default function TrackManagementPage() {
                     >
                       <span className="inline-flex items-center gap-2">
                         <Target size={13} />
-                        Configurar campanha obrigatória
+                        Definir equipes e setores
                       </span>
                       <ChevronRight size={13} />
                     </Link>

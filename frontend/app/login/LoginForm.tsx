@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { Mail, Lock, ArrowRight, Eye, EyeOff } from 'lucide-react';
-import { loginSchema, useAuthFlow } from './useAuthFlow';
+import { loginSchema } from './useAuthFlow';
 import { z } from 'zod';
 
 function FieldError({ msg }: { msg?: string }) {
@@ -78,6 +78,7 @@ export function LoginForm({ loading, onSubmit }: Props) {
           <button
             type="button"
             onClick={() => setShowPassword(!showPassword)}
+            aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
             className="absolute right-5 top-1/2 -translate-y-1/2 text-[#D6E3FF]/20 hover:text-[#E9C349]"
           >
             {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
@@ -89,6 +90,7 @@ export function LoginForm({ loading, onSubmit }: Props) {
       <button
         type="submit"
         disabled={loading}
+        aria-busy={loading}
         className="w-full py-6 bg-[#E9C349] text-[#041329] font-black uppercase tracking-[0.3em] text-xs shadow-2xl hover:brightness-110 active:scale-[0.98] transition-all disabled:opacity-50 flex items-center justify-center gap-3"
       >
         {loading ? 'Verifying...' : 'Authenticate'}

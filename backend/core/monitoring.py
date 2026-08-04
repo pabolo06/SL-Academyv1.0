@@ -11,6 +11,7 @@ from typing import Optional
 
 logger = logging.getLogger(__name__)
 
+
 # Sentry configuration
 SENTRY_DSN = os.getenv("SENTRY_DSN")
 SENTRY_ENVIRONMENT = os.getenv("ENVIRONMENT", "development")
@@ -310,3 +311,18 @@ class MetricsCollector:
 
 # Global metrics collector instance
 metrics = MetricsCollector()
+
+
+def security_dependency_unavailable_alert(
+    dependency: str, error: Optional[Exception]
+) -> None:
+    """Emit a safe operational signal without logging dependency details."""
+    metrics.increment("security_dependency_unavailable")
+    logger.error(
+        "Security dependency unavailable.",
+        extra={
+            "event": "security_dependency_unavailable_alert",
+            "dependency": dependency,
+            "error_type": type(error).__name__ if error else "Unavailable",
+        },
+    )
