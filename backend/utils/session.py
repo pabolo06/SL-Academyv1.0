@@ -67,7 +67,9 @@ def _extract_jti(token: str) -> Optional[str]:
         payload_segment = token.split(".")[1]
         payload_segment += "=" * (-len(payload_segment) % 4)
         payload = json.loads(base64.urlsafe_b64decode(payload_segment.encode("ascii")))
-        identifier = payload.get("jti") or payload.get("session_id") or payload.get("sid")
+        identifier = (
+            payload.get("jti") or payload.get("session_id") or payload.get("sid")
+        )
         return str(identifier) if identifier else None
     except (IndexError, TypeError, ValueError, json.JSONDecodeError):
         return None
@@ -85,6 +87,14 @@ def _run_with_timeout(
         raise SessionDependencyUnavailable("Session storage timed out") from exc
     finally:
         executor.shutdown(wait=False, cancel_futures=True)
+
+
+def _is_unique_violation(exc: Exception) -> bool:
+    """Recognize a concurrent idempotent insert without hiding other failures."""
+    if getattr(exc, "code", None) == "23505":
+        return True
+    response = getattr(exc, "response", None)
+    return getattr(response, "code", None) == "23505"
 
 
 def _redis_client_or_raise():
@@ -172,7 +182,9 @@ def get_session_refresh_token(session_data: Optional[dict]) -> str:
         return ""
     try:
         client = _redis_client_or_raise()
-        token = _run_with_timeout(lambda: client.get(_session_refresh_token_key(session_id)))
+        token = _run_with_timeout(
+            lambda: client.get(_session_refresh_token_key(session_id))
+        )
     except Exception as exc:
         if isinstance(exc, SessionDependencyUnavailable):
             raise
@@ -298,7 +310,9 @@ class SessionManager:
         if jti:
             session_data["jti"] = jti
 
-    def get_session(self, request: Request) -> Optional[dict]:
+    def get_session(
+        self, request: Request, *, allow_unsupported_role: bool = False
+    ) -> Optional[dict]:
         """Get and decrypt session data from cookie.
 
         Validation order:
@@ -321,24 +335,53 @@ class SessionManager:
             encrypted = base64.urlsafe_b64decode(cookie_value.encode())
             decrypted = self.cipher.decrypt(encrypted)
             session_data = json.loads(decrypted.decode())
+            if not isinstance(session_data, dict):
+                return None
 
             # Check session expiration (sliding window).
             if "expires_at" in session_data:
-                expires_at = datetime.fromisoformat(session_data["expires_at"])
+                expires_at = _parse_datetime(str(session_data["expires_at"]))
                 if datetime.utcnow() >= expires_at:
                     return None
             else:
-                created_at = datetime.fromisoformat(session_data["created_at"])
-                if datetime.utcnow() - created_at >= timedelta(seconds=self.SESSION_MAX_AGE):
+                created_at = _parse_datetime(str(session_data["created_at"]))
+                if datetime.utcnow() - created_at >= timedelta(
+                    seconds=self.SESSION_MAX_AGE
+                ):
                     return None
 
-            required_fields = ("session_id", "user_id", "hospital_id", "role", "created_at")
-            if any(not session_data.get(field) for field in required_fields):
+            required_fields = (
+                "session_id",
+                "user_id",
+                "email",
+                "hospital_id",
+                "role",
+                "created_at",
+                "last_activity",
+                "expires_at",
+            )
+            if any(
+                not isinstance(session_data.get(field), str)
+                or not session_data.get(field, "").strip()
+                for field in required_fields
+            ):
                 return None
-            if session_data.get("role") not in {"doctor", "manager"}:
+            if not allow_unsupported_role and session_data.get("role") not in {
+                "doctor",
+                "manager",
+            }:
+                return None
+            if not isinstance(session_data.get("has_access_token", False), bool):
+                return None
+            if not isinstance(session_data.get("has_refresh_token", False), bool):
                 return None
             if "access_token" in session_data or "refresh_token" in session_data:
                 return None
+            _parse_datetime(session_data["created_at"])
+            if session_data.get("last_activity"):
+                _parse_datetime(session_data["last_activity"])
+            if session_data.get("expires_at"):
+                _parse_datetime(session_data["expires_at"])
         except Exception:
             return None
 
@@ -347,7 +390,9 @@ class SessionManager:
             refresh_token = ""
             if session_data.get("has_access_token"):
                 access_token = get_session_access_token(session_data)
-            if session_data.get("has_refresh_token"):
+            # Only the presence of *some* server-side token matters here, so the
+            # refresh key is read solely when the access key is already missing.
+            if not access_token and session_data.get("has_refresh_token"):
                 refresh_token = get_session_refresh_token(session_data)
             has_server_token = session_data.get("has_access_token") or session_data.get(
                 "has_refresh_token"
@@ -382,18 +427,43 @@ class SessionManager:
                 .limit(100)
             )
             revocations = _run_with_timeout(query.execute)
+            revocation_rows = revocations.data or []
+            if len(revocation_rows) >= 100:
+                # A global marker must remain visible even when many device
+                # revocations push it out of the bounded recent-result set.
+                global_query = (
+                    db_client.table("session_revocations")
+                    .select("revoked_at,session_id,jti")
+                    .eq("user_id", user_id)
+                    .is_("session_id", "null")
+                    .is_("jti", "null")
+                    .order("revoked_at", desc=True)
+                    .limit(10)
+                )
+                global_response = _run_with_timeout(global_query.execute)
+                revocation_rows = list(revocation_rows) + list(
+                    global_response.data or []
+                )
             created_at = _parse_datetime(created_at_str)
-            for entry in revocations.data or []:
+            for entry in revocation_rows:
                 revoked_at = _parse_datetime(entry["revoked_at"])
                 entry_session_id = str(entry.get("session_id") or "")
                 entry_jti = str(entry.get("jti") or "")
                 same_session = bool(entry_session_id) and entry_session_id == session_id
-                same_jti = bool(entry_jti) and entry_jti == str(session_data.get("jti") or "")
+                same_jti = bool(entry_jti) and entry_jti == str(
+                    session_data.get("jti") or ""
+                )
                 is_global = not entry.get("session_id") and not entry.get("jti")
                 if same_session or same_jti or (is_global and revoked_at >= created_at):
                     return True
             return False
-        except SessionDependencyUnavailable:
+        except SessionDependencyUnavailable as exc:
+            metrics.increment("session_revocation_failure")
+            security_dependency_unavailable_alert("session_revocation", exc)
+            logger.warning(
+                "Session revocation check unavailable.",
+                extra={"error_type": type(exc).__name__},
+            )
             raise
         except Exception as exc:
             metrics.increment("session_revocation_failure")
@@ -402,7 +472,9 @@ class SessionManager:
                 "Session revocation check unavailable.",
                 extra={"error_type": type(exc).__name__},
             )
-            raise SessionDependencyUnavailable("Session revocation source unavailable") from exc
+            raise SessionDependencyUnavailable(
+                "Session revocation source unavailable"
+            ) from exc
 
     def refresh_session(self, request: Request, response: Response) -> bool:
         """Refresh session activity timestamp.
@@ -451,8 +523,25 @@ class SessionManager:
             expires_at = _parse_datetime(str(session_data.get("expires_at") or ""))
             if datetime.utcnow() >= expires_at:
                 return None
-            required_fields = ("session_id", "user_id", "hospital_id", "role", "created_at")
-            if any(not session_data.get(field) for field in required_fields):
+            required_fields = (
+                "session_id",
+                "user_id",
+                "email",
+                "hospital_id",
+                "role",
+                "created_at",
+                "last_activity",
+                "expires_at",
+            )
+            if any(
+                not isinstance(session_data.get(field), str)
+                or not session_data.get(field, "").strip()
+                for field in required_fields
+            ):
+                return None
+            if not isinstance(session_data.get("has_access_token", False), bool):
+                return None
+            if not isinstance(session_data.get("has_refresh_token", False), bool):
                 return None
             if "access_token" in session_data or "refresh_token" in session_data:
                 return None
@@ -462,14 +551,20 @@ class SessionManager:
         except Exception:
             return None
 
-    def _delete_session_tokens(self, session_data: dict, tolerate_missing: bool = False) -> None:
+    def _delete_session_tokens(
+        self, session_data: dict, tolerate_missing: bool = False
+    ) -> None:
         session_id = str(session_data.get("session_id") or "")
         if not session_id:
             return
         user_id = str(session_data.get("user_id") or "")
         try:
             client = _redis_client_or_raise()
-            keys = [_session_token_key(session_id), _session_refresh_token_key(session_id)]
+            keys = [
+                _session_token_key(session_id),
+                _session_refresh_token_key(session_id),
+            ]
+
             def delete_tokens() -> None:
                 client.delete(*keys)
                 if user_id:
@@ -489,7 +584,9 @@ class SessionManager:
             metrics.increment("session_storage_failure")
             raise SessionDependencyUnavailable("Session storage unavailable") from exc
 
-    def revoke_user_sessions(self, user_id: str, reason: str = "account_deleted") -> None:
+    def revoke_user_sessions(
+        self, user_id: str, reason: str = "account_deleted"
+    ) -> None:
         """Revoke every session for a user before any destructive operation."""
         normalized_user_id = str(user_id or "")
         if not normalized_user_id:
@@ -518,13 +615,25 @@ class SessionManager:
                     .execute()
                 )
             if reason != "account_deleted" or not existing.data:
-                _run_with_timeout(
-                    lambda: db_client.table("session_revocations").insert(payload).execute()
-                )
+                try:
+                    _run_with_timeout(
+                        lambda: db_client.table("session_revocations")
+                        .insert(payload)
+                        .execute()
+                    )
+                except Exception as exc:
+                    # Two deletion requests can observe no marker before one
+                    # of them inserts it. The unique constraint makes the
+                    # second insert safe; unrelated database failures remain
+                    # fatal and fail closed.
+                    if not (reason == "account_deleted" and _is_unique_violation(exc)):
+                        raise
 
             redis_client = _redis_client_or_raise()
             index_key = _user_session_index_key(normalized_user_id)
-            raw_session_ids = _run_with_timeout(lambda: redis_client.smembers(index_key)) or set()
+            raw_session_ids = (
+                _run_with_timeout(lambda: redis_client.smembers(index_key)) or set()
+            )
             session_ids = {
                 item.decode("utf-8") if isinstance(item, bytes) else str(item)
                 for item in raw_session_ids
@@ -543,13 +652,17 @@ class SessionManager:
         except Exception as exc:
             metrics.increment("session_revocation_failure")
             security_dependency_unavailable_alert("session_revocation", exc)
-            if isinstance(exc, (SessionDependencyUnavailable, SessionStorageUnavailable)):
+            if isinstance(
+                exc, (SessionDependencyUnavailable, SessionStorageUnavailable)
+            ):
                 raise
             logger.warning(
                 "Global session revocation unavailable.",
                 extra={"error_type": type(exc).__name__},
             )
-            raise SessionDependencyUnavailable("Global session revocation unavailable") from exc
+            raise SessionDependencyUnavailable(
+                "Global session revocation unavailable"
+            ) from exc
 
     def revoke_session(self, session_data: dict) -> None:
         """Persist a device-scoped revocation and remove its Redis credentials."""
@@ -574,13 +687,17 @@ class SessionManager:
         except Exception as exc:
             metrics.increment("session_revocation_failure")
             security_dependency_unavailable_alert("session_revocation", exc)
-            if isinstance(exc, (SessionDependencyUnavailable, SessionStorageUnavailable)):
+            if isinstance(
+                exc, (SessionDependencyUnavailable, SessionStorageUnavailable)
+            ):
                 raise
             logger.warning(
                 "Session revocation unavailable.",
                 extra={"error_type": type(exc).__name__},
             )
-            raise SessionDependencyUnavailable("Session revocation unavailable") from exc
+            raise SessionDependencyUnavailable(
+                "Session revocation unavailable"
+            ) from exc
 
     def destroy_session(
         self,
@@ -616,7 +733,9 @@ session_manager = SessionManager()
 
 def get_session_safe(request: Request) -> Optional[dict]:
     try:
-        return getattr(request.state, "session", None) or session_manager.get_session(request)
+        return getattr(request.state, "session", None) or session_manager.get_session(
+            request
+        )
     except SessionDependencyUnavailable:
         raise
     except Exception as exc:
@@ -637,15 +756,23 @@ def get_current_user(request: Request) -> dict:
     is not in the stack.
     """
     try:
-        session = getattr(request.state, "session", None) or session_manager.get_session(request)
+        session = getattr(
+            request.state, "session", None
+        ) or session_manager.get_session(request)
     except SessionDependencyUnavailable as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="AUTH_SESSION_REVOCATION_UNAVAILABLE",
-            headers={"Retry-After": str(int(settings.rate_limit_unavailable_retry_after_seconds))},
+            headers={
+                "Retry-After": str(
+                    int(settings.rate_limit_unavailable_retry_after_seconds)
+                )
+            },
         ) from exc
 
     if not session:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated"
+        )
 
     return session

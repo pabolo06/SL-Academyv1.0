@@ -46,7 +46,9 @@ def _request(headers: dict[str, str]) -> Request:
             "type": "http",
             "method": "POST",
             "path": "/api/admin/purge",
-            "headers": [(key.lower().encode(), value.encode()) for key, value in headers.items()],
+            "headers": [
+                (key.lower().encode(), value.encode()) for key, value in headers.items()
+            ],
             "client": ("127.0.0.1", 1234),
         }
     )
@@ -100,7 +102,9 @@ def test_previous_csrf_token_expires_after_grace_period() -> None:
             "jti": SESSION["jti"],
             "current_hash": _token_hash("new-token"),
             "previous_hash": _token_hash("old-token"),
-            "previous_issued_at": _now() - settings.csrf_previous_token_grace_seconds - 1,
+            "previous_issued_at": _now()
+            - settings.csrf_previous_token_grace_seconds
+            - 1,
         }
     )
 
@@ -110,6 +114,110 @@ def test_previous_csrf_token_expires_after_grace_period() -> None:
 
     assert error.value.status_code == 403
     assert error.value.detail["code"] == "CSRF_TOKEN_EXPIRED"
+
+
+def test_previous_csrf_token_is_accepted_inside_grace_period() -> None:
+    redis_client = MagicMock()
+    redis_client.get.return_value = json.dumps(
+        {
+            "session_id": SESSION["session_id"],
+            "jti": SESSION["jti"],
+            "current_hash": _token_hash("new-token"),
+            "current_issued_at": _now(),
+            "previous_hash": _token_hash("old-token"),
+            "previous_issued_at": _now() - settings.csrf_previous_token_grace_seconds,
+        }
+    )
+
+    with patch("utils.csrf.get_sync_redis_client", return_value=redis_client):
+        validate_csrf_token(SESSION, "old-token")
+
+
+def test_current_csrf_token_expires_after_token_ttl() -> None:
+    redis_client = MagicMock()
+    redis_client.get.return_value = json.dumps(
+        {
+            "session_id": SESSION["session_id"],
+            "jti": SESSION["jti"],
+            "current_hash": _token_hash("current-token"),
+            "current_issued_at": _now() - settings.csrf_token_ttl_seconds - 1,
+        }
+    )
+
+    with patch("utils.csrf.get_sync_redis_client", return_value=redis_client):
+        with pytest.raises(HTTPException) as error:
+            validate_csrf_token(SESSION, "current-token")
+
+    assert error.value.detail["code"] == "CSRF_TOKEN_EXPIRED"
+
+
+def test_csrf_record_with_different_jti_is_rejected() -> None:
+    redis_client = MagicMock()
+    redis_client.get.return_value = json.dumps(
+        {
+            "session_id": SESSION["session_id"],
+            "jti": "another-jti",
+            "current_hash": _token_hash("current-token"),
+            "current_issued_at": _now(),
+        }
+    )
+
+    with patch("utils.csrf.get_sync_redis_client", return_value=redis_client):
+        with pytest.raises(HTTPException) as error:
+            validate_csrf_token(SESSION, "current-token")
+
+    assert error.value.detail["code"] == "CSRF_REJECTED"
+
+
+def test_external_origin_cannot_be_masked_by_allowed_referer() -> None:
+    with pytest.raises(HTTPException) as error:
+        validate_mutation_source(
+            _request(
+                {
+                    "Origin": "https://attacker.example",
+                    "Referer": "http://localhost:3000/app",
+                }
+            ),
+            SESSION,
+        )
+
+    assert error.value.status_code == 403
+    assert error.value.detail["code"] == "CSRF_REJECTED"
+
+
+def test_empty_origin_falls_back_to_allowed_referer() -> None:
+    validate_mutation_source(
+        _request(
+            {
+                "Origin": "",
+                "Referer": "http://localhost:3000/app",
+            }
+        ),
+        SESSION,
+    )
+
+
+def test_empty_origin_without_referer_is_rejected() -> None:
+    with pytest.raises(HTTPException) as error:
+        validate_mutation_source(_request({"Origin": ""}), SESSION)
+
+    assert error.value.detail["code"] == "CSRF_REJECTED"
+
+
+def test_security_alert_tracks_dependency_without_sensitive_context() -> None:
+    redis_client = MagicMock()
+    redis_client.get.side_effect = RuntimeError("redis secret should not be logged")
+
+    with (
+        patch("utils.csrf.get_sync_redis_client", return_value=redis_client),
+        patch("utils.csrf.security_dependency_unavailable_alert") as alert,
+    ):
+        with pytest.raises(Exception):
+            validate_csrf_token(SESSION, "csrf-token")
+
+    alert.assert_called_once()
+    assert alert.call_args.args[0] == "csrf"
+    assert isinstance(alert.call_args.args[1], RuntimeError)
 
 
 def test_csrf_store_failure_is_exposed_as_503_for_mutation_source() -> None:
@@ -128,3 +236,26 @@ def test_csrf_store_failure_is_exposed_as_503_for_mutation_source() -> None:
 
     assert error.value.status_code == 503
     assert error.value.detail["code"] == "DEPENDENCY_UNAVAILABLE"
+
+
+def test_missing_session_for_cookie_mutation_is_401_not_403() -> None:
+    """A dead cookie session must stay 401 so the browser client can re-login.
+
+    validate_mutation_source is shared by manager/schedule/shift-swap writes.
+    Reporting 403 here would be normalized to AUTH_FORBIDDEN by the error
+    handler, and the frontend only restarts the login flow on a 401 carrying
+    AUTH_SESSION_INVALID.
+    """
+    with pytest.raises(HTTPException) as error:
+        validate_mutation_source(
+            _request(
+                {
+                    "Origin": "http://localhost:3000",
+                    "Cookie": "sl_academy_session=stale-cookie",
+                }
+            ),
+            None,
+        )
+
+    assert error.value.status_code == 401
+    assert error.value.detail["code"] == "AUTH_SESSION_INVALID"
