@@ -33,7 +33,9 @@ logger = logging.getLogger(__name__)
 
 async def main():
     """Main function to run purge operation"""
-    parser = argparse.ArgumentParser(description="Purge soft-deleted records older than 90 days")
+    parser = argparse.ArgumentParser(
+        description="Purge soft-deleted records older than 90 days"
+    )
     parser.add_argument(
         "--hospital-id",
         required=True,
@@ -58,7 +60,9 @@ async def main():
         if args.dry_run:
             logger.info("Running in DRY RUN mode - no records will be deleted")
         else:
-            logger.warning("Running in LIVE mode - records will be permanently deleted!")
+            logger.warning(
+                "Running in LIVE mode - records will be permanently deleted!"
+            )
 
         logger.info("")
 
@@ -84,7 +88,9 @@ async def main():
         logger.info("-" * 80)
         for table_result in result["results"]:
             status_icon = (
-                "✓" if table_result["status"] in ["success", "dry_run", "no_records"] else "✗"
+                "✓"
+                if table_result["status"] in ["success", "dry_run", "no_records"]
+                else "✗"
             )
             logger.info(
                 f"{status_icon} {table_result['table']:20s} - "
@@ -103,7 +109,9 @@ async def main():
         logger.info("=" * 80)
 
         if args.dry_run:
-            logger.info("DRY RUN completed. Run without --dry-run to actually delete records.")
+            logger.info(
+                "DRY RUN completed. Run without --dry-run to actually delete records."
+            )
         else:
             logger.info("Purge operation completed successfully.")
 

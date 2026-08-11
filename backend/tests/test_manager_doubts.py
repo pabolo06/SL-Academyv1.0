@@ -299,8 +299,11 @@ def _client() -> TestClient:
 
 def _auth_patches(user: dict):
     return (
-        patch("middleware.auth.session_manager.get_session", return_value=user),
-        patch("utils.session.session_manager.get_session", return_value=user),
+        patch("middleware.auth.session_manager.get_session", return_value=None),
+        patch(
+            "middleware.auth.SessionValidationMiddleware._get_session_from_bearer",
+            return_value=user,
+        ),
     )
 
 
@@ -315,7 +318,9 @@ class TestManagerialDoubtList:
     def teardown_method(self) -> None:
         _clear_state()
 
-    def test_manager_list_returns_enriched_items_groups_and_derived_fields(self) -> None:
+    def test_manager_list_returns_enriched_items_groups_and_derived_fields(
+        self,
+    ) -> None:
         db = _FakeDb()
         app.dependency_overrides[get_db] = lambda: db
         patches = _auth_patches(MOCK_MANAGER)
@@ -345,7 +350,9 @@ class TestManagerialDoubtList:
         assert first["operational_status"] == "Recorrente"
 
         medium_default = next(
-            item for item in data["items"] if item["id"] == "60000000-0000-0000-0000-000000000002"
+            item
+            for item in data["items"]
+            if item["id"] == "60000000-0000-0000-0000-000000000002"
         )
         assert medium_default["criticality"] is None
         expected_medium_sla = datetime.fromisoformat(
@@ -389,7 +396,9 @@ class TestManagerialDoubtList:
         patches = _auth_patches(MOCK_MANAGER)
 
         with patches[0], patches[1]:
-            response = _client().get("/api/doubts/manager?operational_status=Respondida")
+            response = _client().get(
+                "/api/doubts/manager?operational_status=Respondida"
+            )
 
         assert response.status_code == 200
         data = response.json()
@@ -422,7 +431,9 @@ class TestManagerialDoubtCriticalityReview:
                 "api.routes.doubts.idempotency_service.check_and_execute",
                 side_effect=_idempotent_passthrough,
             ),
-            patch("api.routes.doubts.invalidate_cache", new_callable=AsyncMock) as invalidate,
+            patch(
+                "api.routes.doubts.invalidate_cache", new_callable=AsyncMock
+            ) as invalidate,
         ):
             response = _client().patch(
                 f"/api/doubts/{DOUBT_ID}/criticality",

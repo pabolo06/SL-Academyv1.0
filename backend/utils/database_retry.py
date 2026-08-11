@@ -79,7 +79,9 @@ def with_retry(max_retries: int = 3):
     def decorator(func: Callable) -> Callable:
         @wraps(func)
         async def wrapper(*args, **kwargs):
-            return await retry_with_backoff(func, *args, max_retries=max_retries, **kwargs)
+            return await retry_with_backoff(
+                func, *args, max_retries=max_retries, **kwargs
+            )
 
         return wrapper
 

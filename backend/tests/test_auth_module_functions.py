@@ -224,8 +224,7 @@ class TestDecodeJwtLocal:
         error_records = [
             r
             for r in caplog.records
-            if getattr(r, "phase", None) == "jwt_local"
-            and hasattr(r, "error_type")
+            if getattr(r, "phase", None) == "jwt_local" and hasattr(r, "error_type")
         ]
         assert error_records, "Expected failure log with error_type field"
 
@@ -248,7 +247,9 @@ class TestDecodeJwtLocal:
 
         call_kwargs = decode.call_args.kwargs
         assert call_kwargs["audience"] == "authenticated"
-        assert call_kwargs["issuer"] == "https://test-project-abc123.supabase.co/auth/v1"
+        assert (
+            call_kwargs["issuer"] == "https://test-project-abc123.supabase.co/auth/v1"
+        )
         assert call_kwargs["algorithms"] == ["HS256"]
         assert call_kwargs["options"]["require"] == ["exp", "iat", "sub", "aud", "iss"]
 
@@ -406,7 +407,9 @@ class TestFetchRemoteUser:
     def test_logs_never_contain_user_id(self, caplog):
         import logging
 
-        client = self._mock_client(200, {"id": "sensitive-user-id-xyz", "email": "e@t.com"})
+        client = self._mock_client(
+            200, {"id": "sensitive-user-id-xyz", "email": "e@t.com"}
+        )
         with caplog.at_level(logging.DEBUG, logger="middleware.auth"):
             _fetch_remote_user("tok", self._BASE_URL, "anon", client)
 
@@ -436,11 +439,7 @@ class TestResolveProfile:
         """Return a mocked Supabase/postgrest client."""
         db = MagicMock()
         chain = (
-            db.table.return_value
-            .select.return_value
-            .eq.return_value
-            .is_.return_value
-            .single.return_value
+            db.table.return_value.select.return_value.eq.return_value.is_.return_value.single.return_value
         )
         if raise_error is not None:
             chain.execute.side_effect = raise_error
@@ -486,7 +485,9 @@ class TestResolveProfile:
     def test_cache_hit_hospital_id_always_str(self):
         """hospital_id from cache is coerced to str regardless of stored type."""
         redis = self._make_redis(cached={"hospital_id": 42, "role": "nurse"})
-        result = _resolve_profile(self._USER_ID, self._EMAIL, self._TOKEN, redis, MagicMock())
+        result = _resolve_profile(
+            self._USER_ID, self._EMAIL, self._TOKEN, redis, MagicMock()
+        )
         assert isinstance(result["hospital_id"], str)
         assert result["hospital_id"] == "42"
 
@@ -505,7 +506,9 @@ class TestResolveProfile:
 
     def test_redis_none_does_not_raise(self):
         """redis_client=None must not raise AttributeError or any other error."""
-        db = self._make_db(profile_data={"id": self._USER_ID, "hospital_id": "h", "role": "r"})
+        db = self._make_db(
+            profile_data={"id": self._USER_ID, "hospital_id": "h", "role": "r"}
+        )
         try:
             _resolve_profile(self._USER_ID, self._EMAIL, self._TOKEN, None, db)
         except Exception as exc:
@@ -550,7 +553,9 @@ class TestResolveProfile:
     def test_cache_read_key_format(self):
         """Redis.get() must be called with key 'user_profile:{user_id}'."""
         redis = self._make_redis(cached=None)
-        db = self._make_db(profile_data={"id": self._USER_ID, "hospital_id": "h1", "role": "r1"})
+        db = self._make_db(
+            profile_data={"id": self._USER_ID, "hospital_id": "h1", "role": "r1"}
+        )
 
         _resolve_profile(self._USER_ID, self._EMAIL, self._TOKEN, redis, db)
 
@@ -608,7 +613,12 @@ class TestResolveProfile:
 
         assert result is not None
         assert set(result.keys()) == {
-            "user_id", "email", "hospital_id", "role", "created_at", "last_activity"
+            "user_id",
+            "email",
+            "hospital_id",
+            "role",
+            "created_at",
+            "last_activity",
         }
 
     def test_now_format_is_datetime_utcnow_isoformat(self):
@@ -617,7 +627,9 @@ class TestResolveProfile:
         redis = self._make_redis(cached=cached)
 
         before = datetime.utcnow()
-        result = _resolve_profile(self._USER_ID, self._EMAIL, self._TOKEN, redis, MagicMock())
+        result = _resolve_profile(
+            self._USER_ID, self._EMAIL, self._TOKEN, redis, MagicMock()
+        )
         after = datetime.utcnow()
 
         assert result is not None
@@ -671,9 +683,7 @@ class TestResolveProfile:
         for record in caplog.records:
             if record.levelno >= logging.WARNING:
                 msg = record.getMessage()
-                assert full_id not in msg, (
-                    f"Full user_id found in WARNING log: {msg!r}"
-                )
+                assert full_id not in msg, f"Full user_id found in WARNING log: {msg!r}"
 
     def test_redis_cache_log_uses_redis_cache_phase(self, caplog):
         """Cache hit log must carry phase='redis_cache'."""
@@ -683,7 +693,9 @@ class TestResolveProfile:
         redis = self._make_redis(cached=cached)
 
         with caplog.at_level(logging.DEBUG, logger="middleware.auth"):
-            _resolve_profile(self._USER_ID, self._EMAIL, self._TOKEN, redis, MagicMock())
+            _resolve_profile(
+                self._USER_ID, self._EMAIL, self._TOKEN, redis, MagicMock()
+            )
 
         phase_records = [
             r for r in caplog.records if getattr(r, "phase", None) == "redis_cache"

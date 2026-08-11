@@ -64,7 +64,9 @@ class MonitoringMiddleware(BaseHTTPMiddleware):
             )
 
             metrics.timing(
-                "http.request.duration", duration_ms, tags={"method": method, "path": path}
+                "http.request.duration",
+                duration_ms,
+                tags={"method": method, "path": path},
             )
 
             # Log slow requests (> 1000ms)
@@ -73,7 +75,9 @@ class MonitoringMiddleware(BaseHTTPMiddleware):
                     f"Slow request: {method} {path} took {duration_ms:.2f}ms "
                     f"(status: {response.status_code})"
                 )
-                metrics.increment("http.requests.slow", tags={"method": method, "path": path})
+                metrics.increment(
+                    "http.requests.slow", tags={"method": method, "path": path}
+                )
 
             # Track error responses
             if response.status_code >= 400:
@@ -110,11 +114,14 @@ class MonitoringMiddleware(BaseHTTPMiddleware):
             duration_ms = (time.time() - start_time) * 1000
 
             # Track exception
-            metrics.increment("http.exceptions.total", tags={"method": method, "path": path})
+            metrics.increment(
+                "http.exceptions.total", tags={"method": method, "path": path}
+            )
 
             # Log exception
             logger.error(
-                f"Exception in {method} {path} after {duration_ms:.2f}ms: {e}", exc_info=True
+                f"Exception in {method} {path} after {duration_ms:.2f}ms: {e}",
+                exc_info=True,
             )
 
             # Capture in Sentry
@@ -145,7 +152,9 @@ class HealthCheckMiddleware(BaseHTTPMiddleware):
         # Fast path for health checks
         if request.url.path == self.health_path:
             return Response(
-                content='{"status":"healthy"}', status_code=200, media_type="application/json"
+                content='{"status":"healthy"}',
+                status_code=200,
+                media_type="application/json",
             )
 
         return await call_next(request)

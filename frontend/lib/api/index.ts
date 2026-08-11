@@ -7,6 +7,7 @@ export {
   fetchApi,
   getAuthHeaders,
   getCsrfToken,
+  clearClientSessionState,
   clearCsrfToken,
   getApiErrorCode,
   API_URL,

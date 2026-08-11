@@ -161,8 +161,12 @@ class _TransactionalPARpc:
                     "version_type": "correction",
                     "status": "active",
                     "pa_visits": self.params["p_pa_visits"],
-                    "pa_originated_admissions": self.params["p_pa_originated_admissions"],
-                    "ward_originated_requests": self.params["p_ward_originated_requests"],
+                    "pa_originated_admissions": self.params[
+                        "p_pa_originated_admissions"
+                    ],
+                    "ward_originated_requests": self.params[
+                        "p_ward_originated_requests"
+                    ],
                     "ward_denials": self.params["p_ward_denials"],
                     "icu_originated_requests": self.params["p_icu_originated_requests"],
                     "icu_as_ward_cases": self.params["p_icu_as_ward_cases"],
@@ -259,7 +263,9 @@ def test_create_entry_uses_single_transaction_rpc_and_no_idempotency_key() -> No
     assert "p_idempotency_key" not in params
 
 
-def _mutation_response(version_type: str, status: str, previous_version_id: str | None = None):
+def _mutation_response(
+    version_type: str, status: str, previous_version_id: str | None = None
+):
     return {
         "entry_id": ENTRY_ID,
         "version_id": VERSION_ID,
@@ -278,7 +284,15 @@ def _mutation_response(version_type: str, status: str, previous_version_id: str 
 
 
 @pytest.mark.parametrize(
-    ("method", "path", "payload", "service_method", "expected_status", "version_type", "status"),
+    (
+        "method",
+        "path",
+        "payload",
+        "service_method",
+        "expected_status",
+        "version_type",
+        "status",
+    ),
     [
         (
             "post",
@@ -344,10 +358,17 @@ def test_respostas_de_mutacao_incluem_autoria_sanitizada(
     response_payload = _mutation_response(version_type, status)
 
     try:
-        with patch("middleware.auth.session_manager.get_session", return_value=manager):
-            with patch("utils.session.session_manager.get_session", return_value=manager):
-                with patch.object(PAResultsService, service_method, return_value=response_payload):
-                    response = getattr(TestClient(app, raise_server_exceptions=False), method)(
+        with patch("middleware.auth.session_manager.get_session", return_value=None):
+            with patch(
+                "middleware.auth.SessionValidationMiddleware._get_session_from_bearer",
+                return_value=manager,
+            ):
+                with patch.object(
+                    PAResultsService, service_method, return_value=response_payload
+                ):
+                    response = getattr(
+                        TestClient(app, raise_server_exceptions=False), method
+                    )(
                         f"/api/manager/pa-results{path}",
                         json=payload,
                         headers={
@@ -363,7 +384,9 @@ def test_respostas_de_mutacao_incluem_autoria_sanitizada(
     assert body["created_by"] == ACTOR_ID
     assert body["created_by_name"] == "GestorOperacional"
     assert "@" not in body["created_by_name"]
-    assert all(field not in body for field in ("email", "ip_address", "user_agent", "hmac"))
+    assert all(
+        field not in body for field in ("email", "ip_address", "user_agent", "hmac")
+    )
     serialized = response.text.lower()
     assert all(
         marker not in serialized
@@ -401,8 +424,11 @@ def test_integration_timeout_rolls_back_version_pointer_and_audit() -> None:
     app.dependency_overrides[get_db] = lambda: db
 
     try:
-        with patch("middleware.auth.session_manager.get_session", return_value=manager):
-            with patch("utils.session.session_manager.get_session", return_value=manager):
+        with patch("middleware.auth.session_manager.get_session", return_value=None):
+            with patch(
+                "middleware.auth.SessionValidationMiddleware._get_session_from_bearer",
+                return_value=manager,
+            ):
                 with TestClient(app, raise_server_exceptions=False) as client:
                     response = client.post(
                         f"/api/manager/pa-results/entries/{ENTRY_ID}/correction",
@@ -424,11 +450,7 @@ def test_integration_timeout_rolls_back_version_pointer_and_audit() -> None:
     assert len(db.rpc_calls) == 1
 
     persisted_entry = (
-        db.table("pa_operational_entries")
-        .select("*")
-        .eq("id", ENTRY_ID)
-        .execute()
-        .data
+        db.table("pa_operational_entries").select("*").eq("id", ENTRY_ID).execute().data
     )
     persisted_versions = (
         db.table("pa_operational_entry_versions")
@@ -470,7 +492,9 @@ def test_mutation_database_errors_map_to_safe_http_statuses(
     assert exc_info.value.status_code == expected_status
 
 
-def test_versioned_mutation_migration_preserves_chain_and_audits_in_transaction() -> None:
+def test_versioned_mutation_migration_preserves_chain_and_audits_in_transaction() -> (
+    None
+):
     migration_path = (
         Path(__file__).resolve().parents[2]
         / "supabase"

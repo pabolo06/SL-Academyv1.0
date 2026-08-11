@@ -66,7 +66,9 @@ def _matches(row: dict, filters: list[tuple]) -> bool:
             cell = str(row.get(field) or "")
             if value.strip("%").lower() not in cell.lower():
                 return False
-        if op == "lt" and not (row.get(field) is not None and str(row.get(field)) < value):
+        if op == "lt" and not (
+            row.get(field) is not None and str(row.get(field)) < value
+        ):
             return False
     return True
 
@@ -454,6 +456,8 @@ def test_overdue_is_derived_from_due_date():
     created = svc.create_intervention(
         hospital_id=HOSPITAL_ID,
         actor_id=MANAGER_ID,
-        payload=EducationalInterventionCreate(team_id=TEAM_ID, title="Atrasada", due_date=past),
+        payload=EducationalInterventionCreate(
+            team_id=TEAM_ID, title="Atrasada", due_date=past
+        ),
     )
     assert created["is_overdue"] is True

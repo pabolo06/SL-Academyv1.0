@@ -5,8 +5,13 @@
 
 import { UserProfile } from '@/types';
 import { API_URL } from './config';
-import { cacheClear } from './cache';
-import { ApiError, clearCsrfToken, fetchApi, getApiErrorCode } from './api/client';
+import {
+  ApiError,
+  clearClientSessionState,
+  clearCsrfToken,
+  fetchApi,
+  getApiErrorCode,
+} from './api/client';
 
 export type LoginMode = 'doctor' | 'manager';
 export type LoginStatus =
@@ -38,12 +43,6 @@ function toUserProfile(value: unknown): UserProfile {
   };
 }
 
-function clearSessionPresence(): void {
-  if (typeof document === 'undefined') return;
-  const secure = window.location.protocol === 'https:' ? '; secure' : '';
-  document.cookie = `sl_session_presence=; path=/; max-age=0; samesite=lax${secure}`;
-}
-
 function setSessionPresence(): void {
   if (typeof document === 'undefined') return;
   const secure = window.location.protocol === 'https:' ? '; secure' : '';
@@ -68,22 +67,46 @@ function errorMessage(body: unknown): string {
   return 'Authentication failed';
 }
 
+function isAbortError(error: unknown): boolean {
+  return (
+    (typeof DOMException !== 'undefined' && error instanceof DOMException && error.name === 'AbortError')
+    || (error instanceof Error && error.name === 'AbortError')
+  );
+}
+
 export async function loginUser(
   mode: LoginMode,
   credentials: { email: string; password: string },
 ): Promise<UserProfile> {
-  const response = await fetch(`${API_URL}/api/auth/login/${mode === 'manager' ? 'gestor' : 'medico'}`, {
-    method: 'POST',
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify({ ...credentials, accept_terms: true }),
-  });
-  const body = await parseResponseBody(response);
-  if (!response.ok) {
-    throw new ApiError(response.status, errorMessage(body), body, getApiErrorCode(body));
+  // Login replaces the server session and therefore any token cached for a
+  // previous session must not be reused for the next authenticated mutation.
+  clearCsrfToken();
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 15000);
+
+  try {
+    const response = await fetch(`${API_URL}/api/auth/login/${mode === 'manager' ? 'gestor' : 'medico'}`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ ...credentials, accept_terms: true }),
+      signal: controller.signal,
+    });
+    const body = await parseResponseBody(response);
+    if (!response.ok) {
+      throw new ApiError(response.status, errorMessage(body), body, getApiErrorCode(body));
+    }
+    const payload = body as AuthEndpointResponse | undefined;
+    return toUserProfile(payload?.user);
+  } catch (error: unknown) {
+    if (error instanceof ApiError) throw error;
+    if (isAbortError(error)) {
+      throw new ApiError(503, 'Authentication service unavailable');
+    }
+    throw new ApiError(503, 'Authentication service unavailable');
+  } finally {
+    clearTimeout(timeoutId);
   }
-  const payload = body as AuthEndpointResponse | undefined;
-  return toUserProfile(payload?.user);
 }
 
 /**
@@ -125,23 +148,18 @@ export async function logout(): Promise<void> {
       method: 'POST',
       skipIdempotencyKey: true,
     });
-    clearCsrfToken();
+    await clearClientSessionState();
   } catch (error) {
     if (
       error instanceof ApiError
       && error.status === 401
       && (error.code === 'AUTH_SESSION_INVALID' || error.code === 'AUTH_SESSION_REVOKED')
     ) {
-      clearCsrfToken();
-      clearSessionPresence();
-      cacheClear();
+      await clearClientSessionState();
       return;
     }
     throw error;
   }
-  // Clear local session state only after the server confirms logout.
-  clearSessionPresence();
-  cacheClear();
 }
 
 export function markSessionAuthenticated(): void {

@@ -14,7 +14,11 @@ import httpx
 from groq import APIConnectionError, RateLimitError
 
 from core.celery_app import celery_app
-from services.ai_task_operation_service import AITaskOperationError, AITaskOperationService
+from services.ai_task_operation_service import (
+    AITaskOperationError,
+    AITaskOperationNotFound,
+    AITaskOperationService,
+)
 
 logger = logging.getLogger(__name__)
 TRANSIENT_TASK_EXCEPTIONS = (
@@ -46,6 +50,21 @@ def _handle_task_error(task, task_name: str, exc: Exception):
     if isinstance(exc, PERMANENT_TASK_EXCEPTIONS):
         raise exc
     raise exc
+
+
+def _release_manager_ai_operation_for_retry(
+    operation_service: AITaskOperationService,
+    operation_id: str,
+    task_id: str,
+) -> None:
+    """Make a claimed operation eligible for the same Celery task retry."""
+    try:
+        operation_service.requeue_processing(operation_id, task_id)
+    except Exception as transition_error:
+        logger.error(
+            "Failed to release manager AI operation for retry",
+            extra={"error_type": type(transition_error).__name__},
+        )
 
 
 @celery_app.task(
@@ -153,7 +172,10 @@ def cdss_ask_task(
         logger.info(f"Celery task: CDSS ask for hospital {hospital_id}")
         self.update_state(
             state="PROCESSING",
-            meta={"hospital_id": hospital_id, "message": "Processing clinical question…"},
+            meta={
+                "hospital_id": hospital_id,
+                "message": "Processing clinical question…",
+            },
         )
 
         from services.cdss_service import cdss_service
@@ -228,7 +250,11 @@ def recommend_lessons_task(
         recommendation_items = []
         for rec in recommendations:
             lesson_data = next(
-                (l for l in available_lessons if l["id"] == rec["lesson_id"]),
+                (
+                    lesson
+                    for lesson in available_lessons
+                    if lesson["id"] == rec["lesson_id"]
+                ),
                 None,
             )
             if lesson_data:
@@ -236,7 +262,9 @@ def recommend_lessons_task(
                     {
                         "lesson_id": rec["lesson_id"],
                         "lesson_title": lesson_data["title"],
-                        "reason": rec.get("reason", "Recommended based on your performance."),
+                        "reason": rec.get(
+                            "reason", "Recommended based on your performance."
+                        ),
                     }
                 )
 
@@ -322,6 +350,7 @@ def manager_intervention_suggestion_task(
     mutate doubts, tracks, schedules, users, or teams.
     """
     operation_service = AITaskOperationService()
+    processing_claimed = False
     try:
         operation = operation_service.claim_processing(
             operation_id=operation_id,
@@ -329,7 +358,9 @@ def manager_intervention_suggestion_task(
             hospital_id=hospital_id,
         )
         if not operation.get("claimed", False):
-            if operation.get("operation_status") == "SUCCESS" and operation.get("operation_result"):
+            if operation.get("operation_status") == "SUCCESS" and operation.get(
+                "operation_result"
+            ):
                 return operation["operation_result"]
             if operation.get("operation_status") in {"FAILURE", "REVOKED"}:
                 raise RuntimeError("AI operation is already terminal")
@@ -337,6 +368,7 @@ def manager_intervention_suggestion_task(
                 "operation_id": operation_id,
                 "status": "already_processing",
             }
+        processing_claimed = True
 
         logger.info("Celery task: manager intervention suggestion")
         self.update_state(
@@ -351,7 +383,10 @@ def manager_intervention_suggestion_task(
         from models.ai import ManagerAIInterventionSuggestionRequest
         from services.manager_ai_service import ManagerAIService
 
-        request_data = ManagerAIInterventionSuggestionRequest.model_validate(payload)
+        persisted_payload = operation.get("operation_payload")
+        request_data = ManagerAIInterventionSuggestionRequest.model_validate(
+            persisted_payload if isinstance(persisted_payload, dict) else payload
+        )
         result = _run_async(
             ManagerAIService().generate_intervention_suggestion(
                 hospital_id=hospital_id,
@@ -361,10 +396,21 @@ def manager_intervention_suggestion_task(
         operation_service.mark_succeeded(operation_id, result)
         return result
 
+    except AITaskOperationNotFound:
+        logger.warning(
+            "Manager AI intervention task could not claim tenant-scoped operation",
+            extra={"task_name": "manager_intervention_suggestion"},
+        )
+        raise
     except Exception as exc:
-        if not isinstance(exc, AITaskOperationError) and not isinstance(
-            exc, TRANSIENT_TASK_EXCEPTIONS
-        ):
+        if isinstance(exc, TRANSIENT_TASK_EXCEPTIONS):
+            if processing_claimed:
+                _release_manager_ai_operation_for_retry(
+                    operation_service,
+                    operation_id,
+                    self.request.id,
+                )
+        else:
             try:
                 operation_service.mark_failed(operation_id, "AI_TASK_FAILED")
             except Exception as transition_error:
@@ -397,6 +443,7 @@ def manager_pattern_summary_task(
     review; it never mutates operational state.
     """
     operation_service = AITaskOperationService()
+    processing_claimed = False
     try:
         operation = operation_service.claim_processing(
             operation_id=operation_id,
@@ -404,7 +451,9 @@ def manager_pattern_summary_task(
             hospital_id=hospital_id,
         )
         if not operation.get("claimed", False):
-            if operation.get("operation_status") == "SUCCESS" and operation.get("operation_result"):
+            if operation.get("operation_status") == "SUCCESS" and operation.get(
+                "operation_result"
+            ):
                 return operation["operation_result"]
             if operation.get("operation_status") in {"FAILURE", "REVOKED"}:
                 raise RuntimeError("AI operation is already terminal")
@@ -412,6 +461,7 @@ def manager_pattern_summary_task(
                 "operation_id": operation_id,
                 "status": "already_processing",
             }
+        processing_claimed = True
 
         logger.info("Celery task: manager pattern summary")
         self.update_state(
@@ -426,7 +476,10 @@ def manager_pattern_summary_task(
         from models.ai import ManagerAIPatternSummaryRequest
         from services.manager_ai_service import ManagerAIService
 
-        request_data = ManagerAIPatternSummaryRequest.model_validate(payload)
+        persisted_payload = operation.get("operation_payload")
+        request_data = ManagerAIPatternSummaryRequest.model_validate(
+            persisted_payload if isinstance(persisted_payload, dict) else payload
+        )
         result = _run_async(
             ManagerAIService().generate_pattern_summary(
                 hospital_id=hospital_id,
@@ -436,10 +489,21 @@ def manager_pattern_summary_task(
         operation_service.mark_succeeded(operation_id, result)
         return result
 
+    except AITaskOperationNotFound:
+        logger.warning(
+            "Manager AI pattern task could not claim tenant-scoped operation",
+            extra={"task_name": "manager_pattern_summary"},
+        )
+        raise
     except Exception as exc:
-        if not isinstance(exc, AITaskOperationError) and not isinstance(
-            exc, TRANSIENT_TASK_EXCEPTIONS
-        ):
+        if isinstance(exc, TRANSIENT_TASK_EXCEPTIONS):
+            if processing_claimed:
+                _release_manager_ai_operation_for_retry(
+                    operation_service,
+                    operation_id,
+                    self.request.id,
+                )
+        else:
             try:
                 operation_service.mark_failed(operation_id, "AI_TASK_FAILED")
             except Exception as transition_error:

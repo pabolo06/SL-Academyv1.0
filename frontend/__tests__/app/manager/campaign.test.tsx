@@ -138,6 +138,8 @@ describe('Campaign editor', () => {
         email: 'ana@example.com',
         role: 'doctor',
         is_focal_point: false,
+        activation_status: 'active',
+        activated_at: '2026-07-19T12:00:00Z',
         created_at: '2026-07-19T12:00:00Z',
       },
     ]);

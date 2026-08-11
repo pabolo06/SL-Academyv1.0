@@ -23,7 +23,11 @@ from services.account_deletion_service import (
     mark_account_deletion,
 )
 from utils.audit_logger import AuditLogger, audit_logger
-from utils.csrf import CSRFDependencyUnavailable, issue_csrf_token, validate_mutation_source
+from utils.csrf import (
+    CSRFDependencyUnavailable,
+    issue_csrf_token,
+    validate_mutation_source,
+)
 from utils.rate_limiter import check_login_rate_limit
 from utils.session import (
     SessionDependencyUnavailable,
@@ -40,6 +44,18 @@ def get_audit_logger():
 
 
 router = APIRouter()
+
+
+def _clear_auth_cookies(response: Response) -> None:
+    """Clear browser auth cookies after a session was not fully established."""
+    is_prod = settings.environment == "production"
+    cookie_options = {
+        "path": "/",
+        "secure": is_prod,
+        "samesite": "none" if is_prod else "lax",
+    }
+    response.delete_cookie(key=session_manager.SESSION_COOKIE_NAME, **cookie_options)
+    response.delete_cookie(key="sl_academy_csrf", **cookie_options)
 
 
 async def _domain_login(
@@ -87,13 +103,30 @@ async def _domain_login(
             auth_response.raise_for_status()
             auth_data = auth_response.json()
         except httpx.HTTPStatusError as e:
+            upstream_status = e.response.status_code
             logger.error(
                 "Supabase auth failed",
                 extra={
-                    "status_code": e.response.status_code,
+                    "status_code": upstream_status,
                     "error_type": type(e).__name__,
                 },
             )
+            if upstream_status == status.HTTP_429_TOO_MANY_REQUESTS:
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail="Too many login attempts. Please try again later.",
+                    headers={
+                        "Retry-After": e.response.headers.get(
+                            "Retry-After",
+                            str(settings.rate_limit_unavailable_retry_after_seconds),
+                        )
+                    },
+                ) from e
+            if upstream_status >= 500:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Authentication service unavailable",
+                ) from e
             await logger_service.log_auth_failure(
                 db=db,
                 reason="invalid_credentials",
@@ -101,8 +134,9 @@ async def _domain_login(
                 user_agent=request.headers.get("user-agent", "unknown"),
             )
             raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password"
-            )
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid email or password",
+            ) from e
         except httpx.TimeoutException:
             logger.error(
                 "Supabase auth timed out",
@@ -127,17 +161,51 @@ async def _domain_login(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="Authentication service unavailable",
             )
+        except (TypeError, ValueError) as e:
+            logger.error(
+                "Supabase auth returned an invalid response.",
+                extra={"error_type": type(e).__name__},
+            )
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Authentication service unavailable",
+            ) from e
 
-        user_id = auth_data.get("user", {}).get("id")
-        user_email = auth_data.get("user", {}).get("email") or credentials.email
+        if not isinstance(auth_data, dict) or not isinstance(
+            auth_data.get("user"), dict
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Authentication service unavailable",
+            )
+
+        auth_user = auth_data["user"]
+        user_id = auth_user.get("id")
+        user_email = auth_user.get("email") or str(credentials.email)
         access_token = auth_data.get("access_token", "")
         refresh_token = auth_data.get("refresh_token", "")
-        if not user_id:
+        if not isinstance(access_token, str) or not isinstance(refresh_token, str):
             raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password"
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Authentication service unavailable",
+            )
+        if not isinstance(user_id, str) or not user_id:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Authentication service unavailable",
             )
         if access_token:
-            db.postgrest.auth(access_token)
+            try:
+                db.postgrest.auth(access_token)
+            except Exception as exc:
+                logger.error(
+                    "Authentication database client unavailable.",
+                    extra={"error_type": type(exc).__name__},
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Authentication service unavailable",
+                ) from exc
 
         # Fetch profile via Supabase REST API using the user's own access token.
         # This avoids supabase-py passing the legacy anon key (now disabled).
@@ -154,7 +222,9 @@ async def _domain_login(
             "Prefer": "return=representation",
         }
         try:
-            profile_response = await http_client.get(profile_url, headers=profile_headers)
+            profile_response = await http_client.get(
+                profile_url, headers=profile_headers
+            )
             profile_response.raise_for_status()
             profiles = profile_response.json()
         except Exception as e:
@@ -163,16 +233,28 @@ async def _domain_login(
                 extra={"error_type": type(e).__name__},
             )
             raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Error fetching user profile",
-            )
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Authentication service unavailable",
+            ) from e
 
-        if not profiles:
+        if not isinstance(profiles, list) or not profiles:
             raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED, detail="User profile not found"
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="User profile not found",
             )
 
         profile = profiles[0]
+
+        if (
+            not isinstance(profile, dict)
+            or not profile.get("id")
+            or not profile.get("hospital_id")
+            or profile.get("role") not in {"doctor", "manager"}
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="User profile is invalid",
+            )
 
         # Domain validation — reject if role does not match the expected domain role
         if profile["role"] != expected_role:
@@ -189,7 +271,9 @@ async def _domain_login(
             profile_updates["activated_at"] = datetime.utcnow().isoformat()
 
         if profile_updates:
-            patch_url = f"{settings.supabase_url}/rest/v1/profiles?id=eq.{quote(user_id)}"
+            patch_url = (
+                f"{settings.supabase_url}/rest/v1/profiles?id=eq.{quote(user_id)}"
+            )
             try:
                 await http_client.patch(
                     patch_url,
@@ -233,22 +317,23 @@ async def _domain_login(
             issue_csrf_token(session_data, response)
         except CSRFDependencyUnavailable as exc:
             session_manager._delete_session_tokens(session_data, tolerate_missing=True)
-            response.delete_cookie(
-                key=session_manager.SESSION_COOKIE_NAME,
-                path="/",
-                secure=settings.environment == "production",
-                samesite="none" if settings.environment == "production" else "lax",
-            )
+            _clear_auth_cookies(response)
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="CSRF_STORAGE_UNAVAILABLE",
-                headers={"Retry-After": str(settings.rate_limit_unavailable_retry_after_seconds)},
+                headers={
+                    "Retry-After": str(
+                        settings.rate_limit_unavailable_retry_after_seconds
+                    )
+                },
             ) from exc
     except (SessionStorageUnavailable, SessionDependencyUnavailable) as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="AUTH_SESSION_REVOCATION_UNAVAILABLE",
-            headers={"Retry-After": str(settings.rate_limit_unavailable_retry_after_seconds)},
+            headers={
+                "Retry-After": str(settings.rate_limit_unavailable_retry_after_seconds)
+            },
         ) from exc
 
     # Log successful login
@@ -373,6 +458,10 @@ async def login(
         This endpoint pre-authenticates to discover the role and delegates
         to the correct handler. Kept for backward compatibility.
     """
+    # Apply the shared login limit once before role discovery. The delegated
+    # attempts must not increment the same bucket a second time.
+    await check_login_rate_limit(request)
+
     # Login without role restriction to discover the user's role
     role_redirect_map = {
         "doctor": settings.doctor_frontend_url,
@@ -390,7 +479,7 @@ async def login(
                     logger_service=logger_service,
                     expected_role=role,
                     redirect_url=redirect_url,
-                    apply_rate_limit=role == "doctor",
+                    apply_rate_limit=False,
                 )
             except HTTPException as e:
                 if e.status_code == status.HTTP_403_FORBIDDEN:
@@ -429,7 +518,9 @@ async def refresh_session_endpoint(
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="AUTH_SESSION_REVOCATION_UNAVAILABLE",
-            headers={"Retry-After": str(settings.rate_limit_unavailable_retry_after_seconds)},
+            headers={
+                "Retry-After": str(settings.rate_limit_unavailable_retry_after_seconds)
+            },
         ) from exc
     if not ok:
         raise HTTPException(status_code=401, detail="AUTH_SESSION_INVALID")
@@ -439,7 +530,9 @@ async def refresh_session_endpoint(
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="CSRF_STORAGE_UNAVAILABLE",
-            headers={"Retry-After": str(settings.rate_limit_unavailable_retry_after_seconds)},
+            headers={
+                "Retry-After": str(settings.rate_limit_unavailable_retry_after_seconds)
+            },
         ) from exc
     return {"ok": True}
 
@@ -470,10 +563,16 @@ async def logout(
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="AUTH_SESSION_REVOCATION_UNAVAILABLE",
-            headers={"Retry-After": str(settings.rate_limit_unavailable_retry_after_seconds)},
+            headers={
+                "Retry-After": str(settings.rate_limit_unavailable_retry_after_seconds)
+            },
         ) from exc
+    except HTTPException:
+        raise
     except Exception as exc:
-        logger.error("Logout operation failed.", extra={"error_type": type(exc).__name__})
+        logger.error(
+            "Logout operation failed.", extra={"error_type": type(exc).__name__}
+        )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail={"code": "INTERNAL_ERROR", "message": "An internal error occurred"},
@@ -500,13 +599,21 @@ async def get_current_user_info(
             if not session_manager.refresh_session(request, response):
                 raise HTTPException(status_code=401, detail="AUTH_SESSION_INVALID")
             issue_csrf_token(current_user, response)
-        except (SessionDependencyUnavailable, SessionStorageUnavailable, CSRFDependencyUnavailable) as exc:
+        except (
+            SessionDependencyUnavailable,
+            SessionStorageUnavailable,
+            CSRFDependencyUnavailable,
+        ) as exc:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="AUTH_SESSION_REVOCATION_UNAVAILABLE"
                 if not isinstance(exc, CSRFDependencyUnavailable)
                 else "CSRF_STORAGE_UNAVAILABLE",
-                headers={"Retry-After": str(settings.rate_limit_unavailable_retry_after_seconds)},
+                headers={
+                    "Retry-After": str(
+                        settings.rate_limit_unavailable_retry_after_seconds
+                    )
+                },
             ) from exc
 
     # All essential user data is already in the encrypted session cookie.
@@ -552,7 +659,9 @@ async def update_profile(
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="AUTH_SESSION_REVOCATION_UNAVAILABLE",
-            headers={"Retry-After": str(settings.rate_limit_unavailable_retry_after_seconds)},
+            headers={
+                "Retry-After": str(settings.rate_limit_unavailable_retry_after_seconds)
+            },
         ) from exc
     return {"ok": True}
 
@@ -590,7 +699,9 @@ async def delete_user_account(
                 "code": "ACCOUNT_DELETION_REVOCATION_FAILED",
                 "message": "Account deletion is recoverable",
             },
-            headers={"Retry-After": str(settings.rate_limit_unavailable_retry_after_seconds)},
+            headers={
+                "Retry-After": str(settings.rate_limit_unavailable_retry_after_seconds)
+            },
         ) from exc
     except Exception as exc:
         logger.error(
@@ -603,7 +714,9 @@ async def delete_user_account(
                 "code": "ACCOUNT_DELETION_REVOCATION_FAILED",
                 "message": "Account deletion is recoverable",
             },
-            headers={"Retry-After": str(settings.rate_limit_unavailable_retry_after_seconds)},
+            headers={
+                "Retry-After": str(settings.rate_limit_unavailable_retry_after_seconds)
+            },
         ) from exc
 
     try:
@@ -623,7 +736,9 @@ async def delete_user_account(
                 "code": "ACCOUNT_DELETION_OPERATION_UNAVAILABLE",
                 "message": "Account deletion is temporarily unavailable",
             },
-            headers={"Retry-After": str(settings.rate_limit_unavailable_retry_after_seconds)},
+            headers={
+                "Retry-After": str(settings.rate_limit_unavailable_retry_after_seconds)
+            },
         ) from exc
 
     if operation.get("status") == "completed":
@@ -641,6 +756,15 @@ async def delete_user_account(
             },
         }
 
+    if operation.get("claimed") is False:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "ACCOUNT_DELETION_IN_PROGRESS",
+                "message": "Account deletion is already in progress",
+            },
+        )
+
     operation_id = str(operation.get("id") or "")
     if not operation_id:
         raise HTTPException(
@@ -657,13 +781,23 @@ async def delete_user_account(
         test_attempts_response = (
             admin_db.table("test_attempts").delete().eq("profile_id", user_id).execute()
         )
-        test_attempts_count = len(test_attempts_response.data) if test_attempts_response.data else 0
-        logger.info(f"Deleted {test_attempts_count} test attempts for user {user_id}")
+        test_attempts_count = (
+            len(test_attempts_response.data) if test_attempts_response.data else 0
+        )
+        logger.info(
+            "Deleted test attempts for account.",
+            extra={"count": test_attempts_count, "user_ref": user_id[:8]},
+        )
 
         # 3. Delete all doubts submitted by the user (hard delete)
-        doubts_response = admin_db.table("doubts").delete().eq("profile_id", user_id).execute()
+        doubts_response = (
+            admin_db.table("doubts").delete().eq("profile_id", user_id).execute()
+        )
         doubts_count = len(doubts_response.data) if doubts_response.data else 0
-        logger.info(f"Deleted {doubts_count} doubts for user {user_id}")
+        logger.info(
+            "Deleted doubts for account.",
+            extra={"count": doubts_count, "user_ref": user_id[:8]},
+        )
 
         # 4. Anonymize doubts answered by the user (set answered_by to NULL)
         answered_doubts_response = (
@@ -675,10 +809,15 @@ async def delete_user_account(
         answered_doubts_count = (
             len(answered_doubts_response.data) if answered_doubts_response.data else 0
         )
-        logger.info(f"Anonymized {answered_doubts_count} doubts answered by user {user_id}")
+        logger.info(
+            "Anonymized doubts answered by account.",
+            extra={"count": answered_doubts_count, "user_ref": user_id[:8]},
+        )
 
         # Delete the profile before Auth so retries can continue from this step.
-        profile_response = admin_db.table("profiles").delete().eq("id", user_id).execute()
+        profile_response = (
+            admin_db.table("profiles").delete().eq("id", user_id).execute()
+        )
         if not profile_response.data:
             logger.info("Account profile was already absent during deletion.")
 
@@ -722,8 +861,13 @@ async def delete_user_account(
             pass
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail={"code": step_error_code, "message": "Account deletion is recoverable"},
-            headers={"Retry-After": str(settings.rate_limit_unavailable_retry_after_seconds)},
+            detail={
+                "code": step_error_code,
+                "message": "Account deletion is recoverable",
+            },
+            headers={
+                "Retry-After": str(settings.rate_limit_unavailable_retry_after_seconds)
+            },
         ) from exc
     except Exception as exc:
         logger.error(
@@ -736,7 +880,10 @@ async def delete_user_account(
             pass
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail={"code": step_error_code, "message": "Account deletion is recoverable"},
+            detail={
+                "code": step_error_code,
+                "message": "Account deletion is recoverable",
+            },
         ) from exc
 
 
@@ -752,7 +899,9 @@ async def get_csrf_token(
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="CSRF_STORAGE_UNAVAILABLE",
-            headers={"Retry-After": str(settings.rate_limit_unavailable_retry_after_seconds)},
+            headers={
+                "Retry-After": str(settings.rate_limit_unavailable_retry_after_seconds)
+            },
         ) from exc
     return {"csrf_token": token}
 
@@ -814,7 +963,9 @@ async def export_user_data(
                 {
                     "id": str(attempt["id"]),
                     "lesson_id": str(attempt["lesson_id"]),
-                    "lesson_title": attempt["lessons"]["title"] if attempt.get("lessons") else None,
+                    "lesson_title": attempt["lessons"]["title"]
+                    if attempt.get("lessons")
+                    else None,
                     "track_title": attempt["lessons"]["tracks"]["title"]
                     if attempt.get("lessons") and attempt["lessons"].get("tracks")
                     else None,
@@ -848,12 +999,16 @@ async def export_user_data(
                 {
                     "id": str(doubt["id"]),
                     "lesson_id": str(doubt["lesson_id"]),
-                    "lesson_title": doubt["lessons"]["title"] if doubt.get("lessons") else None,
+                    "lesson_title": doubt["lessons"]["title"]
+                    if doubt.get("lessons")
+                    else None,
                     "text": doubt["text"],
                     "image_url": doubt.get("image_url"),
                     "status": doubt["status"],
                     "answer": doubt.get("answer"),
-                    "answered_by": str(doubt["answered_by"]) if doubt.get("answered_by") else None,
+                    "answered_by": str(doubt["answered_by"])
+                    if doubt.get("answered_by")
+                    else None,
                     "ai_summary": doubt.get("ai_summary"),
                     "created_at": doubt["created_at"],
                 }
@@ -869,7 +1024,9 @@ async def export_user_data(
             if lesson_id not in lessons_watched:
                 lessons_watched[lesson_id] = {
                     "lesson_id": lesson_id,
-                    "lesson_title": attempt["lessons"]["title"] if attempt.get("lessons") else None,
+                    "lesson_title": attempt["lessons"]["title"]
+                    if attempt.get("lessons")
+                    else None,
                     "track_title": attempt["lessons"]["tracks"]["title"]
                     if attempt.get("lessons") and attempt["lessons"].get("tracks")
                     else None,
@@ -879,9 +1036,13 @@ async def export_user_data(
                 }
 
             if attempt["type"] == "pre":
-                lessons_watched[lesson_id]["pre_test_completed"] = attempt["completed_at"]
+                lessons_watched[lesson_id]["pre_test_completed"] = attempt[
+                    "completed_at"
+                ]
             elif attempt["type"] == "post":
-                lessons_watched[lesson_id]["post_test_completed"] = attempt["completed_at"]
+                lessons_watched[lesson_id]["post_test_completed"] = attempt[
+                    "completed_at"
+                ]
                 # If post-test is completed, video was watched
                 lessons_watched[lesson_id]["video_watched"] = True
 

@@ -46,7 +46,7 @@ export function ProtectedRoute({ children, requiredRole }: ProtectedRouteProps) 
     );
   }
 
-  if (sessionUnavailable) {
+  if (sessionUnavailable && !user) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#041329] px-6">
         <div className="max-w-md text-center">

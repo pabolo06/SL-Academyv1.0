@@ -25,9 +25,7 @@ ATTEMPT_ID = UUID("55555555-5555-4555-8555-555555555555")
 
 
 def test_campaign_create_validates_uuid_and_forbids_client_tenant() -> None:
-    campaign = MandatoryCampaignCreate.model_validate(
-        {"track_id": str(TRACK_ID)}
-    )
+    campaign = MandatoryCampaignCreate.model_validate({"track_id": str(TRACK_ID)})
 
     assert campaign.track_id == TRACK_ID
     assert campaign.model_dump() == {"track_id": TRACK_ID}
@@ -38,7 +36,9 @@ def test_campaign_create_validates_uuid_and_forbids_client_tenant() -> None:
         )
 
 
-def test_campaign_activation_requires_a_current_due_date_without_tenant_fields() -> None:
+def test_campaign_activation_requires_a_current_due_date_without_tenant_fields() -> (
+    None
+):
     current_due_date = date.today().isoformat()
     activation = MandatoryCampaignActivate.model_validate(
         {"current_due_date": current_due_date}

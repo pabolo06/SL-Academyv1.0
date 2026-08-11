@@ -33,7 +33,12 @@ def _mock_db(overrides: dict | None = None) -> MagicMock:
     defaults: dict[str, list] = {
         "schedules": [{"id": SCHEDULE_ID}],
         "schedule_slots_for_slot": [
-            {"id": SLOT_ID, "doctor_id": REQUESTER_ID, "slot_date": TOMORROW, "shift": "manhã"}
+            {
+                "id": SLOT_ID,
+                "doctor_id": REQUESTER_ID,
+                "slot_date": TOMORROW,
+                "shift": "manhã",
+            }
         ],
         "schedule_slots_conflict": [],
         "schedule_slots_adj": [],
@@ -210,7 +215,9 @@ class TestValidateSwapConstraintsHardBlocks:
 
     def test_rest_violation_blocks(self):
         prev_day = (date.fromisoformat(TOMORROW) - timedelta(days=1)).isoformat()
-        db = _mock_db({"schedule_slots_adj": [{"slot_date": prev_day, "shift": "noite"}]})
+        db = _mock_db(
+            {"schedule_slots_adj": [{"slot_date": prev_day, "shift": "noite"}]}
+        )
         # "manhã" next day after "noite" = 07:00 - 07:00 (next day end) = 0h gap < 11h
         result = validate_swap_constraints(
             db=db,
@@ -239,7 +246,11 @@ class TestValidateSwapConstraintsHardBlocks:
         assert result.is_valid is True
         codes = [w.code for w in result.warnings]
         assert "WORKLOAD_EXCEEDED" in codes
-        assert all(w.severity != "error" for w in result.warnings if w.code == "WORKLOAD_EXCEEDED")
+        assert all(
+            w.severity != "error"
+            for w in result.warnings
+            if w.code == "WORKLOAD_EXCEEDED"
+        )
 
 
 # ── validate_swap_constraints — Unknown Shift ─────────────────────────────────
@@ -272,7 +283,9 @@ class TestValidateSwapConstraintsUnknownShift:
 
     def test_unknown_adjacent_shift_skipped_silently(self):
         prev_day = (date.fromisoformat(TOMORROW) - timedelta(days=1)).isoformat()
-        db = _mock_db({"schedule_slots_adj": [{"slot_date": prev_day, "shift": "unknown_shift"}]})
+        db = _mock_db(
+            {"schedule_slots_adj": [{"slot_date": prev_day, "shift": "unknown_shift"}]}
+        )
         # No REST_VIOLATION should fire — unknown adjacent shift is skipped
         result = validate_swap_constraints(
             db=db,
@@ -304,7 +317,9 @@ class TestCheckEliteStatus:
             b.is_.return_value = b
             result = MagicMock()
             if name == "test_attempts":
-                result.data = scores if count == 1 else [{"lesson_id": lid} for lid in passed_ids]
+                result.data = (
+                    scores if count == 1 else [{"lesson_id": lid} for lid in passed_ids]
+                )
             elif name == "tracks":
                 # H-01 fix: check_elite_status now pre-fetches track IDs before lessons
                 result.data = [{"id": "track-1"}] if total_lessons > 0 else []

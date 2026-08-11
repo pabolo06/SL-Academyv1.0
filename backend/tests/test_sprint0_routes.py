@@ -50,8 +50,11 @@ MOCK_MANAGER = {
 
 def _auth_patches(user: dict):
     return [
-        patch("middleware.auth.session_manager.get_session", return_value=user),
-        patch("utils.session.session_manager.get_session", return_value=user),
+        patch("middleware.auth.session_manager.get_session", return_value=None),
+        patch(
+            "middleware.auth.SessionValidationMiddleware._get_session_from_bearer",
+            return_value=user,
+        ),
     ]
 
 
@@ -132,7 +135,7 @@ class TestIdempotencyOnApprove:
                 headers={"Idempotency-Key": "idem-key-abc"},
             )
 
-        assert resp.status_code == 503
+        assert resp.status_code == 410
 
 
 # ── S2.2.3 — Auth refresh returns ok ─────────────────────────────────────────
@@ -149,9 +152,9 @@ class TestAuthRefresh:
         """POST /api/auth/refresh with valid session returns 200 {"ok": True}."""
         patches = _auth_patches(MOCK_DOCTOR)
         with patches[0], patches[1]:
-            with patch("utils.session.session_manager.refresh_session", return_value=True), patch(
-                "api.routes.auth.issue_csrf_token", return_value="csrf-test"
-            ):
+            with patch(
+                "utils.session.session_manager.refresh_session", return_value=True
+            ), patch("api.routes.auth.issue_csrf_token", return_value="csrf-test"):
                 resp = client.post("/api/auth/refresh")
 
         assert resp.status_code == 200
@@ -163,6 +166,19 @@ class TestAuthRefresh:
             resp = client.post("/api/auth/refresh")
 
         assert resp.status_code == 401
+
+
+class TestLoginValidation:
+    def test_login_aliases_return_400_for_invalid_payload(self):
+        for path in (
+            "/api/auth/login",
+            "/api/auth/login/medico",
+            "/api/auth/login/gestor",
+        ):
+            response = client.post(path, json={})
+
+            assert response.status_code == 400
+            assert response.json()["detail"]["code"] == "REQUEST_VALIDATION_ERROR"
 
 
 # ── S2.2.5 — Update profile endpoint ─────────────────────────────────────────
@@ -178,8 +194,8 @@ class TestUpdateProfile:
     def test_update_profile_endpoint(self):
         """PATCH /api/auth/profile with display_name returns 200 {"ok": True}."""
         mock_db = MagicMock()
-        mock_db.table.return_value.update.return_value.eq.return_value.execute.return_value = (
-            MagicMock(data=[{}])
+        mock_db.table.return_value.update.return_value.eq.return_value.execute.return_value = MagicMock(
+            data=[{}]
         )
         _override_user(MOCK_DOCTOR)
         _override_db(mock_db)

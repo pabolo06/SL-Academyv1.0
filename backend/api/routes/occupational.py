@@ -75,7 +75,9 @@ async def acknowledge_alert(
     if not alert_resp.data:
         raise HTTPException(status_code=404, detail="Alerta não encontrado.")
 
-    db.table("burnout_alerts").update({"is_acknowledged": True}).eq("id", alert_id).execute()
+    db.table("burnout_alerts").update({"is_acknowledged": True}).eq(
+        "id", alert_id
+    ).execute()
 
     return {"status": "acknowledged", "alert_id": alert_id}
 

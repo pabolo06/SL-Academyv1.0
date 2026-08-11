@@ -14,7 +14,9 @@ class IndicatorBase(BaseModel):
     """Base indicator model"""
 
     name: str = Field(..., min_length=1, max_length=200, description="Indicator name")
-    category: str = Field(..., min_length=1, max_length=100, description="Indicator category")
+    category: str = Field(
+        ..., min_length=1, max_length=100, description="Indicator category"
+    )
     value: float = Field(..., description="Indicator value")
     reference_date: date = Field(..., description="Reference date for the indicator")
 

@@ -56,8 +56,9 @@ def _override_auth_and_db(db: MagicMock) -> None:
 
 
 def _authenticated_get(path: str, user: dict) -> object:
-    with patch("middleware.auth.session_manager.get_session", return_value=user), patch(
-        "utils.session.session_manager.get_session", return_value=user
+    with patch("middleware.auth.session_manager.get_session", return_value=None), patch(
+        "middleware.auth.SessionValidationMiddleware._get_session_from_bearer",
+        return_value=user,
     ):
         return client.get(path)
 
@@ -72,8 +73,9 @@ def test_post_schedule_slots_requires_team_id_before_writing() -> None:
     payload = dict(VALID_SLOT_PAYLOAD)
     payload.pop("team_id")
 
-    with patch("middleware.auth.session_manager.get_session", return_value=MANAGER), patch(
-        "utils.session.session_manager.get_session", return_value=MANAGER
+    with patch("middleware.auth.session_manager.get_session", return_value=None), patch(
+        "middleware.auth.SessionValidationMiddleware._get_session_from_bearer",
+        return_value=MANAGER,
     ):
         response = client.post(
             "/api/schedule/slots",
@@ -89,13 +91,15 @@ def test_post_schedule_slots_requires_origin_or_referer_before_writing() -> None
     db = MagicMock()
     _override_auth_and_db(db)
 
-    with patch("middleware.auth.session_manager.get_session", return_value=MANAGER), patch(
-        "utils.session.session_manager.get_session", return_value=MANAGER
+    with patch("middleware.auth.session_manager.get_session", return_value=None), patch(
+        "middleware.auth.SessionValidationMiddleware._get_session_from_bearer",
+        return_value=MANAGER,
     ):
         response = client.post("/api/schedule/slots", json=VALID_SLOT_PAYLOAD)
 
     assert response.status_code == 403
-    assert response.json()["detail"] == "Request origin is required"
+    assert response.json()["detail"]["code"] == "CSRF_REJECTED"
+    assert response.json()["detail"]["message"] == "Request origin is required"
     db.table.assert_not_called()
 
 

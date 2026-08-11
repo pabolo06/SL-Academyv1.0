@@ -4,14 +4,19 @@ import { useState } from 'react';
 import { Database, Eye, Loader2, RefreshCw, ShieldAlert } from 'lucide-react';
 import { ApiError } from '@/lib/api/client';
 import { usePurgeDeletedRecords } from '@/lib/hooks/useAdminWorkflows';
+import type { PurgeEndpoint } from '@/lib/hooks/useAdminWorkflows';
 import { PurgeConfirmationDialog } from './PurgeConfirmationDialog';
+
+interface PurgeDeletedRecordsPanelProps {
+  endpoint?: PurgeEndpoint;
+}
 
 function purgeErrorMessage(error: unknown): string {
   if (error instanceof ApiError && error.status === 503) return 'O serviço de purge está indisponível. Tente novamente.';
   return 'Não foi possível consultar o purge. Tente novamente.';
 }
 
-export function PurgeDeletedRecordsPanel() {
+export function PurgeDeletedRecordsPanel({ endpoint = 'purge' }: PurgeDeletedRecordsPanelProps) {
   const { preview, execute, isLoading, error, lastResponse } = usePurgeDeletedRecords();
   const [isConfirmationOpen, setConfirmationOpen] = useState(false);
   const [lastAction, setLastAction] = useState<'preview' | 'execute'>('preview');
@@ -21,7 +26,7 @@ export function PurgeDeletedRecordsPanel() {
     setLastAction('preview');
     setActionError(null);
     try {
-      await preview();
+      await preview(endpoint);
     } catch (cause: unknown) {
       setActionError(purgeErrorMessage(cause));
     }
@@ -31,7 +36,7 @@ export function PurgeDeletedRecordsPanel() {
     setLastAction('execute');
     setActionError(null);
     try {
-      await execute();
+      await execute(endpoint);
       setConfirmationOpen(false);
     } catch (cause: unknown) {
       setActionError(purgeErrorMessage(cause));
@@ -98,7 +103,7 @@ export function PurgeDeletedRecordsPanel() {
             {isLoading && lastAction === 'preview' ? <Loader2 size={16} className="animate-spin" /> : <Eye size={16} />}
             {isLoading && lastAction === 'preview' ? 'Consultando...' : 'Visualizar preview'}
           </button>
-          <button type="button" onClick={() => setConfirmationOpen(true)} disabled={isLoading || !hasPreview || lastResponse.total_purged === 0} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-red-600 px-4 py-3 text-sm font-black text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50">
+          <button type="button" onClick={() => setConfirmationOpen(true)} disabled={isLoading || !hasPreview || (lastResponse?.total_purged ?? 0) === 0} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-red-600 px-4 py-3 text-sm font-black text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50">
             <ShieldAlert size={16} /> Executar purge
           </button>
         </div>

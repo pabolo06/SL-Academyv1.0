@@ -116,7 +116,9 @@ class HospitalTeamUpdate(BaseModel):
     @model_validator(mode="after")
     def validate_sector_change(self) -> Self:
         provided = self.model_fields_set
-        sector_fields_were_sent = "sector_id" in provided or "new_sector_name" in provided
+        sector_fields_were_sent = (
+            "sector_id" in provided or "new_sector_name" in provided
+        )
         if not sector_fields_were_sent:
             return self
 

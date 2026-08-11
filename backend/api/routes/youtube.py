@@ -47,7 +47,9 @@ async def get_youtube_duration_simple(video_id: str) -> Optional[int]:
 
             # Video exists, now try to get duration from page
             video_url = f"https://www.youtube.com/watch?v={video_id}"
-            headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+            headers = {
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+            }
             page_response = await client.get(video_url, headers=headers, timeout=10.0)
 
             if page_response.status_code == 200:
@@ -84,7 +86,9 @@ async def get_video_duration(
         pattern=YOUTUBE_VIDEO_ID_PATTERN,
         description="YouTube video ID",
     ),
-    url: Optional[str] = Query(None, description="Full YouTube URL (alternative to videoId)"),
+    url: Optional[str] = Query(
+        None, description="Full YouTube URL (alternative to videoId)"
+    ),
 ):
     """
     Get the duration of a YouTube video in seconds
@@ -133,7 +137,8 @@ async def get_video_duration(
     except Exception as e:
         logger.error(f"Unexpected error fetching YouTube duration: {e}", exc_info=True)
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=INTERNAL_ERROR_MESSAGE
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=INTERNAL_ERROR_MESSAGE,
         )
 
 
@@ -168,7 +173,8 @@ async def get_video_info(
                 }
 
             raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail="Video not found or unavailable"
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Video not found or unavailable",
             )
 
     except HTTPException:
@@ -176,5 +182,6 @@ async def get_video_info(
     except Exception as e:
         logger.error(f"Unexpected error fetching YouTube info: {e}", exc_info=True)
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=INTERNAL_ERROR_MESSAGE
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=INTERNAL_ERROR_MESSAGE,
         )

@@ -82,7 +82,10 @@ def test_completion_and_next_lesson_migration_are_rpc_only_and_deterministic() -
     assert "lesson_marker_requires_lesson_without_post_test" in migration
     assert "REVOKE EXECUTE ON FUNCTION public.complete_lesson_atomic" in migration
     assert "TO service_role" in migration
-    assert "CREATE OR REPLACE FUNCTION public.get_mandatory_campaign_next_lesson" in migration
+    assert (
+        "CREATE OR REPLACE FUNCTION public.get_mandatory_campaign_next_lesson"
+        in migration
+    )
     assert "ROW_NUMBER() OVER" in migration
     assert (
         "ORDER BY applicable_due_date ASC, activated_at ASC, campaign_id ASC, lesson_id ASC"

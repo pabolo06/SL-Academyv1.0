@@ -87,8 +87,11 @@ def _client() -> TestClient:
 
 def _auth_patches(user: dict):
     return (
-        patch("middleware.auth.session_manager.get_session", return_value=user),
-        patch("utils.session.session_manager.get_session", return_value=user),
+        patch("middleware.auth.session_manager.get_session", return_value=None),
+        patch(
+            "middleware.auth.SessionValidationMiddleware._get_session_from_bearer",
+            return_value=user,
+        ),
     )
 
 
@@ -111,7 +114,9 @@ class TestAIAssistantAsyncContract:
         payload = {"messages": [{"role": "user", "content": "Gerar resumo gerencial"}]}
 
         with _auth_patches(MOCK_MANAGER)[0], _auth_patches(MOCK_MANAGER)[1]:
-            with patch("tasks.ai_tasks.assistant_chat_task.delay", return_value=_Task()):
+            with patch(
+                "tasks.ai_tasks.assistant_chat_task.delay", return_value=_Task()
+            ):
                 response = _client().post("/api/ai/assistant", json=payload)
 
         assert response.status_code == 202
@@ -166,7 +171,9 @@ class TestManagerAIAsyncContract:
     def teardown_method(self) -> None:
         _clear_state()
 
-    def test_manager_intervention_suggestion_returns_202_with_queued_status(self) -> None:
+    def test_manager_intervention_suggestion_returns_202_with_queued_status(
+        self,
+    ) -> None:
         payload = {
             "source_type": "team_dossier",
             "team_id": "00000000-0000-0000-0000-000000000011",
@@ -178,7 +185,9 @@ class TestManagerAIAsyncContract:
                 "api.routes.ai.ManagerAIService.validate_intervention_request",
                 return_value=None,
             ):
-                with patch("api.routes.ai.AITaskOperationService") as operation_service_class:
+                with patch(
+                    "api.routes.ai.AITaskOperationService"
+                ) as operation_service_class:
                     operation_service = operation_service_class.return_value
                     operation_service.claim_operation.return_value = {
                         "operation_id": "operation-async-1",
@@ -203,7 +212,10 @@ class TestManagerAIAsyncContract:
         assert response.status_code == 202
         assert response.json() == {"task_id": "task-async-1", "status": "queued"}
         assert _LOCAL_TASK_METADATA["task-async-1"]["task_scope"] == "manager_ai"
-        assert _LOCAL_TASK_METADATA["task-async-1"]["hospital_id"] == MOCK_MANAGER["hospital_id"]
+        assert (
+            _LOCAL_TASK_METADATA["task-async-1"]["hospital_id"]
+            == MOCK_MANAGER["hospital_id"]
+        )
 
     def test_doctor_intervention_suggestion_returns_403(self) -> None:
         payload = {
@@ -243,7 +255,9 @@ class TestManagerAIAsyncContract:
                 "api.routes.ai.ManagerAIService.validate_pattern_summary_request",
                 return_value=None,
             ):
-                with patch("api.routes.ai.AITaskOperationService") as operation_service_class:
+                with patch(
+                    "api.routes.ai.AITaskOperationService"
+                ) as operation_service_class:
                     operation_service = operation_service_class.return_value
                     operation_service.claim_operation.return_value = {
                         "operation_id": "operation-async-2",
@@ -267,7 +281,10 @@ class TestManagerAIAsyncContract:
 
         assert response.status_code == 202
         assert response.json() == {"task_id": "task-async-1", "status": "queued"}
-        assert _LOCAL_TASK_METADATA["task-async-1"]["task_type"] == "manager_pattern_summary"
+        assert (
+            _LOCAL_TASK_METADATA["task-async-1"]["task_type"]
+            == "manager_pattern_summary"
+        )
 
     def test_pattern_summary_rejects_invalid_period(self) -> None:
         payload = {
@@ -317,11 +334,18 @@ class TestManagerAIAsyncContract:
         }
 
         with _auth_patches(MOCK_MANAGER)[0], _auth_patches(MOCK_MANAGER)[1]:
-            with patch("celery.result.AsyncResult", return_value=async_result):
+            with patch("celery.result.AsyncResult", return_value=async_result), patch(
+                "services.ai_task_operation_service.AITaskOperationService.get_by_task_id",
+                return_value={
+                    "user_id": MOCK_MANAGER["user_id"],
+                    "hospital_id": MOCK_MANAGER["hospital_id"],
+                    "status": "SUCCESS",
+                },
+            ):
                 response = _client().get("/api/ai/task/manager-ai-task")
 
         assert response.status_code == 200
-        assert response.json()["status"] == "completed"
+        assert response.json()["status"] == "SUCCESS"
         assert response.json()["result"]["origin_type"] == "ai_suggestion"
 
 
@@ -373,7 +397,9 @@ class TestCDSSAsyncContract:
         app.dependency_overrides[get_db] = lambda: _Db()
 
         with _auth_patches(MOCK_MANAGER)[0], _auth_patches(MOCK_MANAGER)[1]:
-            with patch("tasks.ai_tasks.embed_single_lesson_task.delay", return_value=_Task()):
+            with patch(
+                "tasks.ai_tasks.embed_single_lesson_task.delay", return_value=_Task()
+            ):
                 response = _client().post(
                     "/api/cdss/embed/00000000-0000-0000-0000-000000000001"
                 )
@@ -390,7 +416,9 @@ class TestCDSSAsyncContract:
                 new_callable=PropertyMock,
                 return_value=True,
             ):
-                with patch("tasks.ai_tasks.embed_all_lessons_task.delay", return_value=_Task()):
+                with patch(
+                    "tasks.ai_tasks.embed_all_lessons_task.delay", return_value=_Task()
+                ):
                     response = _client().post("/api/cdss/embed-all")
 
         assert response.status_code == 202
@@ -423,7 +451,14 @@ class TestCDSSAsyncContract:
         async_result.result = {"answer": "ok", "citations": [], "sources_found": 0}
 
         with _auth_patches(MOCK_MANAGER)[0], _auth_patches(MOCK_MANAGER)[1]:
-            with patch("celery.result.AsyncResult", return_value=async_result):
+            with patch("celery.result.AsyncResult", return_value=async_result), patch(
+                "services.ai_task_operation_service.AITaskOperationService.get_by_task_id",
+                return_value={
+                    "user_id": MOCK_MANAGER["user_id"],
+                    "hospital_id": MOCK_MANAGER["hospital_id"],
+                    "status": "SUCCESS",
+                },
+            ):
                 response = _client().get("/api/cdss/tasks/task-cdss-status")
 
         assert response.status_code == 200
@@ -438,7 +473,10 @@ class TestCDSSAsyncContract:
         async_result = SimpleNamespace(status="PENDING")
 
         with _auth_patches(MOCK_MANAGER)[0], _auth_patches(MOCK_MANAGER)[1]:
-            with patch("celery.result.AsyncResult", return_value=async_result):
+            with patch("celery.result.AsyncResult", return_value=async_result), patch(
+                "services.ai_task_operation_service.AITaskOperationService.get_by_task_id",
+                return_value=None,
+            ):
                 response = _client().get("/api/cdss/tasks/unknown-task")
 
         assert response.status_code == 404

@@ -6,11 +6,11 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
+from fastapi import FastAPI  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
 
-from api.routes import youtube
-from utils.rate_limiter import check_youtube_duration_rate_limit
+from api.routes import youtube  # noqa: E402
+from utils.rate_limiter import check_youtube_duration_rate_limit  # noqa: E402
 
 
 def _make_client() -> TestClient:
@@ -23,7 +23,9 @@ def _make_client() -> TestClient:
 def test_youtube_duration_rejects_invalid_video_id():
     client = _make_client()
 
-    response = client.get("/api/youtube/duration", params={"videoId": "../../etc/passwd"})
+    response = client.get(
+        "/api/youtube/duration", params={"videoId": "../../etc/passwd"}
+    )
 
     assert response.status_code == 422
 

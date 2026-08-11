@@ -36,7 +36,9 @@ class LessonLearningService:
             "p_lesson_id": str(payload.lesson_id),
             "p_completion_method": payload.completion_method.value,
             "p_test_attempt_id": (
-                str(payload.test_attempt_id) if payload.test_attempt_id is not None else None
+                str(payload.test_attempt_id)
+                if payload.test_attempt_id is not None
+                else None
             ),
             "p_idempotency_key": idempotency_key,
             "p_endpoint": endpoint,
@@ -52,7 +54,9 @@ class LessonLearningService:
         }
         return self._execute_rpc("complete_lesson_atomic", params)
 
-    def get_next_lesson(self, hospital_id: str, doctor_id: str) -> Optional[dict[str, Any]]:
+    def get_next_lesson(
+        self, hospital_id: str, doctor_id: str
+    ) -> Optional[dict[str, Any]]:
         """Return the database-selected next lesson for this session doctor."""
         try:
             response = self.db.rpc(
@@ -76,7 +80,9 @@ class LessonLearningService:
             return None
         return result
 
-    def _execute_rpc(self, function_name: str, params: dict[str, Any]) -> dict[str, Any]:
+    def _execute_rpc(
+        self, function_name: str, params: dict[str, Any]
+    ) -> dict[str, Any]:
         try:
             response = self.db.rpc(function_name, params).execute()
         except Exception as exc:
@@ -105,7 +111,10 @@ class LessonLearningService:
             )
         )
         error_map = {
-            "lesson_completion_idempotency_key_required": (400, "Idempotency-Key is required"),
+            "lesson_completion_idempotency_key_required": (
+                400,
+                "Idempotency-Key is required",
+            ),
             "lesson_completion_idempotency_in_progress": (
                 409,
                 "Request with this Idempotency-Key is still processing",
@@ -120,7 +129,10 @@ class LessonLearningService:
                 422,
                 "lesson_marker is only valid for lessons without a post-test",
             ),
-            "lesson_completion_source_invalid": (422, "Invalid lesson completion source"),
+            "lesson_completion_source_invalid": (
+                422,
+                "Invalid lesson completion source",
+            ),
         }
         for marker, (code, detail) in error_map.items():
             if marker in message:

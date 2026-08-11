@@ -94,7 +94,13 @@ class AuditLogger:
     def verify(self, log_id: str) -> bool:
         """Re-compute HMAC and compare against stored signature."""
         db = Database.get_client()
-        resp = db.table("audit_logs_immutable").select("*").eq("id", log_id).single().execute()
+        resp = (
+            db.table("audit_logs_immutable")
+            .select("*")
+            .eq("id", log_id)
+            .single()
+            .execute()
+        )
         if not resp.data:
             return False
         row = resp.data

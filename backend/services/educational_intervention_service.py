@@ -26,7 +26,10 @@ INTERVENTION_SELECT = (
     "title, description, status, responsible_id, due_date, result_note, created_by, updated_by, "
     "created_at, updated_at"
 )
-OPEN_OVERDUE_STATUSES = [InterventionStatus.OPEN.value, InterventionStatus.IN_PROGRESS.value]
+OPEN_OVERDUE_STATUSES = [
+    InterventionStatus.OPEN.value,
+    InterventionStatus.IN_PROGRESS.value,
+]
 
 
 class EducationalInterventionService:
@@ -96,7 +99,11 @@ class EducationalInterventionService:
         )
 
         try:
-            response = self.db.table("educational_interventions").insert(insert_payload).execute()
+            response = (
+                self.db.table("educational_interventions")
+                .insert(insert_payload)
+                .execute()
+            )
         except Exception as exc:
             logger.error(
                 "Failed to create educational intervention",
@@ -277,7 +284,9 @@ class EducationalInterventionService:
         doctor_ids = sorted({row["doctor_id"] for row in rows if row.get("doctor_id")})
 
         teams_by_id = self._load_team_names(team_ids=team_ids, hospital_id=hospital_id)
-        doctors_by_id = self._load_profile_names(profile_ids=doctor_ids, hospital_id=hospital_id)
+        doctors_by_id = self._load_profile_names(
+            profile_ids=doctor_ids, hospital_id=hospital_id
+        )
 
         return [
             {
@@ -303,7 +312,9 @@ class EducationalInterventionService:
         )
         return {row["id"]: row.get("name") or "" for row in response.data or []}
 
-    def _load_profile_names(self, profile_ids: list[str], hospital_id: str) -> dict[str, str]:
+    def _load_profile_names(
+        self, profile_ids: list[str], hospital_id: str
+    ) -> dict[str, str]:
         if not profile_ids:
             return {}
         response = (

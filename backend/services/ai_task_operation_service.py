@@ -21,6 +21,10 @@ class AITaskOperationError(RuntimeError):
     """Raised when durable operation metadata cannot be read or written."""
 
 
+class AITaskOperationNotFound(ValueError):
+    """Raised when a task cannot claim an operation for its tenant and task id."""
+
+
 class AITaskOperationService:
     """Persistence adapter for the manager AI operation state machine."""
 
@@ -106,8 +110,10 @@ class AITaskOperationService:
             ).execute()
             row = self._first_row(response.data)
             if not row:
-                raise AITaskOperationError("AI operation was not found")
+                raise AITaskOperationNotFound("AI operation was not found")
             return row
+        except AITaskOperationNotFound:
+            raise
         except AITaskOperationError:
             raise
         except Exception as exc:
@@ -117,7 +123,9 @@ class AITaskOperationService:
             )
             raise AITaskOperationError("AI operation metadata unavailable") from exc
 
-    def mark_succeeded(self, operation_id: str, result: dict[str, Any]) -> dict[str, Any]:
+    def mark_succeeded(
+        self, operation_id: str, result: dict[str, Any]
+    ) -> dict[str, Any]:
         return self._transition(
             operation_id=operation_id,
             expected_status="STARTED",
@@ -131,6 +139,15 @@ class AITaskOperationService:
             expected_status="STARTED",
             next_status="FAILURE",
             error_code=error_code,
+        )
+
+    def requeue_processing(self, operation_id: str, task_id: str) -> dict[str, Any]:
+        """Release a claimed operation before Celery retries a transient failure."""
+        return self._transition(
+            operation_id=operation_id,
+            expected_status="STARTED",
+            next_status="QUEUED",
+            task_id=task_id,
         )
 
     def get_by_task_id(self, task_id: str) -> Optional[dict[str, Any]]:
@@ -153,7 +170,9 @@ class AITaskOperationService:
             )
             raise AITaskOperationError("AI operation metadata unavailable") from exc
 
-    def reconcile_created_operation(self, operation_id: str, task_id: str) -> dict[str, Any]:
+    def reconcile_created_operation(
+        self, operation_id: str, task_id: str
+    ) -> dict[str, Any]:
         """Associate a previously published task without processing it twice.
 
         The task id is fixed before publish.  Reconciliation only changes the

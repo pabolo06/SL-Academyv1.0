@@ -27,7 +27,9 @@ class RosteringService:
 
     # ── Credential check (non-raising) ────────────────────────────────────────
 
-    async def _check_credentials(self, doctor_id: str, track_id: str) -> tuple[bool, str]:
+    async def _check_credentials(
+        self, doctor_id: str, track_id: str
+    ) -> tuple[bool, str]:
         """
         Validate that a doctor holds active certification for a track.
 
@@ -45,7 +47,10 @@ class RosteringService:
                 .execute()
             )
             if not track_resp.data:
-                return False, "Track obrigatória não encontrada; não foi possível validar."
+                return (
+                    False,
+                    "Track obrigatória não encontrada; não foi possível validar.",
+                )
 
             required_score = track_resp.data.get("required_score")
             if required_score is None:
@@ -61,7 +66,10 @@ class RosteringService:
                 .execute()
             )
             if not lessons_resp.data:
-                return False, "Track obrigatória sem aulas; não foi possível validar certificação."
+                return (
+                    False,
+                    "Track obrigatória sem aulas; não foi possível validar certificação.",
+                )
 
             lesson_ids = [lesson["id"] for lesson in lessons_resp.data]
 
@@ -83,7 +91,8 @@ class RosteringService:
             failed = [
                 lid
                 for lid in lesson_ids
-                if best_scores.get(lid) is None or best_scores[lid] < float(required_score)
+                if best_scores.get(lid) is None
+                or best_scores[lid] < float(required_score)
             ]
 
             if failed:
@@ -97,7 +106,10 @@ class RosteringService:
 
         except Exception as exc:
             logger.warning(f"Credential check error: {exc}")
-            return False, "Não foi possível validar credenciais no momento. Tente novamente."
+            return (
+                False,
+                "Não foi possível validar credenciais no momento. Tente novamente.",
+            )
 
     # ── Core service methods ──────────────────────────────────────────────────
 
@@ -112,7 +124,9 @@ class RosteringService:
         """
         resp = (
             self.db.table("schedule_slots")
-            .select("id, slot_date, shift, notes, schedules(week_start, status, hospital_id)")
+            .select(
+                "id, slot_date, shift, notes, schedules(week_start, status, hospital_id)"
+            )
             .eq("doctor_id", doctor_id)
             .gte("slot_date", start_date)
             .lte("slot_date", end_date)
@@ -125,13 +139,17 @@ class RosteringService:
                 "slot_date": s["slot_date"],
                 "shift": s["shift"],
                 "notes": s.get("notes"),
-                "week_start": s["schedules"]["week_start"] if s.get("schedules") else None,
+                "week_start": s["schedules"]["week_start"]
+                if s.get("schedules")
+                else None,
             }
             for s in (resp.data or [])
             if s.get("schedules", {}).get("hospital_id") == self.hospital_id
         ]
 
-    async def get_available_doctors(self, slot_date: str, shift: str) -> List[Dict[str, Any]]:
+    async def get_available_doctors(
+        self, slot_date: str, shift: str
+    ) -> List[Dict[str, Any]]:
         """
         List all active doctors in the hospital who are NOT already scheduled
         for a given date and shift. Applies credential filtering when a required
@@ -165,7 +183,11 @@ class RosteringService:
         }
 
         available = [
-            {"doctor_id": d["id"], "full_name": d["full_name"], "email": d.get("email", "")}
+            {
+                "doctor_id": d["id"],
+                "full_name": d["full_name"],
+                "email": d.get("email", ""),
+            }
             for did, d in all_doctors.items()
             if did not in busy_ids
         ]
@@ -243,9 +265,13 @@ class RosteringService:
             .execute()
         )
         if slot_full_resp.data:
-            req_track = slot_full_resp.data.get("schedules", {}).get("required_track_id")
+            req_track = slot_full_resp.data.get("schedules", {}).get(
+                "required_track_id"
+            )
             if req_track:
-                passed, cred_reason = await self._check_credentials(target_doctor_id, req_track)
+                passed, cred_reason = await self._check_credentials(
+                    target_doctor_id, req_track
+                )
                 if not passed:
                     return {"error": f"Troca bloqueada: {cred_reason}"}
 

@@ -53,7 +53,9 @@ class MandatoryCampaignService:
         )
 
         if campaign_status is None:
-            query = query.in_("status", [CampaignStatus.DRAFT.value, CampaignStatus.ACTIVE.value])
+            query = query.in_(
+                "status", [CampaignStatus.DRAFT.value, CampaignStatus.ACTIVE.value]
+            )
         else:
             query = query.eq("status", campaign_status.value)
         if track_id is not None:
@@ -82,7 +84,9 @@ class MandatoryCampaignService:
         page_rows = rows[:limit]
         track_titles = self._load_track_titles(
             hospital_id=hospital_id,
-            track_ids={str(row["track_id"]) for row in page_rows if row.get("track_id")},
+            track_ids={
+                str(row["track_id"]) for row in page_rows if row.get("track_id")
+            },
         )
         items = [self._to_list_item(row, track_titles) for row in page_rows]
 
@@ -95,8 +99,12 @@ class MandatoryCampaignService:
             )
         return {"items": items, "next_cursor": next_cursor}
 
-    def get_campaign_detail(self, campaign_id: UUID, hospital_id: str) -> dict[str, Any]:
-        campaign = self._get_campaign_or_404(campaign_id=campaign_id, hospital_id=hospital_id)
+    def get_campaign_detail(
+        self, campaign_id: UUID, hospital_id: str
+    ) -> dict[str, Any]:
+        campaign = self._get_campaign_or_404(
+            campaign_id=campaign_id, hospital_id=hospital_id
+        )
         track_titles = self._load_track_titles(
             hospital_id=hospital_id,
             track_ids={str(campaign["track_id"])},
@@ -109,7 +117,9 @@ class MandatoryCampaignService:
             campaign_id=campaign_id,
             hospital_id=hospital_id,
         )
-        overrides = self._load_overrides(campaign_id=campaign_id, hospital_id=hospital_id)
+        overrides = self._load_overrides(
+            campaign_id=campaign_id, hospital_id=hospital_id
+        )
         assignment_summary = self._load_assignment_summary(
             campaign=campaign,
             hospital_id=hospital_id,
@@ -246,7 +256,9 @@ class MandatoryCampaignService:
             },
         )
 
-    def get_next_lesson(self, hospital_id: str, doctor_id: str) -> Optional[dict[str, Any]]:
+    def get_next_lesson(
+        self, hospital_id: str, doctor_id: str
+    ) -> Optional[dict[str, Any]]:
         """Ask the database for the session-scoped deterministic next lesson."""
         try:
             response = self.db.rpc(
@@ -268,7 +280,9 @@ class MandatoryCampaignService:
             result = result[0] if result else None
         return result if isinstance(result, dict) else None
 
-    def _get_campaign_or_404(self, campaign_id: UUID, hospital_id: str) -> dict[str, Any]:
+    def _get_campaign_or_404(
+        self, campaign_id: UUID, hospital_id: str
+    ) -> dict[str, Any]:
         response = (
             self.db.table("mandatory_track_campaigns")
             .select(CAMPAIGN_SELECT)
@@ -297,7 +311,9 @@ class MandatoryCampaignService:
             raise HTTPException(status_code=404, detail="Track not found")
         return rows[0]
 
-    def _execute_mutation(self, function_name: str, params: dict[str, Any]) -> dict[str, Any]:
+    def _execute_mutation(
+        self, function_name: str, params: dict[str, Any]
+    ) -> dict[str, Any]:
         try:
             response = self.db.rpc(function_name, params).execute()
         except Exception as exc:
@@ -308,7 +324,9 @@ class MandatoryCampaignService:
         if isinstance(result, list):
             result = result[0] if result else None
         if not isinstance(result, dict):
-            raise HTTPException(status_code=500, detail="Campaign mutation returned no result")
+            raise HTTPException(
+                status_code=500, detail="Campaign mutation returned no result"
+            )
         return result
 
     @staticmethod
@@ -352,8 +370,16 @@ class MandatoryCampaignService:
                 "Campaign mutation could not persist its idempotency response",
             ),
             "campaign_not_found": (404, "CAMPAIGN_NOT_FOUND", "Campaign not found"),
-            "campaign_track_not_found": (404, "CAMPAIGN_TRACK_NOT_FOUND", "Track not found"),
-            "campaign_actor_invalid": (403, "CAMPAIGN_ACTOR_INVALID", "Manager is not valid"),
+            "campaign_track_not_found": (
+                404,
+                "CAMPAIGN_TRACK_NOT_FOUND",
+                "Track not found",
+            ),
+            "campaign_actor_invalid": (
+                403,
+                "CAMPAIGN_ACTOR_INVALID",
+                "Manager is not valid",
+            ),
             "campaign_current_exists": (
                 409,
                 "CAMPAIGN_CURRENT_EXISTS",
@@ -416,7 +442,9 @@ class MandatoryCampaignService:
         )
         raise HTTPException(status_code=500, detail="Campaign mutation failed") from exc
 
-    def _load_track_titles(self, hospital_id: str, track_ids: set[str]) -> dict[str, str]:
+    def _load_track_titles(
+        self, hospital_id: str, track_ids: set[str]
+    ) -> dict[str, str]:
         if not track_ids:
             return {}
         response = (
@@ -426,9 +454,13 @@ class MandatoryCampaignService:
             .in_("id", sorted(track_ids))
             .execute()
         )
-        return {str(row["id"]): str(row.get("title") or "") for row in response.data or []}
+        return {
+            str(row["id"]): str(row.get("title") or "") for row in response.data or []
+        }
 
-    def _load_team_scopes(self, campaign_id: UUID, hospital_id: str) -> list[dict[str, Any]]:
+    def _load_team_scopes(
+        self, campaign_id: UUID, hospital_id: str
+    ) -> list[dict[str, Any]]:
         response = (
             self.db.table("mandatory_campaign_team_scopes")
             .select("team_id")
@@ -447,13 +479,20 @@ class MandatoryCampaignService:
                 .in_("id", sorted(team_ids))
                 .execute()
             )
-            names = {str(row["id"]): str(row.get("name") or "") for row in teams.data or []}
+            names = {
+                str(row["id"]): str(row.get("name") or "") for row in teams.data or []
+            }
         return [
-            {"team_id": str(row["team_id"]), "team_name": names.get(str(row["team_id"]), "")}
+            {
+                "team_id": str(row["team_id"]),
+                "team_name": names.get(str(row["team_id"]), ""),
+            }
             for row in rows
         ]
 
-    def _load_sector_scopes(self, campaign_id: UUID, hospital_id: str) -> list[dict[str, Any]]:
+    def _load_sector_scopes(
+        self, campaign_id: UUID, hospital_id: str
+    ) -> list[dict[str, Any]]:
         response = (
             self.db.table("mandatory_campaign_sector_scopes")
             .select("sector_id")
@@ -472,7 +511,9 @@ class MandatoryCampaignService:
                 .in_("id", sorted(sector_ids))
                 .execute()
             )
-            names = {str(row["id"]): str(row.get("name") or "") for row in sectors.data or []}
+            names = {
+                str(row["id"]): str(row.get("name") or "") for row in sectors.data or []
+            }
         return [
             {
                 "sector_id": str(row["sector_id"]),
@@ -481,7 +522,9 @@ class MandatoryCampaignService:
             for row in rows
         ]
 
-    def _load_overrides(self, campaign_id: UUID, hospital_id: str) -> list[dict[str, Any]]:
+    def _load_overrides(
+        self, campaign_id: UUID, hospital_id: str
+    ) -> list[dict[str, Any]]:
         response = (
             self.db.table("mandatory_campaign_doctor_overrides")
             .select("doctor_id, action")
@@ -512,7 +555,9 @@ class MandatoryCampaignService:
         }
 
     @staticmethod
-    def _to_list_item(row: dict[str, Any], track_titles: dict[str, str]) -> dict[str, Any]:
+    def _to_list_item(
+        row: dict[str, Any], track_titles: dict[str, str]
+    ) -> dict[str, Any]:
         return {
             "id": row["id"],
             "track_id": row["track_id"],
@@ -532,7 +577,10 @@ class MandatoryCampaignService:
     def _sort_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         return sorted(
             rows,
-            key=lambda row: (str(row.get("updated_at") or ""), str(row.get("id") or "")),
+            key=lambda row: (
+                str(row.get("updated_at") or ""),
+                str(row.get("id") or ""),
+            ),
             reverse=True,
         )
 
@@ -553,7 +601,9 @@ class MandatoryCampaignService:
     def _decode_cursor(cursor: str) -> tuple[str, str]:
         try:
             padding = "=" * (-len(cursor) % 4)
-            payload = json.loads(base64.urlsafe_b64decode((cursor + padding).encode("ascii")))
+            payload = json.loads(
+                base64.urlsafe_b64decode((cursor + padding).encode("ascii"))
+            )
             if payload.get("v") != CURSOR_VERSION:
                 raise ValueError("unsupported cursor version")
             updated_at = str(payload["updated_at"])

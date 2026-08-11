@@ -25,7 +25,9 @@ class ChatMessage(BaseModel):
 class AssistantRequest(BaseModel):
     """Request for AI assistant endpoint"""
 
-    messages: List[ChatMessage] = Field(..., description="Chat history with at least one message")
+    messages: List[ChatMessage] = Field(
+        ..., description="Chat history with at least one message"
+    )
     context: Optional[str] = Field(
         default=None,
         max_length=500,
@@ -55,7 +57,9 @@ class AssistantResponse(BaseModel):
 
     response: str = Field(..., description="Assistant's response")
     role: str = Field(..., description="User's role: doctor or manager")
-    timestamp: datetime = Field(default_factory=datetime.utcnow, description="Response timestamp")
+    timestamp: datetime = Field(
+        default_factory=datetime.utcnow, description="Response timestamp"
+    )
 
 
 class ManagerAISourceType(str, Enum):

@@ -150,8 +150,11 @@ client.headers.update({"Origin": "http://localhost:3000"})
 def _auth_patches(user: dict):
     """Context-manager patches that satisfy both middleware and dependency auth."""
     return [
-        patch("middleware.auth.session_manager.get_session", return_value=user),
-        patch("utils.session.session_manager.get_session", return_value=user),
+        patch("middleware.auth.session_manager.get_session", return_value=None),
+        patch(
+            "middleware.auth.SessionValidationMiddleware._get_session_from_bearer",
+            return_value=user,
+        ),
     ]
 
 
@@ -387,7 +390,11 @@ class TestCreateSwapRequest:
                 with patch("services.audit_logger.audit_logger.log"):
                     resp = client.post(
                         "/api/shift-swap/request",
-                        json={"slot_id": SLOT_ID, "target_id": DOC2_ID, "reason": "Vacation"},
+                        json={
+                            "slot_id": SLOT_ID,
+                            "target_id": DOC2_ID,
+                            "reason": "Vacation",
+                        },
                     )
 
         assert resp.status_code == 201
@@ -494,7 +501,7 @@ class TestCreateSwapRequest:
             )
 
         assert resp.status_code == 400
-        assert "yourself" in resp.json()["detail"].lower()
+        assert "yourself" in resp.json()["detail"]["message"].lower()
 
     # ── Slot not found ─────────────────────────────────────────────────────────
 
@@ -593,7 +600,7 @@ class TestCreateSwapRequest:
             )
 
         assert resp.status_code == 400
-        assert "future" in resp.json()["detail"].lower()
+        assert "future" in resp.json()["detail"]["message"].lower()
 
     # ── Target not found in hospital ──────────────────────────────────────────
 
@@ -631,7 +638,7 @@ class TestCreateSwapRequest:
             )
 
         assert resp.status_code == 404
-        assert "target" in resp.json()["detail"].lower()
+        assert "target" in resp.json()["detail"]["message"].lower()
 
     # ── Target is not a doctor ────────────────────────────────────────────────
 
@@ -652,7 +659,9 @@ class TestCreateSwapRequest:
             if name == "schedule_slots":
                 return _chainable_exec([slot_row])
             if name == "profiles":
-                return _chainable_exec([{"id": DOC2_ID, "full_name": "Nurse X", "role": "nurse"}])
+                return _chainable_exec(
+                    [{"id": DOC2_ID, "full_name": "Nurse X", "role": "nurse"}]
+                )
             return _chainable_exec([])
 
         db = MagicMock()
@@ -667,7 +676,7 @@ class TestCreateSwapRequest:
             )
 
         assert resp.status_code == 400
-        assert "doctor" in resp.json()["detail"].lower()
+        assert "doctor" in resp.json()["detail"]["message"].lower()
 
     # ── Unauthenticated request ────────────────────────────────────────────────
 
@@ -717,8 +726,10 @@ class TestApproveSwapRequest:
 
         patches = _auth_patches(MOCK_MANAGER)
         with patches[0], patches[1]:
-            with patch("services.idempotency_service.IdempotencyService.check_and_execute",
-                       side_effect=lambda **kw: kw["handler"]()):
+            with patch(
+                "services.idempotency_service.IdempotencyService.check_and_execute",
+                side_effect=lambda **kw: kw["handler"](),
+            ):
                 resp = client.post(f"/api/shift-swap/approve/{REQ_ID}")
 
         assert resp.status_code == 404
@@ -729,19 +740,24 @@ class TestApproveSwapRequest:
         """Attempt to approve an already APPROVED_MANUAL request → 400."""
         _override_user(MOCK_MANAGER)
 
-        already_approved = {**_SWAP_RECORD, "status": ShiftSwapStatus.APPROVED_MANUAL.value}
+        already_approved = {
+            **_SWAP_RECORD,
+            "status": ShiftSwapStatus.APPROVED_MANUAL.value,
+        }
         db = MagicMock()
         db.table.return_value = _chainable_exec([already_approved])
         _override_db(db)
 
         patches = _auth_patches(MOCK_MANAGER)
         with patches[0], patches[1]:
-            with patch("services.idempotency_service.IdempotencyService.check_and_execute",
-                       side_effect=lambda **kw: kw["handler"]()):
+            with patch(
+                "services.idempotency_service.IdempotencyService.check_and_execute",
+                side_effect=lambda **kw: kw["handler"](),
+            ):
                 resp = client.post(f"/api/shift-swap/approve/{REQ_ID}")
 
         assert resp.status_code == 400
-        assert "PENDING_MANAGER" in resp.json()["detail"]
+        assert "PENDING_MANAGER" in resp.json()["detail"]["message"]
 
     # ── Hard Rules block approval ─────────────────────────────────────────────
 
@@ -754,6 +770,7 @@ class TestApproveSwapRequest:
         _override_db(db)
 
         from models.shift_swap import SwapConstraintWarning, SwapValidationResult
+
         blocked = SwapValidationResult(
             is_valid=False,
             warnings=[
@@ -770,8 +787,10 @@ class TestApproveSwapRequest:
             with patch(
                 "api.routes.shift_swap.validate_swap_constraints", return_value=blocked
             ):
-                with patch("services.idempotency_service.IdempotencyService.check_and_execute",
-                           side_effect=lambda **kw: kw["handler"]()):
+                with patch(
+                    "services.idempotency_service.IdempotencyService.check_and_execute",
+                    side_effect=lambda **kw: kw["handler"](),
+                ):
                     resp = client.post(f"/api/shift-swap/approve/{REQ_ID}")
 
         assert resp.status_code == 422
@@ -789,6 +808,7 @@ class TestApproveSwapRequest:
         _override_db(db)
 
         from models.shift_swap import SwapValidationResult
+
         valid = SwapValidationResult(is_valid=True, warnings=[])
 
         mock_svc = MagicMock()
@@ -796,7 +816,9 @@ class TestApproveSwapRequest:
 
         patches = _auth_patches(MOCK_MANAGER)
         with patches[0], patches[1]:
-            with patch("api.routes.shift_swap.validate_swap_constraints", return_value=valid):
+            with patch(
+                "api.routes.shift_swap.validate_swap_constraints", return_value=valid
+            ):
                 with patch("core.database.Database") as mD:
                     mD.get_client.return_value = mock_svc
                     with patch(
@@ -807,7 +829,7 @@ class TestApproveSwapRequest:
                             resp = client.post(f"/api/shift-swap/approve/{REQ_ID}")
 
         assert resp.status_code == 409
-        assert "concurrent" in resp.json()["detail"].lower()
+        assert "concurrent" in resp.json()["detail"]["message"].lower()
 
     # ── RPC race condition: slot already reassigned → 409 ─────────────────────
 
@@ -820,14 +842,19 @@ class TestApproveSwapRequest:
         _override_db(db)
 
         from models.shift_swap import SwapValidationResult
+
         valid = SwapValidationResult(is_valid=True, warnings=[])
 
         mock_svc = MagicMock()
-        mock_svc.rpc.return_value.execute.side_effect = Exception("slot_already_reassigned")
+        mock_svc.rpc.return_value.execute.side_effect = Exception(
+            "slot_already_reassigned"
+        )
 
         patches = _auth_patches(MOCK_MANAGER)
         with patches[0], patches[1]:
-            with patch("api.routes.shift_swap.validate_swap_constraints", return_value=valid):
+            with patch(
+                "api.routes.shift_swap.validate_swap_constraints", return_value=valid
+            ):
                 with patch("core.database.Database") as mD:
                     mD.get_client.return_value = mock_svc
                     with patch(
@@ -837,7 +864,7 @@ class TestApproveSwapRequest:
                         resp = client.post(f"/api/shift-swap/approve/{REQ_ID}")
 
         assert resp.status_code == 409
-        assert "reassigned" in resp.json()["detail"].lower()
+        assert "reassigned" in resp.json()["detail"]["message"].lower()
 
     # ── Idempotency: second call returns cached result ─────────────────────────
 
@@ -866,7 +893,9 @@ class TestApproveSwapRequest:
         # Both calls succeed and idempotency service was invoked for both
         assert resp1.status_code == 200
         assert resp2.status_code == 200
-        assert mock_idem.call_count == 2  # route delegates both times; service handles dedup
+        assert (
+            mock_idem.call_count == 2
+        )  # route delegates both times; service handles dedup
         assert resp1.json()["status"] == "approved"
         assert resp2.json()["status"] == "approved"
 
@@ -1060,8 +1089,11 @@ class TestWithdrawSwapRequest:
         """Doctor withdraws own PENDING_MANAGER request → 204 No Content."""
         _override_user(MOCK_DOCTOR)
 
-        pending = {**_SWAP_RECORD, "status": ShiftSwapStatus.PENDING_MANAGER.value,
-                   "requester_id": DOC_ID}
+        pending = {
+            **_SWAP_RECORD,
+            "status": ShiftSwapStatus.PENDING_MANAGER.value,
+            "requester_id": DOC_ID,
+        }
         call_counts: dict[str, int] = {}
 
         def _table(name):
@@ -1094,8 +1126,11 @@ class TestWithdrawSwapRequest:
         """Doctor withdraws own PENDING_PEER request → 204."""
         _override_user(MOCK_DOCTOR)
 
-        pending_peer = {**_SWAP_RECORD, "status": ShiftSwapStatus.PENDING_PEER.value,
-                        "requester_id": DOC_ID}
+        pending_peer = {
+            **_SWAP_RECORD,
+            "status": ShiftSwapStatus.PENDING_PEER.value,
+            "requester_id": DOC_ID,
+        }
         call_counts: dict[str, int] = {}
 
         def _table(name):
@@ -1212,16 +1247,24 @@ class TestBatchConstraints:
             if name == "schedule_slots":
                 n = call_counts.get("schedule_slots", 0)
                 if n == 1:
-                    return _chainable_exec([
-                        {"id": SLOT_ID, "doctor_id": DOC_ID,
-                         "slot_date": TOMORROW, "shift": "manhã"}
-                    ])
+                    return _chainable_exec(
+                        [
+                            {
+                                "id": SLOT_ID,
+                                "doctor_id": DOC_ID,
+                                "slot_date": TOMORROW,
+                                "shift": "manhã",
+                            }
+                        ]
+                    )
                 return _chainable_exec([])
             if name == "profiles":
-                return _chainable_exec([
-                    {"id": DOC_ID, "role": "doctor", "specialty": "cardiology"},
-                    {"id": DOC2_ID, "role": "doctor", "specialty": "cardiology"},
-                ])
+                return _chainable_exec(
+                    [
+                        {"id": DOC_ID, "role": "doctor", "specialty": "cardiology"},
+                        {"id": DOC2_ID, "role": "doctor", "specialty": "cardiology"},
+                    ]
+                )
             return _chainable_exec([])
 
         db.table.side_effect = _table
@@ -1312,16 +1355,24 @@ class TestGetSwapConstraints:
                 return _chainable_exec([{"id": "sched-1"}])
             if name == "schedule_slots":
                 if n == 1:
-                    return _chainable_exec([
-                        {"id": SLOT_ID, "doctor_id": DOC_ID,
-                         "slot_date": TOMORROW, "shift": "manhã"}
-                    ])
+                    return _chainable_exec(
+                        [
+                            {
+                                "id": SLOT_ID,
+                                "doctor_id": DOC_ID,
+                                "slot_date": TOMORROW,
+                                "shift": "manhã",
+                            }
+                        ]
+                    )
                 return _chainable_exec([])
             if name == "profiles":
-                return _chainable_exec([
-                    {"id": DOC_ID, "role": "doctor", "specialty": None},
-                    {"id": DOC2_ID, "role": "doctor", "specialty": None},
-                ])
+                return _chainable_exec(
+                    [
+                        {"id": DOC_ID, "role": "doctor", "specialty": None},
+                        {"id": DOC2_ID, "role": "doctor", "specialty": None},
+                    ]
+                )
             return _chainable_exec([])
 
         db = MagicMock()
@@ -1356,16 +1407,24 @@ class TestGetSwapConstraints:
                 return _chainable_exec([{"id": "sched-1"}])
             if name == "schedule_slots":
                 if n == 1:
-                    return _chainable_exec([
-                        {"id": SLOT_ID, "doctor_id": DOC_ID,
-                         "slot_date": TOMORROW, "shift": "manhã"}
-                    ])
+                    return _chainable_exec(
+                        [
+                            {
+                                "id": SLOT_ID,
+                                "doctor_id": DOC_ID,
+                                "slot_date": TOMORROW,
+                                "shift": "manhã",
+                            }
+                        ]
+                    )
                 return _chainable_exec([])
             if name == "profiles":
-                return _chainable_exec([
-                    {"id": DOC_ID, "role": "doctor", "specialty": None},
-                    {"id": DOC2_ID, "role": "doctor", "specialty": None},
-                ])
+                return _chainable_exec(
+                    [
+                        {"id": DOC_ID, "role": "doctor", "specialty": None},
+                        {"id": DOC2_ID, "role": "doctor", "specialty": None},
+                    ]
+                )
             return _chainable_exec([])
 
         db = MagicMock()
@@ -1494,7 +1553,13 @@ class TestMyEliteStatus:
 
         assert resp.status_code == 200
         data = resp.json()
-        for key in ("is_elite", "rank", "avg_score", "completion_pct", "auto_approval_active"):
+        for key in (
+            "is_elite",
+            "rank",
+            "avg_score",
+            "completion_pct",
+            "auto_approval_active",
+        ):
             assert key in data, f"Missing key: {key}"
 
 
@@ -1548,10 +1613,12 @@ class TestListEndpoints:
             if name == "shift_swap_requests":
                 return _chainable_exec([_SWAP_RECORD])
             if name == "profiles":
-                return _chainable_exec([
-                    {"id": DOC_ID, "full_name": "Dr. Requester"},
-                    {"id": DOC2_ID, "full_name": "Dr. Target"},
-                ])
+                return _chainable_exec(
+                    [
+                        {"id": DOC_ID, "full_name": "Dr. Requester"},
+                        {"id": DOC2_ID, "full_name": "Dr. Target"},
+                    ]
+                )
             return _chainable_exec([])
 
         db = MagicMock()
@@ -1710,7 +1777,7 @@ class TestDeleteSwapHistory:
                 resp = client.delete(f"/api/shift-swap/history/{REQ_ID}")
 
         assert resp.status_code == 400
-        assert "completed" in resp.json()["detail"].lower()
+        assert "completed" in resp.json()["detail"]["message"].lower()
 
     # ── 400 on PENDING_PEER ───────────────────────────────────────────────────
 
@@ -1749,7 +1816,7 @@ class TestDeleteSwapHistory:
                 resp = client.delete(f"/api/shift-swap/history/{REQ_ID}")
 
         assert resp.status_code == 403
-        assert "your own" in resp.json()["detail"].lower()
+        assert "your own" in resp.json()["detail"]["message"].lower()
 
     # ── 404 on not found ──────────────────────────────────────────────────────
 
@@ -1849,7 +1916,10 @@ class TestWithdrawIdempotency:
 
         # 409 Conflict (race condition), not 500
         assert resp.status_code == 409
-        assert "concurrent" in resp.json()["detail"].lower() or "already" in resp.json()["detail"].lower()
+        assert (
+            "concurrent" in resp.json()["detail"]["message"].lower()
+            or "already" in resp.json()["detail"]["message"].lower()
+        )
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -1894,10 +1964,16 @@ class TestValidateSwapConstraintsPerRuleIsolation:
             if name == "schedule_slots":
                 # 1st call: slot fetch → valid slot
                 if n == 1:
-                    return _chainable_exec([
-                        {"id": SLOT_ID, "doctor_id": DOC_ID,
-                         "slot_date": TOMORROW_STR, "shift": "manhã"}
-                    ])
+                    return _chainable_exec(
+                        [
+                            {
+                                "id": SLOT_ID,
+                                "doctor_id": DOC_ID,
+                                "slot_date": TOMORROW_STR,
+                                "shift": "manhã",
+                            }
+                        ]
+                    )
                 # 2nd call: conflict check → no conflict
                 # 3rd call: adjacent rest check → no adjacent shifts
                 # 4th–5th: weekly workload → 0 shifts
@@ -1944,10 +2020,16 @@ class TestValidateSwapConstraintsPerRuleIsolation:
 
             if name == "schedule_slots":
                 if n == 1:
-                    return _chainable_exec([
-                        {"id": SLOT_ID, "doctor_id": DOC_ID,
-                         "slot_date": TOMORROW_STR, "shift": "manhã"}
-                    ])
+                    return _chainable_exec(
+                        [
+                            {
+                                "id": SLOT_ID,
+                                "doctor_id": DOC_ID,
+                                "slot_date": TOMORROW_STR,
+                                "shift": "manhã",
+                            }
+                        ]
+                    )
                 if n == 2:
                     # Rule 1: conflict — target already has a slot on this day
                     return _chainable_exec([{"id": "other-slot"}])
@@ -1955,10 +2037,12 @@ class TestValidateSwapConstraintsPerRuleIsolation:
 
             if name == "profiles":
                 # Rule 4: target is a nurse → ROLE_MISMATCH
-                return _chainable_exec([
-                    {"id": DOC_ID, "role": "doctor", "specialty": None},
-                    {"id": DOC2_ID, "role": "nurse", "specialty": None},
-                ])
+                return _chainable_exec(
+                    [
+                        {"id": DOC_ID, "role": "doctor", "specialty": None},
+                        {"id": DOC2_ID, "role": "nurse", "specialty": None},
+                    ]
+                )
 
             return _chainable_exec([])
 
@@ -2101,7 +2185,7 @@ class TestAvailableDoctors:
             resp = client.get(f"/api/shift-swap/available-doctors/{SLOT_ID}")
 
         assert resp.status_code == 409
-        assert "team" in resp.json()["detail"].lower()
+        assert "team" in resp.json()["detail"]["message"].lower()
 
     def test_slot_from_other_hospital_returns_403(self):
         """
@@ -2310,7 +2394,7 @@ class TestCreateSwapRequestTeamChecks:
             )
 
         assert resp.status_code == 409
-        assert "team" in resp.json()["detail"].lower()
+        assert "team" in resp.json()["detail"]["message"].lower()
 
     def test_target_not_in_slot_team_returns_409(self):
         """
@@ -2355,7 +2439,7 @@ class TestCreateSwapRequestTeamChecks:
             )
 
         assert resp.status_code == 409
-        assert "team" in resp.json()["detail"].lower()
+        assert "team" in resp.json()["detail"]["message"].lower()
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -2386,7 +2470,10 @@ class TestLegacyRosteringSwapsEndpoint:
             resp = client.get("/api/rostering/swaps")
 
         assert resp.status_code == 410
-        assert "410" in str(resp.status_code) or "legacy" in resp.json().get("detail", "").lower()
+        assert (
+            "410" in str(resp.status_code)
+            or "legacy" in resp.json().get("detail", {}).get("message", "").lower()
+        )
 
     def test_post_rostering_swaps_returns_410(self):
         """POST /api/rostering/swaps → 410 Gone."""

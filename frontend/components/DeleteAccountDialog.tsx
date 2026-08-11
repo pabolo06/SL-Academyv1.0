@@ -31,7 +31,10 @@ export function DeleteAccountDialog({ open, onClose }: DeleteAccountDialogProps)
     if (!canSubmit) return;
     setError(null);
     try {
-      await execute();
+      const response = await execute();
+      if (!response.success) {
+        throw new Error('Account deletion was not confirmed');
+      }
       router.replace('/login?reason=account_deleted');
     } catch (cause: unknown) {
       setError(deletionErrorMessage(cause));

@@ -50,7 +50,10 @@ def _compute_has_priority(user_id: str, hospital_id: str, db: Client) -> bool:
     # Check 1: average test score above threshold
     try:
         attempts_resp = (
-            db.table("test_attempts").select("score").eq("profile_id", user_id).execute()
+            db.table("test_attempts")
+            .select("score")
+            .eq("profile_id", user_id)
+            .execute()
         )
         attempts = attempts_resp.data or []
         if attempts:
@@ -209,13 +212,16 @@ async def list_swap_requests(
     )
 
     query = (
-        db.table("shift_swap_requests").select("*").eq("hospital_id", current_user["hospital_id"])
+        db.table("shift_swap_requests")
+        .select("*")
+        .eq("hospital_id", current_user["hospital_id"])
     )
 
     if current_user["role"] == "doctor":
         # RLS already filters, but be explicit for clarity
         query = query.or_(
-            f"requester_id.eq.{current_user['user_id']}," f"target_id.eq.{current_user['user_id']}"
+            f"requester_id.eq.{current_user['user_id']},"
+            f"target_id.eq.{current_user['user_id']}"
         )
 
     if swap_status and swap_status != "all":
@@ -229,7 +235,9 @@ async def list_swap_requests(
     for swap in swaps:
         rid = swap.get("requester_id")
         if rid and rid not in priority_cache:
-            priority_cache[rid] = _compute_has_priority(rid, current_user["hospital_id"], db)
+            priority_cache[rid] = _compute_has_priority(
+                rid, current_user["hospital_id"], db
+            )
         swap["has_priority"] = priority_cache.get(rid, False)
 
     return swaps
@@ -314,9 +322,13 @@ async def approve_swap(
                     detail="Swap already processed; only PENDING_MANAGER swaps can be approved.",
                 )
             if "slot_already_reassigned" in err_str:
-                raise HTTPException(status_code=409, detail="Slot was already reassigned.")
+                raise HTTPException(
+                    status_code=409, detail="Slot was already reassigned."
+                )
             logger.error(f"approve_shift_swap_atomic RPC error: {rpc_err}")
-            raise HTTPException(status_code=500, detail="Failed to approve swap request")
+            raise HTTPException(
+                status_code=500, detail="Failed to approve swap request"
+            )
 
         if not approval_resp.data:
             raise HTTPException(
@@ -457,7 +469,9 @@ async def rostering_chat(
             messages=messages,
         )
         reply = response.choices[0].message.content or ""
-        return RosteringChatResponse(reply=reply, tool_calls_made=[], swap_created=False)
+        return RosteringChatResponse(
+            reply=reply, tool_calls_made=[], swap_created=False
+        )
     except Exception as e:
         logger.error(f"Rostering chat error: {e}")
         return RosteringChatResponse(

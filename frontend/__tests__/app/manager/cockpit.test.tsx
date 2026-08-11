@@ -43,6 +43,12 @@ jest.mock('@/lib/hooks/useManagerData', () => ({
   }),
 }));
 
+jest.mock('@/lib/hooks/useAuth', () => ({
+  useAuth: () => ({
+    user: { id: 'manager-1', role: 'manager', hospital_id: 'hospital-1' },
+  }),
+}));
+
 function makeItem(
   overrides: Partial<ManagerCockpitItem> & { team?: { id: string; name: string } } = {}
 ): ManagerCockpitItem {

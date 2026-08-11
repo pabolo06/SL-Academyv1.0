@@ -4,13 +4,11 @@ Manager routes for hospital teams and doctor team assignments.
 
 import logging
 from typing import Optional
-from urllib.parse import urlparse
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 
-from core.config import settings
-from utils.csrf import validate_csrf_token
+from utils.csrf import validate_mutation_source
 from middleware.auth import require_role
 from models.educational_interventions import (
     EducationalInterventionCreate,
@@ -50,25 +48,8 @@ router = APIRouter()
 
 
 def _validate_mutation_source(request: Request) -> None:
-    """Reject browser writes from origins outside the configured CORS allowlist.
-
-    Raises 403 when:
-    - Both Origin and Referer headers are absent.
-    - The supplied Origin/Referer is not in settings.cors_origins_list.
-    """
-    source = request.headers.get("origin") or request.headers.get("referer")
-    if not source:
-        raise HTTPException(status_code=403, detail="Request origin is required")
-
-    parsed = urlparse(source)
-    source_origin = f"{parsed.scheme}://{parsed.netloc}" if parsed.scheme else source.rstrip("/")
-    if source_origin not in settings.cors_origins_list:
-        raise HTTPException(status_code=403, detail="Request origin is not allowed")
-    if request.cookies.get("sl_academy_session"):
-        session = getattr(request.state, "session", None)
-        if not session:
-            raise HTTPException(status_code=401, detail="AUTH_SESSION_INVALID")
-        validate_csrf_token(session, request.headers.get("X-CSRF-Token"))
+    """Apply the shared origin and cookie-session CSRF contract."""
+    validate_mutation_source(request, getattr(request.state, "session", None))
 
 
 @router.get("/cockpit", response_model=ManagerCockpitResponse)
@@ -144,7 +125,9 @@ async def list_interventions(
     doctor_id: Optional[UUID] = Query(default=None),
     track_id: Optional[UUID] = Query(default=None),
     doubt_id: Optional[UUID] = Query(default=None),
-    intervention_status: Optional[InterventionStatus] = Query(default=None, alias="status"),
+    intervention_status: Optional[InterventionStatus] = Query(
+        default=None, alias="status"
+    ),
     is_overdue: Optional[bool] = Query(default=None),
     current_user: dict = Depends(require_role("manager")),
 ):
@@ -177,7 +160,9 @@ async def create_intervention(
 ):
     """Create a managerial educational intervention idempotently."""
     if not idempotency_key:
-        raise HTTPException(status_code=400, detail="Idempotency-Key header is required")
+        raise HTTPException(
+            status_code=400, detail="Idempotency-Key header is required"
+        )
 
     service = EducationalInterventionService()
 
@@ -386,7 +371,9 @@ async def delete_sector(
 
 
 @router.post(
-    "/teams", response_model=HospitalTeamSummaryResponse, status_code=status.HTTP_201_CREATED
+    "/teams",
+    response_model=HospitalTeamSummaryResponse,
+    status_code=status.HTTP_201_CREATED,
 )
 async def create_team(
     payload: HospitalTeamCreate,
@@ -446,7 +433,9 @@ async def update_team(
     """Update team metadata or active state for the manager's hospital."""
     _validate_mutation_source(request)
     service = TeamService()
-    before = service.get_team_or_404(team_id=team_id, hospital_id=current_user["hospital_id"])
+    before = service.get_team_or_404(
+        team_id=team_id, hospital_id=current_user["hospital_id"]
+    )
     updated = service.update_team(
         team_id=team_id,
         hospital_id=current_user["hospital_id"],
@@ -478,7 +467,9 @@ async def update_team(
     return updated
 
 
-@router.post("/teams/{team_id}/assignments", response_model=DoctorTeamAssignmentResponse)
+@router.post(
+    "/teams/{team_id}/assignments", response_model=DoctorTeamAssignmentResponse
+)
 async def create_team_assignment(
     team_id: UUID,
     payload: DoctorTeamAssignmentCreate,
@@ -590,7 +581,10 @@ async def update_team_assignment(
     except Exception as exc:
         logger.error(
             "Failed to update doctor team assignment",
-            extra={"assignment_id": str(assignment_id), "error_type": type(exc).__name__},
+            extra={
+                "assignment_id": str(assignment_id),
+                "error_type": type(exc).__name__,
+            },
         )
         raise HTTPException(status_code=500, detail="Failed to update team assignment")
 
@@ -641,12 +635,17 @@ async def remove_team_assignment(
     except Exception as exc:
         logger.error(
             "Failed to remove doctor team assignment",
-            extra={"assignment_id": str(assignment_id), "error_type": type(exc).__name__},
+            extra={
+                "assignment_id": str(assignment_id),
+                "error_type": type(exc).__name__,
+            },
         )
         raise HTTPException(status_code=500, detail="Failed to remove team assignment")
 
 
-@router.post("/teams/{team_id}/doctors/{doctor_id}", response_model=DoctorTeamAssignmentResponse)
+@router.post(
+    "/teams/{team_id}/doctors/{doctor_id}", response_model=DoctorTeamAssignmentResponse
+)
 async def assign_doctor_to_team(
     team_id: UUID,
     doctor_id: UUID,
@@ -699,7 +698,9 @@ async def assign_doctor_to_team(
         raise HTTPException(status_code=500, detail="Failed to assign doctor to team")
 
 
-@router.delete("/teams/{team_id}/doctors/{doctor_id}", response_model=DoctorTeamAssignmentResponse)
+@router.delete(
+    "/teams/{team_id}/doctors/{doctor_id}", response_model=DoctorTeamAssignmentResponse
+)
 async def remove_doctor_from_team(
     team_id: UUID,
     doctor_id: UUID,

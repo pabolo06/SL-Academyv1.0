@@ -14,7 +14,9 @@ class TrackBase(BaseModel):
     """Base track model"""
 
     title: str = Field(..., min_length=1, max_length=200, description="Track title")
-    description: Optional[str] = Field(None, max_length=2000, description="Track description")
+    description: Optional[str] = Field(
+        None, max_length=2000, description="Track description"
+    )
 
 
 class TrackCreate(TrackBase):
@@ -48,7 +50,9 @@ class LessonBase(BaseModel):
     """Base lesson model"""
 
     title: str = Field(..., min_length=1, max_length=200, description="Lesson title")
-    description: Optional[str] = Field(None, max_length=2000, description="Lesson description")
+    description: Optional[str] = Field(
+        None, max_length=2000, description="Lesson description"
+    )
     video_url: str = Field(..., description="Video URL")
     duration_seconds: int = Field(..., gt=0, description="Video duration in seconds")
     position: int = Field(..., ge=0, description="Lesson position within track")

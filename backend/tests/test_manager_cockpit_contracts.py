@@ -69,12 +69,16 @@ def _risk(evidence_id: str | None = None) -> dict:
 
 
 def test_cockpit_limits_pages_and_returns_signed_cursor() -> None:
-    teams = [{"id": _uuid(f"team-{index}"), "name": f"Team {index}"} for index in range(51)]
+    teams = [
+        {"id": _uuid(f"team-{index}"), "name": f"Team {index}"} for index in range(51)
+    ]
     service = EducationalRiskService(db=MagicMock())
     service.build_snapshot = MagicMock(return_value=_snapshot(teams))
     service.build_team_risk = MagicMock(side_effect=lambda **_: _risk())
 
-    with patch("services.educational_risk_service.get_sync_redis_client", return_value=None):
+    with patch(
+        "services.educational_risk_service.get_sync_redis_client", return_value=None
+    ):
         first_page = service.get_cockpit(_uuid("hospital"), ManagerCockpitFilters())
         second_page = service.get_cockpit(
             _uuid("hospital"),
@@ -89,16 +93,24 @@ def test_cockpit_limits_pages_and_returns_signed_cursor() -> None:
 
 
 def test_cockpit_rejects_cursor_reused_with_other_filters() -> None:
-    teams = [{"id": _uuid(f"team-{index}"), "name": f"Team {index}"} for index in range(51)]
+    teams = [
+        {"id": _uuid(f"team-{index}"), "name": f"Team {index}"} for index in range(51)
+    ]
     service = EducationalRiskService(db=MagicMock())
     service.build_snapshot = MagicMock(return_value=_snapshot(teams))
     service.build_team_risk = MagicMock(side_effect=lambda **_: _risk())
 
-    with patch("services.educational_risk_service.get_sync_redis_client", return_value=None):
-        cursor = service.get_cockpit(_uuid("hospital"), ManagerCockpitFilters())["next_cursor"]
+    with patch(
+        "services.educational_risk_service.get_sync_redis_client", return_value=None
+    ):
+        cursor = service.get_cockpit(_uuid("hospital"), ManagerCockpitFilters())[
+            "next_cursor"
+        ]
 
     assert cursor
-    with patch("services.educational_risk_service.get_sync_redis_client", return_value=None):
+    with patch(
+        "services.educational_risk_service.get_sync_redis_client", return_value=None
+    ):
         with pytest.raises(HTTPException) as error:
             service.get_cockpit(
                 _uuid("hospital"),
@@ -122,7 +134,9 @@ def test_partial_source_failure_keeps_team_and_exposes_reason() -> None:
         patch.object(service, "_load_attempts", return_value=[]),
         patch.object(service, "_load_interventions", return_value=[]),
         patch.object(service, "_load_schedule_slots", return_value=[]),
-        patch("services.educational_risk_service.get_sync_redis_client", return_value=None),
+        patch(
+            "services.educational_risk_service.get_sync_redis_client", return_value=None
+        ),
     ):
         result = service.get_cockpit(_uuid("hospital"), ManagerCockpitFilters())
 

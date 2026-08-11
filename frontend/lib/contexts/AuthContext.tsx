@@ -90,6 +90,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const handleSessionExpired = () => {
       setUser(null);
       setLoading(false);
+      setSessionUnavailable(false);
+      setError(null);
+      clearSessionPresence();
       if (pathname === '/login' || pathname === '/login-gestor') return;
       const loginPath = pathname?.startsWith('/manager') ? '/login-gestor' : '/login';
       const next = pathname?.startsWith('/') ? `&next=${encodeURIComponent(pathname)}` : '';
@@ -116,6 +119,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       if (isInvalidSession(err)) {
         setUser(null);
+        setSessionUnavailable(false);
+        setError(null);
         clearSessionPresence();
       }
       throw err;
@@ -154,6 +159,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
         if (isInvalidSession(err)) {
           setUser(null);
+          setSessionUnavailable(false);
+          setError(null);
           clearSessionPresence();
         }
         markInitialized();
@@ -214,4 +221,8 @@ export function useAuthContext(): AuthContextValue {
   const ctx = useContext(AuthContext);
   if (!ctx) throw new Error('useAuthContext must be used inside AuthProvider');
   return ctx;
+}
+
+export function useOptionalAuthContext(): AuthContextValue | null {
+  return useContext(AuthContext);
 }

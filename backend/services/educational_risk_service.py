@@ -104,7 +104,9 @@ class EducationalRiskService:
                 if not self._team_matches_content_filters(
                     team_id=team_id,
                     snapshot=snapshot,
-                    doubt_status=filters.doubt_status.value if filters.doubt_status else None,
+                    doubt_status=filters.doubt_status.value
+                    if filters.doubt_status
+                    else None,
                     track_id=str(filters.track_id) if filters.track_id else None,
                 ):
                     continue
@@ -136,16 +138,15 @@ class EducationalRiskService:
         page_end = page_start + COCKPIT_PAGE_SIZE
         page_items = items[page_start:page_end]
         next_cursor = (
-            self._encode_cursor(page_end, filters)
-            if page_end < len(items)
-            else None
+            self._encode_cursor(page_end, filters) if page_end < len(items) else None
         )
 
         response = ManagerCockpitResponse(
             filters=filters,
             available_filters={
                 "teams": [
-                    ManagerReference(id=team["id"], name=team["name"]) for team in snapshot["teams"]
+                    ManagerReference(id=team["id"], name=team["name"])
+                    for team in snapshot["teams"]
                 ]
             },
             items=page_items,
@@ -182,7 +183,9 @@ class EducationalRiskService:
         if client is None:
             return
         try:
-            client.setex(key, COCKPIT_CACHE_TTL_SECONDS, json.dumps(response, default=str))
+            client.setex(
+                key, COCKPIT_CACHE_TTL_SECONDS, json.dumps(response, default=str)
+            )
         except Exception:
             logger.exception("Manager cockpit cache write failed")
 
@@ -204,7 +207,9 @@ class EducationalRiskService:
         ).hexdigest()
         return f"{encoded_payload}.{signature}"
 
-    def _decode_cursor(self, cursor: Optional[str], filters: ManagerCockpitFilters) -> int:
+    def _decode_cursor(
+        self, cursor: Optional[str], filters: ManagerCockpitFilters
+    ) -> int:
         if cursor is None:
             return 0
         try:
@@ -234,7 +239,9 @@ class EducationalRiskService:
             UnicodeError,
             binascii.Error,
         ) as exc:
-            raise HTTPException(status_code=400, detail="Invalid cockpit cursor") from exc
+            raise HTTPException(
+                status_code=400, detail="Invalid cockpit cursor"
+            ) from exc
 
     @staticmethod
     def _partial_data_reason(partial_data: list[str]) -> Optional[str]:
@@ -249,7 +256,9 @@ class EducationalRiskService:
         assignments = self._load_optional(
             partial_data, "assignments", self._load_assignments, hospital_id
         )
-        tracks = self._load_optional(partial_data, "tracks", self._load_tracks, hospital_id)
+        tracks = self._load_optional(
+            partial_data, "tracks", self._load_tracks, hospital_id
+        )
         lessons = self._load_optional(
             partial_data,
             "lessons",
@@ -262,7 +271,9 @@ class EducationalRiskService:
             self._load_questions,
             [lesson["id"] for lesson in lessons],
         )
-        doubts = self._load_optional(partial_data, "doubts", self._load_doubts, hospital_id)
+        doubts = self._load_optional(
+            partial_data, "doubts", self._load_doubts, hospital_id
+        )
         attempts = self._load_optional(
             partial_data, "attempts", self._load_attempts, hospital_id
         )
@@ -390,7 +401,9 @@ class EducationalRiskService:
         }
 
     @staticmethod
-    def _load_optional(partial_data: list[str], source: str, loader, *args) -> list[dict]:
+    def _load_optional(
+        partial_data: list[str], source: str, loader, *args
+    ) -> list[dict]:
         try:
             return loader(*args)
         except Exception:
@@ -412,7 +425,9 @@ class EducationalRiskService:
             doctor_risk = self.build_doctor_risk(doctor_id=doctor_id, snapshot=snapshot)
             doctors.append(
                 DoctorRiskSummary(
-                    doctor=ManagerReference(id=doctor_id, name=doctor.get("full_name") or ""),
+                    doctor=ManagerReference(
+                        id=doctor_id, name=doctor.get("full_name") or ""
+                    ),
                     risk_level=doctor_risk["risk_level"],
                     risk_factors=doctor_risk["risk_factors"],
                     counters=doctor_risk["counters"],
@@ -453,7 +468,9 @@ class EducationalRiskService:
             primary_team = ManagerReference(id=team["id"], name=team["name"])
 
         dossier = DoctorDossier(
-            doctor=ManagerReference(id=doctor["id"], name=doctor.get("full_name") or ""),
+            doctor=ManagerReference(
+                id=doctor["id"], name=doctor.get("full_name") or ""
+            ),
             primary_team=primary_team,
             risk_level=risk["risk_level"],
             risk_factors=risk["risk_factors"],
@@ -495,17 +512,25 @@ class EducationalRiskService:
                 snapshot,
             )
             doctor_ids = self._doctor_ids_for_track(track["id"], team_id, snapshot)
-            risk_doctors = self._risk_doctors_for_track(track["id"], doctor_ids, snapshot)
+            risk_doctors = self._risk_doctors_for_track(
+                track["id"], doctor_ids, snapshot
+            )
             risk_teams = self._risk_teams_for_track(track["id"], snapshot)
 
             items.append(
                 TrackManagementIndicator(
                     track=ManagerReference(id=track["id"], name=track["title"]),
-                    completion_rate=self._completion_rate(doctor_ids, track["id"], snapshot),
-                    delayed_count=self._delayed_count_for_track(doctor_ids, track["id"], snapshot),
+                    completion_rate=self._completion_rate(
+                        doctor_ids, track["id"], snapshot
+                    ),
+                    delayed_count=self._delayed_count_for_track(
+                        doctor_ids, track["id"], snapshot
+                    ),
                     pre_test_avg=average_score(attempts, "pre"),
                     post_test_avg=average_score(attempts, "post"),
-                    top_wrong_questions=self._top_wrong_questions(track["id"], attempts, snapshot),
+                    top_wrong_questions=self._top_wrong_questions(
+                        track["id"], attempts, snapshot
+                    ),
                     risk_teams=risk_teams,
                     risk_doctors=risk_doctors,
                     partial_data=[],
@@ -532,10 +557,13 @@ class EducationalRiskService:
         critical_doubts = [
             doubt
             for doubt in doubts
-            if (doubt.get("criticality") or Criticality.MEDIA.value) in HIGH_DOUBT_CRITICALITIES
+            if (doubt.get("criticality") or Criticality.MEDIA.value)
+            in HIGH_DOUBT_CRITICALITIES
         ]
         pending_doubts = [
-            doubt for doubt in doubts if doubt.get("status") == DoubtStatus.PENDING.value
+            doubt
+            for doubt in doubts
+            if doubt.get("status") == DoubtStatus.PENDING.value
         ]
         delayed_track_count = self._count_delayed_track_doctors(doctor_ids, snapshot)
         low_test_count = len(
@@ -543,9 +571,13 @@ class EducationalRiskService:
         )
         inactive_count = self._count_inactive_doctors(doctor_ids, snapshot)
         open_interventions = [
-            item for item in interventions if item.get("status") in OPEN_INTERVENTION_STATUSES
+            item
+            for item in interventions
+            if item.get("status") in OPEN_INTERVENTION_STATUSES
         ]
-        overdue_interventions = [item for item in open_interventions if self._is_overdue(item)]
+        overdue_interventions = [
+            item for item in open_interventions if self._is_overdue(item)
+        ]
         schedule_exposures = self._count_schedule_exposures(schedule_slots, snapshot)
 
         counters = ManagerRiskCounters(
@@ -586,30 +618,48 @@ class EducationalRiskService:
         critical_doubts = [
             doubt
             for doubt in doubts
-            if (doubt.get("criticality") or Criticality.MEDIA.value) in HIGH_DOUBT_CRITICALITIES
+            if (doubt.get("criticality") or Criticality.MEDIA.value)
+            in HIGH_DOUBT_CRITICALITIES
         ]
         counters = ManagerRiskCounters(
             doctors_count=1,
             pending_doubts_count=len(
-                [doubt for doubt in doubts if doubt.get("status") == DoubtStatus.PENDING.value]
+                [
+                    doubt
+                    for doubt in doubts
+                    if doubt.get("status") == DoubtStatus.PENDING.value
+                ]
             ),
             critical_doubts_count=len(critical_doubts),
-            delayed_tracks_count=self._count_delayed_track_doctors({doctor_id}, snapshot),
+            delayed_tracks_count=self._count_delayed_track_doctors(
+                {doctor_id}, snapshot
+            ),
             low_test_score_count=len(
-                [attempt for attempt in attempts if float(attempt.get("score") or 0) < 70]
+                [
+                    attempt
+                    for attempt in attempts
+                    if float(attempt.get("score") or 0) < 70
+                ]
             ),
             inactive_doctors_count=self._count_inactive_doctors({doctor_id}, snapshot),
             open_interventions_count=len(
-                [item for item in interventions if item.get("status") in OPEN_INTERVENTION_STATUSES]
+                [
+                    item
+                    for item in interventions
+                    if item.get("status") in OPEN_INTERVENTION_STATUSES
+                ]
             ),
             overdue_interventions_count=len(
                 [
                     item
                     for item in interventions
-                    if item.get("status") in OPEN_INTERVENTION_STATUSES and self._is_overdue(item)
+                    if item.get("status") in OPEN_INTERVENTION_STATUSES
+                    and self._is_overdue(item)
                 ]
             ),
-            schedule_exposures_count=self._count_schedule_exposures(schedule_slots, snapshot),
+            schedule_exposures_count=self._count_schedule_exposures(
+                schedule_slots, snapshot
+            ),
         )
         factors = self._build_factors(counters, critical_doubts, interventions)
         score = sum(factor.score for factor in factors)
@@ -742,7 +792,8 @@ class EducationalRiskService:
             completed_lessons = {
                 attempt["lesson_id"]
                 for attempt in snapshot["attempts_by_doctor"].get(doctor_id, [])
-                if attempt.get("type") == "post" and float(attempt.get("score") or 0) >= 70
+                if attempt.get("type") == "post"
+                and float(attempt.get("score") or 0) >= 70
             }
             required_lessons = {lesson["id"] for lesson in snapshot["lessons"]}
             if required_lessons and not required_lessons.issubset(completed_lessons):
@@ -764,7 +815,9 @@ class EducationalRiskService:
             required_track_id = slot.get("required_track_id")
             if not required_track_id:
                 continue
-            doctor_attempts = snapshot["attempts_by_doctor"].get(slot.get("doctor_id"), [])
+            doctor_attempts = snapshot["attempts_by_doctor"].get(
+                slot.get("doctor_id"), []
+            )
             certified = any(
                 attempt.get("track_id") == required_track_id
                 and attempt.get("type") == "post"
@@ -989,14 +1042,18 @@ class EducationalRiskService:
     ) -> list[TrackDossierSummary]:
         items = []
         for track in snapshot["tracks"]:
-            delayed_count = self._delayed_count_for_track(doctor_ids, track["id"], snapshot)
+            delayed_count = self._delayed_count_for_track(
+                doctor_ids, track["id"], snapshot
+            )
             track_attempts = [
                 attempt
                 for attempt in snapshot["attempts_by_track"].get(track["id"], [])
                 if attempt.get("profile_id") in doctor_ids
             ]
             low_scores = [
-                attempt for attempt in track_attempts if float(attempt.get("score") or 0) < 70
+                attempt
+                for attempt in track_attempts
+                if float(attempt.get("score") or 0) < 70
             ]
             critical_doubts = [
                 doubt
@@ -1010,7 +1067,9 @@ class EducationalRiskService:
             items.append(
                 TrackDossierSummary(
                     track=ManagerReference(id=track["id"], name=track["title"]),
-                    completion_rate=self._completion_rate(doctor_ids, track["id"], snapshot),
+                    completion_rate=self._completion_rate(
+                        doctor_ids, track["id"], snapshot
+                    ),
                     delayed_count=delayed_count,
                     average_score=average_score(track_attempts, "post"),
                 )
@@ -1027,14 +1086,18 @@ class EducationalRiskService:
         items = []
         for track in snapshot["tracks"]:
             track_attempts = [
-                attempt for attempt in attempts if attempt.get("track_id") == track["id"]
+                attempt
+                for attempt in attempts
+                if attempt.get("track_id") == track["id"]
             ]
             if not track_attempts and not snapshot["lessons_by_track"].get(track["id"]):
                 continue
             items.append(
                 DoctorTrackDossierSummary(
                     track=ManagerReference(id=track["id"], name=track["title"]),
-                    completion_rate=self._completion_rate(doctor_ids, track["id"], snapshot),
+                    completion_rate=self._completion_rate(
+                        doctor_ids, track["id"], snapshot
+                    ),
                     pre_test_avg=average_score(track_attempts, "pre"),
                     post_test_avg=average_score(track_attempts, "post"),
                     delayed_lessons_count=self._delayed_lessons_count(
@@ -1067,7 +1130,9 @@ class EducationalRiskService:
             summaries.append(
                 DoubtDossierSummary(
                     id=doubt["id"],
-                    doctor=ManagerReference(id=doctor["id"], name=doctor.get("full_name") or ""),
+                    doctor=ManagerReference(
+                        id=doctor["id"], name=doctor.get("full_name") or ""
+                    ),
                     track=ManagerReference(id=track["id"], name=track["title"]),
                     status=doubt["status"],
                     criticality=doubt.get("criticality"),
@@ -1092,14 +1157,22 @@ class EducationalRiskService:
                     id=item["id"],
                     title=item["title"],
                     status=item["status"],
-                    team=(ManagerReference(id=team["id"], name=team["name"]) if team else None),
+                    team=(
+                        ManagerReference(id=team["id"], name=team["name"])
+                        if team
+                        else None
+                    ),
                     doctor=(
-                        ManagerReference(id=doctor["id"], name=doctor.get("full_name") or "")
+                        ManagerReference(
+                            id=doctor["id"], name=doctor.get("full_name") or ""
+                        )
                         if doctor
                         else None
                     ),
                     track=(
-                        ManagerReference(id=track["id"], name=track["title"]) if track else None
+                        ManagerReference(id=track["id"], name=track["title"])
+                        if track
+                        else None
                     ),
                     due_date=item.get("due_date"),
                     is_overdue=self._is_overdue(item),
@@ -1107,7 +1180,9 @@ class EducationalRiskService:
             )
         return summaries[:50]
 
-    def _build_schedule_signals(self, slots: list[dict], snapshot: dict) -> list[ScheduleSignal]:
+    def _build_schedule_signals(
+        self, slots: list[dict], snapshot: dict
+    ) -> list[ScheduleSignal]:
         by_track: dict[str, list[dict]] = defaultdict(list)
         for slot in slots:
             if slot.get("required_track_id"):
@@ -1128,7 +1203,9 @@ class EducationalRiskService:
             }
             signals.append(
                 ScheduleSignal(
-                    required_track=ManagerReference(id=track["id"], name=track["title"]),
+                    required_track=ManagerReference(
+                        id=track["id"], name=track["title"]
+                    ),
                     slots_count=len(track_slots),
                     exposed_doctors_count=len(exposed_doctors),
                     uncertified_doctors_count=len(uncertified),
@@ -1136,7 +1213,9 @@ class EducationalRiskService:
             )
         return signals
 
-    def _build_doctor_engagement(self, doctor_id: str, snapshot: dict) -> DoctorEngagementSummary:
+    def _build_doctor_engagement(
+        self, doctor_id: str, snapshot: dict
+    ) -> DoctorEngagementSummary:
         attempts = snapshot["attempts_by_doctor"].get(doctor_id, [])
         completed_lessons = {
             attempt["lesson_id"]
@@ -1171,7 +1250,9 @@ class EducationalRiskService:
         if not team_id:
             return attempts
         doctor_ids = snapshot["team_doctor_ids"].get(team_id, set())
-        return [attempt for attempt in attempts if attempt.get("profile_id") in doctor_ids]
+        return [
+            attempt for attempt in attempts if attempt.get("profile_id") in doctor_ids
+        ]
 
     def _doctor_ids_for_track(
         self,
@@ -1210,11 +1291,15 @@ class EducationalRiskService:
                 doctor = snapshot["doctors_by_id"].get(doctor_id)
                 if doctor:
                     risk_doctors.append(
-                        ManagerReference(id=doctor["id"], name=doctor.get("full_name") or "")
+                        ManagerReference(
+                            id=doctor["id"], name=doctor.get("full_name") or ""
+                        )
                     )
         return risk_doctors[:20]
 
-    def _risk_teams_for_track(self, track_id: str, snapshot: dict) -> list[ManagerReference]:
+    def _risk_teams_for_track(
+        self, track_id: str, snapshot: dict
+    ) -> list[ManagerReference]:
         teams = []
         for team in snapshot["teams"]:
             doctor_ids = snapshot["team_doctor_ids"].get(team["id"], set())
@@ -1225,7 +1310,9 @@ class EducationalRiskService:
                 teams.append(ManagerReference(id=team["id"], name=team["name"]))
         return teams
 
-    def _doctor_is_at_risk_for_track(self, doctor_id: str, track_id: str, snapshot: dict) -> bool:
+    def _doctor_is_at_risk_for_track(
+        self, doctor_id: str, track_id: str, snapshot: dict
+    ) -> bool:
         if self._delayed_lessons_count(doctor_id, track_id, snapshot) > 0:
             return True
         attempts = [
@@ -1236,12 +1323,15 @@ class EducationalRiskService:
         if any(float(attempt.get("score") or 0) < 70 for attempt in attempts):
             return True
         return any(
-            (doubt.get("criticality") or Criticality.MEDIA.value) in HIGH_DOUBT_CRITICALITIES
+            (doubt.get("criticality") or Criticality.MEDIA.value)
+            in HIGH_DOUBT_CRITICALITIES
             for doubt in snapshot["doubts_by_doctor"].get(doctor_id, [])
             if doubt.get("track_id") == track_id
         )
 
-    def _completion_rate(self, doctor_ids: list[str], track_id: str, snapshot: dict) -> float:
+    def _completion_rate(
+        self, doctor_ids: list[str], track_id: str, snapshot: dict
+    ) -> float:
         lessons = snapshot["lessons_by_track"].get(track_id, [])
         if not doctor_ids or not lessons:
             return 0.0
@@ -1273,7 +1363,9 @@ class EducationalRiskService:
             ]
         )
 
-    def _delayed_lessons_count(self, doctor_id: str, track_id: str, snapshot: dict) -> int:
+    def _delayed_lessons_count(
+        self, doctor_id: str, track_id: str, snapshot: dict
+    ) -> int:
         lessons = snapshot["lessons_by_track"].get(track_id, [])
         if not lessons:
             return 0
@@ -1286,7 +1378,9 @@ class EducationalRiskService:
         }
         return len([lesson for lesson in lessons if lesson["id"] not in completed])
 
-    def _doctor_certified_for_track(self, doctor_id: str, track_id: str, snapshot: dict) -> bool:
+    def _doctor_certified_for_track(
+        self, doctor_id: str, track_id: str, snapshot: dict
+    ) -> bool:
         return any(
             attempt.get("track_id") == track_id
             and attempt.get("type") == "post"
@@ -1300,7 +1394,9 @@ class EducationalRiskService:
         attempts: list[dict],
         snapshot: dict,
     ) -> list[WrongQuestionSummary]:
-        lesson_ids = {lesson["id"] for lesson in snapshot["lessons_by_track"].get(track_id, [])}
+        lesson_ids = {
+            lesson["id"] for lesson in snapshot["lessons_by_track"].get(track_id, [])
+        }
         questions = {
             question["id"]: question
             for question in snapshot["questions"]
@@ -1319,7 +1415,9 @@ class EducationalRiskService:
                 if int(selected_index) != int(question.get("correct_option_index")):
                     wrong_counts[str(question_id)] += 1
 
-        ranked = sorted(wrong_counts.items(), key=lambda item: item[1], reverse=True)[:5]
+        ranked = sorted(wrong_counts.items(), key=lambda item: item[1], reverse=True)[
+            :5
+        ]
         return [
             WrongQuestionSummary(
                 question_id=question_id,

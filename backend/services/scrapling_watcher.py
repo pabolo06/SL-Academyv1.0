@@ -181,7 +181,9 @@ class ScraplingWatcher:
             "errors": errors,
         }
 
-    async def _fetch_source(self, source_key: str, source: dict, search_term: str) -> list[dict]:
+    async def _fetch_source(
+        self, source_key: str, source: dict, search_term: str
+    ) -> list[dict]:
         """Fetch and parse results from a single source using Scrapling stealth mode."""
         try:
             from scrapling.fetchers import StealthyFetcher

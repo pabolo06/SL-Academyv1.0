@@ -19,6 +19,7 @@ logger = logging.getLogger(__name__)
 class CacheDependencyUnavailable(RuntimeError):
     """Raised when a required Redis cache operation cannot be completed."""
 
+
 # Lazy async client — initialized on first use inside an async context
 _redis_client: Optional[redis.Redis] = None
 _redis_disabled: bool = False  # set to True after a failed connection attempt
@@ -27,7 +28,9 @@ _redis_init_lock = asyncio.Lock()
 # Lazy sync client — initialized on first use.
 # No threading.Lock is used because this race is benign by design.
 _sync_redis_client: Optional[redis_sync.Redis] = None
-_sync_redis_disabled: bool = False  # set to True after a failed ping; NEVER resets automatically
+_sync_redis_disabled: bool = (
+    False  # set to True after a failed ping; NEVER resets automatically
+)
 
 
 async def _get_redis() -> Optional[redis.Redis]:
@@ -83,7 +86,9 @@ async def _get_redis() -> Optional[redis.Redis]:
                 "Redis unavailable; cache disabled.",
                 extra={"error_type": type(e).__name__},
             )
-            _redis_disabled = True  # persists across calls — read at the top of this function
+            _redis_disabled = (
+                True  # persists across calls — read at the top of this function
+            )
             return None
 
 
@@ -129,7 +134,9 @@ def cached(ttl: int = 300, prefix: str = ""):
                 return result
 
             except Exception as e:
-                logger.error("Cache operation failed.", extra={"error_type": type(e).__name__})
+                logger.error(
+                    "Cache operation failed.", extra={"error_type": type(e).__name__}
+                )
                 return await func(*args, **kwargs)
 
         return wrapper
@@ -164,7 +171,9 @@ async def invalidate_cache(pattern: str) -> None:
                 break
 
         if deleted_count:
-            logger.info(f"Invalidated {deleted_count} cache keys matching pattern: {pattern}")
+            logger.info(
+                f"Invalidated {deleted_count} cache keys matching pattern: {pattern}"
+            )
     except Exception as e:
         logger.error(
             "Cache invalidation failed.",

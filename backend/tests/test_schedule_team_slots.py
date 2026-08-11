@@ -78,8 +78,11 @@ client = TestClient(app, raise_server_exceptions=False)
 
 def _auth_patches(user: dict):
     return [
-        patch("middleware.auth.session_manager.get_session", return_value=user),
-        patch("utils.session.session_manager.get_session", return_value=user),
+        patch("middleware.auth.session_manager.get_session", return_value=None),
+        patch(
+            "middleware.auth.SessionValidationMiddleware._get_session_from_bearer",
+            return_value=user,
+        ),
     ]
 
 
@@ -463,7 +466,7 @@ class TestScheduleSlotClassification:
             )
 
         assert resp.status_code == 409
-        assert "swap" in resp.json()["detail"].lower()
+        assert "swap" in resp.json()["detail"]["message"].lower()
 
     def test_classify_slot_blocked_by_approved_swap_returns_409(self) -> None:
         """
@@ -524,7 +527,7 @@ class TestScheduleSlotCSRF:
             resp = client.post("/api/schedule/slots", json=VALID_SLOT_PAYLOAD)
 
         assert resp.status_code == 403
-        assert "origin" in resp.json()["detail"].lower()
+        assert "origin" in resp.json()["detail"]["message"].lower()
         db.table.assert_not_called()
 
     def test_post_slots_wrong_origin_returns_403(self) -> None:
@@ -556,7 +559,7 @@ class TestScheduleSlotCSRF:
             )
 
         assert resp.status_code == 403
-        assert "origin" in resp.json()["detail"].lower()
+        assert "origin" in resp.json()["detail"]["message"].lower()
 
     def test_classify_slot_wrong_origin_returns_403(self) -> None:
         """PATCH /api/schedule/slots/{id}/team with invalid Origin → 403."""
@@ -586,7 +589,7 @@ class TestScheduleSlotCSRF:
             )
 
         assert resp.status_code == 403
-        assert "origin" in resp.json()["detail"].lower()
+        assert "origin" in resp.json()["detail"]["message"].lower()
 
     def test_referer_header_accepted_instead_of_origin(self) -> None:
         """Referer from allowed origin is accepted even when Origin absent (≠ 403 from CSRF)."""
@@ -604,4 +607,7 @@ class TestScheduleSlotCSRF:
             )
 
         # Not 403 from CSRF check (may fail for other reasons like slot not found)
-        assert resp.status_code != 403 or "origin" not in resp.json().get("detail", "").lower()
+        assert (
+            resp.status_code != 403
+            or "origin" not in resp.json().get("detail", {}).get("message", "").lower()
+        )

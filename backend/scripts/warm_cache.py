@@ -32,7 +32,9 @@ async def warm_tracks_cache(db: Client, hospital_id: str):
             .execute()
         )
 
-        logger.info(f"Warmed tracks cache for hospital {hospital_id}: {len(response.data)} tracks")
+        logger.info(
+            f"Warmed tracks cache for hospital {hospital_id}: {len(response.data)} tracks"
+        )
         return response.data
     except Exception as e:
         logger.error(f"Error warming tracks cache: {str(e)}")
@@ -51,7 +53,9 @@ async def warm_lessons_cache(db: Client, track_id: str):
             .execute()
         )
 
-        logger.info(f"Warmed lessons cache for track {track_id}: {len(response.data)} lessons")
+        logger.info(
+            f"Warmed lessons cache for track {track_id}: {len(response.data)} lessons"
+        )
         return response.data
     except Exception as e:
         logger.error(f"Error warming lessons cache: {str(e)}")

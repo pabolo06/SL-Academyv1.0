@@ -23,7 +23,9 @@ INVALID_ANSWERS_MESSAGE = "Invalid test answers"
 router = APIRouter()
 
 
-@router.post("", response_model=TestAttemptResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "", response_model=TestAttemptResponse, status_code=status.HTTP_201_CREATED
+)
 def submit_test_attempt(
     request: Request,
     attempt: TestAttemptCreate,
@@ -53,7 +55,9 @@ def submit_test_attempt(
         )
 
         if not lesson_response.data:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lesson not found")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Lesson not found"
+            )
 
         # Get correct answers for the lesson
         correct_answers = scoring_service.get_correct_answers(
@@ -105,7 +109,8 @@ def submit_test_attempt(
 
         # Prepare answers dict for storage
         answers_dict = {
-            str(answer.question_id): answer.selected_option_index for answer in attempt.answers
+            str(answer.question_id): answer.selected_option_index
+            for answer in attempt.answers
         }
 
         # Store test attempt
@@ -198,7 +203,9 @@ def get_completed_lessons_in_track(
 
 @router.get("/lessons/{lesson_id}/attempts", response_model=List[TestAttemptResponse])
 def get_lesson_attempts(
-    lesson_id: UUID, current_user: dict = Depends(get_current_user), db: Client = Depends(get_db)
+    lesson_id: UUID,
+    current_user: dict = Depends(get_current_user),
+    db: Client = Depends(get_db),
 ):
     """
     Get user's test attempts for a lesson
@@ -229,7 +236,9 @@ def get_lesson_attempts(
                 except (ValueError, TypeError):
                     raw_answers = {}
             # Ensure values are ints (JSONB numbers sometimes come back as floats)
-            answers_dict: dict = {str(k): int(v) for k, v in raw_answers.items() if v is not None}
+            answers_dict: dict = {
+                str(k): int(v) for k, v in raw_answers.items() if v is not None
+            }
 
             attempt_type = attempt_data.get("type") or "pre"
 
@@ -242,7 +251,9 @@ def get_lesson_attempts(
                     score=float(attempt_data.get("score") or 0),
                     answers=answers_dict,
                     created_at=(
-                        attempt_data.get("created_at") or attempt_data.get("started_at") or ""
+                        attempt_data.get("created_at")
+                        or attempt_data.get("started_at")
+                        or ""
                     ),
                 )
             )

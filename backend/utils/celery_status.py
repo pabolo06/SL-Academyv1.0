@@ -125,7 +125,14 @@ def _public_status(status_value: str, metadata: Dict[str, str]) -> str:
 def _safe_error_message(error: Any) -> str:
     """Return a bounded error message without payloads, tokens, or provider details."""
     text = str(error or "Task failed")
-    blocked_markers = ("api_key", "token", "secret", "password", "payload", "Authorization")
+    blocked_markers = (
+        "api_key",
+        "token",
+        "secret",
+        "password",
+        "payload",
+        "Authorization",
+    )
     if any(marker.lower() in text.lower() for marker in blocked_markers):
         return "Task failed during processing."
     return text[:240]
@@ -168,8 +175,13 @@ def poll_task(
         # New manager AI tasks use durable metadata as the authorization
         # source. The Redis/local registry is only a compatibility index.
         operation_id = metadata.get("operation_id")
+        should_lookup_durable_operation = bool(
+            operation_id
+            or metadata.get("task_scope") == "manager_ai"
+            or (require_registered and not registered_owner)
+        )
         operation = None
-        if operation_id:
+        if should_lookup_durable_operation:
             from services.ai_task_operation_service import (
                 AITaskOperationError,
                 AITaskOperationService,
@@ -185,18 +197,21 @@ def poll_task(
                         "message": "AI task metadata unavailable",
                     },
                 ) from exc
-            if not operation:
+            if not operation and (
+                operation_id or metadata.get("task_scope") == "manager_ai"
+            ):
                 raise HTTPException(
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail="Task not found",
                 )
-            metadata = {
-                "task_scope": "manager_ai",
-                "status_contract": "canonical",
-                "hospital_id": str(operation.get("hospital_id")),
-                "operation_status": str(operation.get("status")),
-            }
-            registered_owner = str(operation.get("user_id"))
+            if operation:
+                metadata = {
+                    "task_scope": "manager_ai",
+                    "status_contract": "canonical",
+                    "hospital_id": str(operation.get("hospital_id")),
+                    "operation_status": str(operation.get("status")),
+                }
+                registered_owner = str(operation.get("user_id"))
 
         registered_hospital_id = metadata.get("hospital_id")
         same_hospital_manager_task = (
@@ -238,12 +253,10 @@ def poll_task(
             )
 
         public_status_value = result.status
-        if (
-            operation
-            and result.status == "PENDING"
-            and metadata.get("operation_status") in {"SUCCESS", "FAILURE", "REVOKED"}
-        ):
-            public_status_value = metadata["operation_status"]
+        if operation and result.status == "PENDING":
+            durable_status = metadata.get("operation_status")
+            if durable_status in {"STARTED", "SUCCESS", "FAILURE", "REVOKED"}:
+                public_status_value = durable_status
 
         response: Dict[str, Any] = {
             "task_id": task_id,

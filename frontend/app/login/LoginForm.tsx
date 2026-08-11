@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Mail, Lock, ArrowRight, Eye, EyeOff } from 'lucide-react';
 import { loginSchema } from './useAuthFlow';
 import { z } from 'zod';
+import type { LoginStatus } from '@/lib/auth';
 
 function FieldError({ msg }: { msg?: string }) {
   if (!msg) return null;
@@ -13,9 +14,11 @@ function FieldError({ msg }: { msg?: string }) {
 interface Props {
   loading: boolean;
   onSubmit: (data: z.infer<typeof loginSchema>) => Promise<void>;
+  status?: LoginStatus;
+  error?: string;
 }
 
-export function LoginForm({ loading, onSubmit }: Props) {
+export function LoginForm({ loading, onSubmit, status = loading ? 'submitting' : 'idle', error }: Props) {
   const [loginData, setLoginData] = useState({ email: '', password: '' });
   const [loginErrors, setLoginErrors] = useState<Record<string, string>>({});
   const [showPassword, setShowPassword] = useState(false);
@@ -36,7 +39,12 @@ export function LoginForm({ loading, onSubmit }: Props) {
   };
 
   return (
-    <form className="space-y-8" onSubmit={handleSubmit}>
+    <form className="space-y-8" onSubmit={handleSubmit} data-login-status={status}>
+      {error && (
+        <div role="alert" aria-live="polite" className="p-5 bg-[#C41E3A]/10 border-l-4 border-[#C41E3A]">
+          <p className="text-xs font-bold text-[#D6E3FF]">{error}</p>
+        </div>
+      )}
       <div className="space-y-3">
         <label className="text-[10px] font-black uppercase tracking-widest text-[#D6E3FF]/40 ml-1">
           Institucional Email

@@ -64,7 +64,10 @@ class TeamService:
             query = query.ilike("name", f"%{search_text}%")
 
         response = (
-            query.order("is_active", desc=True).order("name", desc=False).limit(100).execute()
+            query.order("is_active", desc=True)
+            .order("name", desc=False)
+            .limit(100)
+            .execute()
         )
         teams = response.data or []
         return self._enrich_teams(hospital_id=hospital_id, teams=teams)
@@ -116,7 +119,8 @@ class TeamService:
                     detail="Sector name already exists for this hospital",
                 )
             logger.exception(
-                "Failed to create hospital sector", extra={"error_type": type(exc).__name__}
+                "Failed to create hospital sector",
+                extra={"error_type": type(exc).__name__},
             )
             raise HTTPException(status_code=500, detail="Failed to create sector")
 
@@ -160,7 +164,9 @@ class TeamService:
     def get_team_detail_for_user(self, team_id: UUID, current_user: dict) -> dict:
         hospital_id = current_user["hospital_id"]
         team = self.get_team_or_404(team_id=team_id, hospital_id=hospital_id)
-        if current_user.get("role") == "doctor" and not self._doctor_has_active_team_assignment(
+        if current_user.get(
+            "role"
+        ) == "doctor" and not self._doctor_has_active_team_assignment(
             doctor_id=current_user["user_id"],
             hospital_id=hospital_id,
             team_id=str(team_id),
@@ -168,7 +174,9 @@ class TeamService:
             raise HTTPException(status_code=404, detail="Team not found")
         return self._enrich_teams(hospital_id=hospital_id, teams=[team])[0]
 
-    def create_team(self, hospital_id: str, actor_id: str, payload: HospitalTeamCreate) -> dict:
+    def create_team(
+        self, hospital_id: str, actor_id: str, payload: HospitalTeamCreate
+    ) -> dict:
         self._raise_if_duplicate_name(hospital_id=hospital_id, name=payload.name)
         sector_id = self._resolve_sector_id(
             hospital_id=hospital_id,
@@ -196,7 +204,10 @@ class TeamService:
                     status_code=status.HTTP_409_CONFLICT,
                     detail="Team name already exists for this hospital",
                 )
-            logger.error("Failed to create hospital team", extra={"error_type": type(exc).__name__})
+            logger.error(
+                "Failed to create hospital team",
+                extra={"error_type": type(exc).__name__},
+            )
             raise HTTPException(status_code=500, detail="Failed to create team")
 
         created = self._mutation_row(response, "Failed to create team")
@@ -246,7 +257,10 @@ class TeamService:
                     status_code=status.HTTP_409_CONFLICT,
                     detail="Team name already exists for this hospital",
                 )
-            logger.error("Failed to update hospital team", extra={"error_type": type(exc).__name__})
+            logger.error(
+                "Failed to update hospital team",
+                extra={"error_type": type(exc).__name__},
+            )
             raise HTTPException(status_code=500, detail="Failed to update team")
 
         updated = self._mutation_row(response, "Failed to update team")
@@ -262,7 +276,9 @@ class TeamService:
         team = self.get_team_or_404(team_id=team_id, hospital_id=hospital_id)
         if not team.get("is_active"):
             raise HTTPException(status_code=400, detail=INACTIVE_TEAM_OPERATION_MESSAGE)
-        self._get_active_doctor_or_404(doctor_id=payload.doctor_id, hospital_id=hospital_id)
+        self._get_active_doctor_or_404(
+            doctor_id=payload.doctor_id, hospital_id=hospital_id
+        )
 
         existing = self._get_active_assignment(
             doctor_id=payload.doctor_id,
@@ -375,7 +391,9 @@ class TeamService:
             team_id=str(team_id),
         )
         if not assignment:
-            raise HTTPException(status_code=404, detail="Active doctor team assignment not found")
+            raise HTTPException(
+                status_code=404, detail="Active doctor team assignment not found"
+            )
         return self.remove_assignment(
             team_id=team_id,
             assignment_id=UUID(str(assignment["id"])),
@@ -424,23 +442,30 @@ class TeamService:
                 for row in assignments
             }
         )
-        doctors = self._get_doctors_by_id(hospital_id=hospital_id, doctor_ids=doctor_ids)
+        doctors = self._get_doctors_by_id(
+            hospital_id=hospital_id, doctor_ids=doctor_ids
+        )
         today_slots = self._get_published_slots_by_team_for_date(
             hospital_id=hospital_id,
             team_ids=team_ids,
             slot_date=today.isoformat(),
         )
         slot_doctor_ids_by_team = {
-            team_id: {slot["doctor_id"] for slot in slots} for team_id, slots in today_slots.items()
+            team_id: {slot["doctor_id"] for slot in slots}
+            for team_id, slots in today_slots.items()
         }
         sectors = self._get_sector_names(
             hospital_id=hospital_id,
             sector_ids=[
-                str(team["sector_id"]) for team in teams if team.get("sector_id") is not None
+                str(team["sector_id"])
+                for team in teams
+                if team.get("sector_id") is not None
             ],
         )
         my_assignment_by_team = {
-            row["team_id"]: row for row in my_assignments if row["team_id"] in active_team_ids
+            row["team_id"]: row
+            for row in my_assignments
+            if row["team_id"] in active_team_ids
         }
 
         response_teams = []
@@ -538,7 +563,9 @@ class TeamService:
         sector_names = self._get_sector_names(
             hospital_id=hospital_id,
             sector_ids=[
-                str(team["sector_id"]) for team in teams if team.get("sector_id") is not None
+                str(team["sector_id"])
+                for team in teams
+                if team.get("sector_id") is not None
             ],
         )
 
@@ -599,7 +626,11 @@ class TeamService:
         new_sector_name: Optional[str],
     ) -> str:
         if sector_id:
-            return str(self._get_sector_or_404(sector_id=sector_id, hospital_id=hospital_id)["id"])
+            return str(
+                self._get_sector_or_404(sector_id=sector_id, hospital_id=hospital_id)[
+                    "id"
+                ]
+            )
         if not new_sector_name:
             raise HTTPException(status_code=422, detail="Sector is required")
 
@@ -633,7 +664,8 @@ class TeamService:
                 if existing_after_race:
                     return str(existing_after_race["id"])
             logger.error(
-                "Failed to create hospital sector", extra={"error_type": type(exc).__name__}
+                "Failed to create hospital sector",
+                extra={"error_type": type(exc).__name__},
             )
             raise HTTPException(status_code=500, detail="Failed to create sector")
 
@@ -687,7 +719,9 @@ class TeamService:
                     detail="Doctor team assignment not found",
                 ) from exc
             if "team_not_found" in error_text or "doctor_not_found" in error_text:
-                raise HTTPException(status_code=404, detail="Team or doctor not found") from exc
+                raise HTTPException(
+                    status_code=404, detail="Team or doctor not found"
+                ) from exc
             if "campaign_reconciliation_doctor_invalid" in error_text:
                 raise HTTPException(status_code=404, detail="Doctor not found") from exc
             if "campaign_reconciliation_batch_limit" in error_text:
@@ -715,7 +749,9 @@ class TeamService:
             )
         return assignment
 
-    def _find_active_sector_by_name(self, hospital_id: str, name: str) -> Optional[dict]:
+    def _find_active_sector_by_name(
+        self, hospital_id: str, name: str
+    ) -> Optional[dict]:
         response = (
             self.db.table("hospital_sectors")
             .select("id, hospital_id, name, is_active")
@@ -787,7 +823,9 @@ class TeamService:
         response = query.limit(1).execute()
         rows = response.data or []
         if not rows:
-            raise HTTPException(status_code=404, detail="Doctor team assignment not found")
+            raise HTTPException(
+                status_code=404, detail="Doctor team assignment not found"
+            )
         return rows[0]
 
     def _clear_primary_assignments(
@@ -833,9 +871,15 @@ class TeamService:
         team_ids = [row["id"] for row in teams]
         sectors = self._get_sector_names(
             hospital_id=hospital_id,
-            sector_ids=[str(row["sector_id"]) for row in teams if row.get("sector_id") is not None],
+            sector_ids=[
+                str(row["sector_id"])
+                for row in teams
+                if row.get("sector_id") is not None
+            ],
         )
-        members = self._get_active_members_by_team(hospital_id=hospital_id, team_ids=team_ids)
+        members = self._get_active_members_by_team(
+            hospital_id=hospital_id, team_ids=team_ids
+        )
 
         enriched = []
         for team in teams:
@@ -844,13 +888,17 @@ class TeamService:
                 {
                     **team,
                     "sector_name": sectors.get(str(team.get("sector_id"))),
-                    "active_doctors_count": len({member["doctor_id"] for member in team_members}),
+                    "active_doctors_count": len(
+                        {member["doctor_id"] for member in team_members}
+                    ),
                     "members": team_members,
                 }
             )
         return enriched
 
-    def _get_sector_names(self, hospital_id: str, sector_ids: list[str]) -> dict[str, str]:
+    def _get_sector_names(
+        self, hospital_id: str, sector_ids: list[str]
+    ) -> dict[str, str]:
         if not sector_ids:
             return {}
         response = (
@@ -953,7 +1001,9 @@ class TeamService:
             assignments_by_team.setdefault(row["team_id"], []).append(row)
         return assignments_by_team
 
-    def _get_doctors_by_id(self, hospital_id: str, doctor_ids: list[str]) -> dict[str, dict]:
+    def _get_doctors_by_id(
+        self, hospital_id: str, doctor_ids: list[str]
+    ) -> dict[str, dict]:
         if not doctor_ids:
             return {}
         response = (
@@ -1004,7 +1054,9 @@ class TeamService:
                 .execute()
             )
             rows = response.data or []
-            timezone_name = rows[0].get("timezone") or timezone_name if rows else timezone_name
+            timezone_name = (
+                rows[0].get("timezone") or timezone_name if rows else timezone_name
+            )
         except Exception as exc:
             logger.warning(
                 "Could not load hospital timezone; using fallback",
@@ -1038,7 +1090,9 @@ class TeamService:
         for row in response.data or []:
             counts.setdefault(row["team_id"], set()).add(row["doctor_id"])
 
-        doctor_ids = sorted({doctor_id for doctors in counts.values() for doctor_id in doctors})
+        doctor_ids = sorted(
+            {doctor_id for doctors in counts.values() for doctor_id in doctors}
+        )
         if not doctor_ids:
             return {}
 
@@ -1083,4 +1137,6 @@ class TeamService:
 
     def _is_unique_violation(self, exc: Exception) -> bool:
         error_text = str(exc).lower()
-        return "23505" in error_text or "duplicate" in error_text or "unique" in error_text
+        return (
+            "23505" in error_text or "duplicate" in error_text or "unique" in error_text
+        )

@@ -70,7 +70,9 @@ def test_scope_mutation_uses_atomic_rpc_and_idempotency_key() -> None:
     function_name, params = db.calls[0]
     assert function_name == "replace_mandatory_campaign_scope"
     assert params["p_idempotency_key"] == "scope-key"
-    assert params["p_doctor_overrides"] == [{"doctor_id": ACTOR_ID, "action": "exclude"}]
+    assert params["p_doctor_overrides"] == [
+        {"doctor_id": ACTOR_ID, "action": "exclude"}
+    ]
 
 
 def test_create_mutation_uses_atomic_rpc_and_audit_payload() -> None:
@@ -188,18 +190,19 @@ def test_mutation_migration_enforces_atomic_reservations_and_function_acl() -> N
     ).read_text(encoding="utf-8")
     normalized = " ".join(migration.split())
 
-    assert "ALTER TABLE public.idempotency_logs ALTER COLUMN response DROP NOT NULL" in normalized
+    assert (
+        "ALTER TABLE public.idempotency_logs ALTER COLUMN response DROP NOT NULL"
+        in normalized
+    )
     assert (
         "ON CONFLICT (idempotency_key, endpoint) DO NOTHING RETURNING id INTO v_reservation_id"
         in normalized
     )
     assert "campaign_idempotency_in_progress" in migration
     assert "audit_immutable_update_trigger" in migration
-    assert ".insert(" not in Path(
-        __file__
-    ).resolve().parents[1].joinpath("services", "mandatory_campaign_service.py").read_text(
-        encoding="utf-8"
-    )
+    assert ".insert(" not in Path(__file__).resolve().parents[1].joinpath(
+        "services", "mandatory_campaign_service.py"
+    ).read_text(encoding="utf-8")
 
     for function_name in (
         "claim_mandatory_campaign_mutation",
@@ -228,7 +231,9 @@ def test_activation_and_reconciliation_migration_is_temporal_and_atomic() -> Non
         in migration
     )
     assert "CREATE OR REPLACE FUNCTION public.activate_mandatory_campaign" in migration
-    assert "CREATE OR REPLACE FUNCTION public.mutate_doctor_team_assignment" in migration
+    assert (
+        "CREATE OR REPLACE FUNCTION public.mutate_doctor_team_assignment" in migration
+    )
     assert "campaign_activation_requires_scope" in migration
     assert "mandatory_campaign_assignment_created" in migration
     assert "mandatory_campaign_assignment_ended" in migration
@@ -236,13 +241,18 @@ def test_activation_and_reconciliation_migration_is_temporal_and_atomic() -> Non
     assert "ORDER BY c.activated_at, c.id" in normalized
     assert "mandatory_campaign_reconciliation_cursors" in migration
     assert "EXCLUDED.last_event_at, EXCLUDED.last_event_id" in normalized
-    assert "last_event_at, mandatory_campaign_reconciliation_cursors.last_event_id" in normalized
+    assert (
+        "last_event_at, mandatory_campaign_reconciliation_cursors.last_event_id"
+        in normalized
+    )
     assert "ORDER BY e.event_at DESC, e.event_id DESC" in normalized
     assert "doctor_team_assignments" in migration
     assert "CREATE TRIGGER" not in migration
 
 
-def test_override_and_due_date_migration_reconciles_active_scope_and_preserves_history() -> None:
+def test_override_and_due_date_migration_reconciles_active_scope_and_preserves_history() -> (
+    None
+):
     migration = (
         Path(__file__).resolve().parents[2]
         / "supabase"
@@ -251,7 +261,10 @@ def test_override_and_due_date_migration_reconciles_active_scope_and_preserves_h
     ).read_text(encoding="utf-8")
     normalized = " ".join(migration.split())
 
-    assert "CREATE OR REPLACE FUNCTION public.replace_mandatory_campaign_scope(" in migration
+    assert (
+        "CREATE OR REPLACE FUNCTION public.replace_mandatory_campaign_scope("
+        in migration
+    )
     assert "v_campaign.status NOT IN ('draft', 'active')" in normalized
     assert "reconcile_mandatory_campaign_scope_change" in migration
     assert "mandatory_campaign_doctor_is_eligible" in normalized

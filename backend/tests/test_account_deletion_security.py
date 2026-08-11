@@ -28,6 +28,7 @@ from services.account_deletion_service import (  # noqa: E402
 from utils.session import (  # noqa: E402
     SessionDependencyUnavailable,
     SessionManager,
+    SessionStorageUnavailable,
 )
 
 
@@ -210,11 +211,49 @@ async def test_account_deletion_stops_before_cleanup_when_global_revocation_fail
 
 
 @pytest.mark.asyncio
+async def test_account_deletion_stops_when_operation_is_not_claimed() -> None:
+    request = Request(
+        {
+            "type": "http",
+            "method": "DELETE",
+            "path": "/api/auth/me",
+            "headers": [(b"origin", b"http://localhost:3000")],
+            "client": ("127.0.0.1", 1234),
+        }
+    )
+    admin_db = MagicMock()
+
+    with (
+        patch("api.routes.auth.validate_mutation_source"),
+        patch("api.routes.auth.session_manager.revoke_user_sessions"),
+        patch(
+            "api.routes.auth.claim_account_deletion",
+            return_value={
+                "id": "operation-1",
+                "status": "failed",
+                "claimed": False,
+            },
+        ),
+    ):
+        with pytest.raises(HTTPException) as error:
+            await delete_user_account(
+                request=request,
+                response=Response(),
+                current_user={**MANAGER, "user_id": "user-1"},
+                admin_db=admin_db,
+                logger_service=MagicMock(),
+            )
+
+    assert error.value.status_code == 409
+    assert error.value.detail["code"] == "ACCOUNT_DELETION_IN_PROGRESS"
+    admin_db.table.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_role_change_does_not_write_profile_when_session_revocation_fails() -> None:
     profile_db = MagicMock()
     profile_query = (
-        profile_db.from_.return_value.select.return_value.eq.return_value.eq.return_value.is_
-        .return_value.maybe_single.return_value
+        profile_db.from_.return_value.select.return_value.eq.return_value.eq.return_value.is_.return_value.maybe_single.return_value
     )
     profile_query.execute.return_value = SimpleNamespace(
         data={
@@ -244,3 +283,116 @@ async def test_role_change_does_not_write_profile_when_session_revocation_fails(
 
     assert error.value.status_code == 503
     admin_db.from_.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_role_change_maps_session_storage_failure_before_profile_write() -> None:
+    profile_db = MagicMock()
+    profile_query = (
+        profile_db.from_.return_value.select.return_value.eq.return_value.eq.return_value.is_.return_value.maybe_single.return_value
+    )
+    profile_query.execute.return_value = SimpleNamespace(
+        data={
+            "id": "doctor-1",
+            "hospital_id": MANAGER["hospital_id"],
+            "full_name": "Doctor",
+            "role": "doctor",
+            "is_focal_point": False,
+        }
+    )
+    admin_db = MagicMock()
+
+    with (
+        patch("api.routes.admin.get_admin_db", return_value=admin_db),
+        patch(
+            "api.routes.admin.session_manager.revoke_user_sessions",
+            side_effect=SessionStorageUnavailable("storage unavailable"),
+        ),
+    ):
+        with pytest.raises(HTTPException) as error:
+            await admin.update_user(
+                user_id="doctor-1",
+                request=admin.UpdateUserRequest(role="manager"),
+                current_user=MANAGER,
+                db=profile_db,
+            )
+
+    assert error.value.status_code == 503
+    assert error.value.detail["code"] == "AUTH_SESSION_REVOCATION_UNAVAILABLE"
+    admin_db.from_.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_role_change_maps_unexpected_revocation_failure_before_profile_write() -> None:
+    profile_db = MagicMock()
+    profile_query = (
+        profile_db.from_.return_value.select.return_value.eq.return_value.eq.return_value.is_.return_value.maybe_single.return_value
+    )
+    profile_query.execute.return_value = SimpleNamespace(
+        data={
+            "id": "doctor-1",
+            "hospital_id": MANAGER["hospital_id"],
+            "full_name": "Doctor",
+            "role": "doctor",
+            "is_focal_point": False,
+        }
+    )
+    admin_db = MagicMock()
+
+    with (
+        patch("api.routes.admin.get_admin_db", return_value=admin_db),
+        patch(
+            "api.routes.admin.session_manager.revoke_user_sessions",
+            side_effect=RuntimeError("unexpected dependency failure"),
+        ),
+    ):
+        with pytest.raises(HTTPException) as error:
+            await admin.update_user(
+                user_id="doctor-1",
+                request=admin.UpdateUserRequest(role="manager"),
+                current_user=MANAGER,
+                db=profile_db,
+            )
+
+    assert error.value.status_code == 503
+    assert error.value.detail["code"] == "AUTH_SESSION_REVOCATION_UNAVAILABLE"
+    admin_db.from_.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_role_change_repeats_hospital_scope_on_profile_write() -> None:
+    profile_db = MagicMock()
+    profile_query = (
+        profile_db.from_.return_value.select.return_value.eq.return_value.eq.return_value.is_.return_value.maybe_single.return_value
+    )
+    profile_query.execute.return_value = SimpleNamespace(
+        data={
+            "id": "doctor-1",
+            "hospital_id": MANAGER["hospital_id"],
+            "full_name": "Doctor",
+            "role": "doctor",
+            "is_focal_point": False,
+        }
+    )
+    admin_db = MagicMock()
+    update_query = admin_db.from_.return_value.update.return_value
+    update_by_id = update_query.eq.return_value
+    update_by_hospital = update_by_id.eq.return_value
+    update_by_role = update_by_hospital.eq.return_value
+    update_by_role.execute.return_value = SimpleNamespace(data=[{"id": "doctor-1"}])
+
+    with (
+        patch("api.routes.admin.get_admin_db", return_value=admin_db),
+        patch("api.routes.admin.session_manager.revoke_user_sessions"),
+    ):
+        result = await admin.update_user(
+            user_id="doctor-1",
+            request=admin.UpdateUserRequest(role="manager"),
+            current_user=MANAGER,
+            db=profile_db,
+        )
+
+    assert result == {"status": "updated", "user_id": "doctor-1"}
+    update_query.eq.assert_called_once_with("id", "doctor-1")
+    update_by_id.eq.assert_called_once_with("hospital_id", MANAGER["hospital_id"])
+    update_by_hospital.eq.assert_called_once_with("role", "doctor")

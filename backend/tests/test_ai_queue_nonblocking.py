@@ -27,7 +27,11 @@ from api.routes.ai import (  # noqa: E402
     _require_idempotency_key,
     _run_with_timeout,
 )
-from services.ai_task_operation_service import AITaskOperationService  # noqa: E402
+from middleware.error_handler import _detail_parts  # noqa: E402
+from services.ai_task_operation_service import (  # noqa: E402
+    AITaskOperationNotFound,
+    AITaskOperationService,
+)
 from utils.celery_status import _public_status  # noqa: E402
 
 
@@ -42,8 +46,12 @@ class _FakeDb:
 
 
 def test_payload_hash_is_stable_for_object_key_order() -> None:
-    first = AITaskOperationService.payload_hash({"source_type": "cockpit", "factors": []})
-    second = AITaskOperationService.payload_hash({"factors": [], "source_type": "cockpit"})
+    first = AITaskOperationService.payload_hash(
+        {"source_type": "cockpit", "factors": []}
+    )
+    second = AITaskOperationService.payload_hash(
+        {"factors": [], "source_type": "cockpit"}
+    )
 
     assert first == second
 
@@ -122,6 +130,34 @@ def test_metadata_service_transition_is_explicitly_rpc_backed() -> None:
     assert db.calls[0][0] == "transition_ai_task_operation"
 
 
+def test_processing_retry_releases_operation_to_queue() -> None:
+    db = _FakeDb(
+        {
+            "operation_id": "operation-1",
+            "operation_status": "QUEUED",
+            "operation_task_id": "task-1",
+            "updated": True,
+        }
+    )
+
+    result = AITaskOperationService(db=db).requeue_processing("operation-1", "task-1")
+
+    assert result["operation_status"] == "QUEUED"
+    assert db.calls[0][1]["p_expected_status"] == "STARTED"
+    assert db.calls[0][1]["p_next_status"] == "QUEUED"
+
+
+def test_missing_processing_claim_is_a_permanent_tenant_mismatch() -> None:
+    db = _FakeDb(None)
+
+    with pytest.raises(AITaskOperationNotFound):
+        AITaskOperationService(db=db).claim_processing(
+            operation_id="operation-1",
+            task_id="task-1",
+            hospital_id="hospital-2",
+        )
+
+
 @pytest.mark.asyncio
 async def test_blocking_validation_adapter_does_not_block_another_coroutine() -> None:
     heartbeat = asyncio.Event()
@@ -142,24 +178,45 @@ def test_idempotency_key_is_required_and_bounded() -> None:
     with pytest.raises(HTTPException) as missing:
         _require_idempotency_key(None)
     assert missing.value.status_code == 400
-    assert missing.value.detail["code"] == "IDEMPOTENCY_KEY_REQUIRED"
+    assert missing.value.detail["code"] == "REQUEST_VALIDATION_ERROR"
 
     with pytest.raises(HTTPException) as oversized:
         _require_idempotency_key("x" * 256)
     assert oversized.value.status_code == 422
-    assert oversized.value.detail["code"] == "IDEMPOTENCY_KEY_TOO_LONG"
+    assert oversized.value.detail["code"] == "REQUEST_VALIDATION_ERROR"
 
 
 def test_validation_and_enqueue_timeout_codes_are_distinct() -> None:
     with pytest.raises(HTTPException) as validation:
-        asyncio.run(_run_with_timeout(lambda: time.sleep(0.05), 0.001, "ai_validation_timeout"))
+        asyncio.run(
+            _run_with_timeout(lambda: time.sleep(0.05), 0.001, "ai_validation_timeout")
+        )
     assert validation.value.status_code == 408
     assert validation.value.detail["code"] == "ai_validation_timeout"
 
     with pytest.raises(HTTPException) as enqueue:
-        asyncio.run(_run_with_timeout(lambda: time.sleep(0.05), 0.001, "ai_queue_timeout"))
+        asyncio.run(
+            _run_with_timeout(lambda: time.sleep(0.05), 0.001, "ai_queue_timeout")
+        )
     assert enqueue.value.status_code == 503
     assert enqueue.value.detail["code"] == "ai_queue_timeout"
+
+
+def test_error_handler_preserves_controlled_ai_timeout_codes() -> None:
+    assert _detail_parts(400, {"code": "IDEMPOTENCY_KEY_REQUIRED"})[0] == (
+        "REQUEST_VALIDATION_ERROR"
+    )
+    assert _detail_parts(422, {"code": "IDEMPOTENCY_KEY_TOO_LONG"})[0] == (
+        "REQUEST_VALIDATION_ERROR"
+    )
+    assert _detail_parts(503, {"code": "ai_queue_timeout"})[0] == "ai_queue_timeout"
+    assert _detail_parts(503, {"code": "ai_metadata_timeout"})[0] == "ai_queue_timeout"
+    assert (
+        _detail_parts(503, {"code": "ai_status_timeout"})[0] == "AI_QUEUE_UNAVAILABLE"
+    )
+    assert _detail_parts(408, {"code": "ai_validation_timeout"})[0] == (
+        "ai_validation_timeout"
+    )
 
 
 def test_reconciliation_reuses_the_fixed_task_id() -> None:

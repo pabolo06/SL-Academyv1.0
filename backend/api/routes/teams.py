@@ -44,7 +44,9 @@ async def get_my_team(current_user: dict = Depends(get_current_user)):
 async def get_my_team_summary(current_user: dict = Depends(get_current_user)):
     """Return private team, sector, role, and primary-association data."""
     if current_user.get("role") != "doctor":
-        raise HTTPException(status_code=403, detail="Only doctors can view their team summary")
+        raise HTTPException(
+            status_code=403, detail="Only doctors can view their team summary"
+        )
 
     service = TeamService()
     return service.get_my_team_summary(

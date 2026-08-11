@@ -19,8 +19,12 @@ class ScheduleSlotCreate(BaseModel):
     doctor_id: UUID = Field(..., description="Doctor UUID")
     team_id: UUID = Field(..., description="Operational team UUID")
     slot_date: date = Field(..., description="Date of the shift")
-    shift_type: ShiftType = Field(..., description="Shift: 'morning' | 'afternoon' | 'night'")
-    notes: Optional[str] = Field(None, max_length=1000, description="Optional notes for the shift")
+    shift_type: ShiftType = Field(
+        ..., description="Shift: 'morning' | 'afternoon' | 'night'"
+    )
+    notes: Optional[str] = Field(
+        None, max_length=1000, description="Optional notes for the shift"
+    )
 
     model_config = ConfigDict(extra="forbid")
 
@@ -31,8 +35,12 @@ class ScheduleSlotUpdate(BaseModel):
     doctor_id: UUID = Field(..., description="Doctor UUID")
     team_id: UUID = Field(..., description="Operational team UUID")
     slot_date: date = Field(..., description="Date of the shift")
-    shift_type: ShiftType = Field(..., description="Shift: 'morning' | 'afternoon' | 'night'")
-    notes: Optional[str] = Field(None, max_length=1000, description="Optional notes for the shift")
+    shift_type: ShiftType = Field(
+        ..., description="Shift: 'morning' | 'afternoon' | 'night'"
+    )
+    notes: Optional[str] = Field(
+        None, max_length=1000, description="Optional notes for the shift"
+    )
 
     model_config = ConfigDict(extra="forbid")
 
@@ -57,8 +65,12 @@ class ScheduleSlotResponse(BaseModel):
     sector_name: Optional[str] = None
     is_unclassified: bool = False
     slot_date: date = Field(..., description="Date of the shift")
-    shift_type: ShiftType = Field(..., description="Shift: 'morning' | 'afternoon' | 'night'")
-    notes: Optional[str] = Field(None, max_length=1000, description="Optional notes for the shift")
+    shift_type: ShiftType = Field(
+        ..., description="Shift: 'morning' | 'afternoon' | 'night'"
+    )
+    notes: Optional[str] = Field(
+        None, max_length=1000, description="Optional notes for the shift"
+    )
     doctor_email: str = Field(..., description="Doctor email from join")
     created_at: datetime
 

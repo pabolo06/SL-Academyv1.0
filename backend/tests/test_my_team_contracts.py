@@ -193,7 +193,9 @@ def _make_fake_db(
     if hospital_timezone is None:
         hospital_timezone = []
 
-    doctors = [{"hospital_id": HOSP_ID, "deleted_at": None, **doctor} for doctor in doctors]
+    doctors = [
+        {"hospital_id": HOSP_ID, "deleted_at": None, **doctor} for doctor in doctors
+    ]
     sectors = [
         {"hospital_id": HOSP_ID, "is_active": True, "deleted_at": None, **sector}
         for sector in sectors
@@ -241,8 +243,11 @@ client = TestClient(app, raise_server_exceptions=False)
 
 def _auth_patches(user: dict):
     return [
-        patch("middleware.auth.session_manager.get_session", return_value=user),
-        patch("utils.session.session_manager.get_session", return_value=user),
+        patch("middleware.auth.session_manager.get_session", return_value=None),
+        patch(
+            "middleware.auth.SessionValidationMiddleware._get_session_from_bearer",
+            return_value=user,
+        ),
     ]
 
 
@@ -580,9 +585,9 @@ class TestMyTeamContracts:
 
         patches = _auth_patches(MOCK_DOCTOR)
         with patches[0], patches[1]:
-            with patch("services.team_service.get_admin_db", return_value=fake_db), patch(
-                "services.team_service.datetime"
-            ) as datetime_mock:
+            with patch(
+                "services.team_service.get_admin_db", return_value=fake_db
+            ), patch("services.team_service.datetime") as datetime_mock:
                 utc_instant = datetime(2026, 7, 15, 1, 30, tzinfo=timezone.utc)
                 datetime_mock.now.side_effect = lambda tz=None: (
                     utc_instant.astimezone(tz) if tz else utc_instant

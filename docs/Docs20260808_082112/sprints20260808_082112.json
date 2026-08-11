@@ -1,0 +1,668 @@
+{
+  "project": {
+    "id": "e55721359230f597cc553775d4d662db",
+    "name": "reenvio-convite-pendente",
+    "description": "Implementar reemissao de convite para usuarios com status 'Convite pendente'. Somente gestores com papel manager podem gerar ou regerar o link. O gestor copia o link e envia por canal externo, sem envio de e-mail nesta entrega. Cada convite vale por 7 dias; gerar um novo invalida o anterior imediatamente; aplicar limite de 3 reenvios por usuario em uma janela de 24 horas. A acao deve aparecer exclusivamente para usuarios com convite pendente, sem historico, metricas ou data de ultimo envio neste escopo. Manter autenticacao, isolamento multi-tenant via hospital_id e RLS.",
+    "path": "C:\\Users\\pablo\\OneDrive\\Documentos\\Oslo",
+    "stack": [],
+    "config": {
+      "max_rounds_per_sprint": 4,
+      "use_playwright": false,
+      "evaluator_agent_id": "harness-evaluator",
+      "planner_agent_id": "harness-planner"
+    }
+  },
+  "sprints": [
+    {
+      "id": "sprint-001",
+      "index": 0,
+      "name": "Fundacao SQL de cotas e estados",
+      "description": "Criar a persistencia operacional, as politicas de seguranca e as operacoes atomicas necessarias para reservar, concluir, liberar e consultar reenvios.",
+      "coder_agent_id": "sql-pro",
+      "stack": [
+        "PostgreSQL",
+        "Supabase",
+        "RLS",
+        "SQL"
+      ],
+      "features": [
+        {
+          "id": "feat-001",
+          "name": "Tabela operacional de reenvios",
+          "description": "Criar a migration da tabela public.invite_resend_operations com o schema, foreign keys, estados, constraints e indexes definidos na SPEC.",
+          "acceptance_criteria": [
+            "A migration cria todos os campos obrigatorios, defaults, foreign keys para hospitals e profiles com ON DELETE CASCADE e CHECKs para os estados reserved, completed e released.",
+            "As constraints impedem timestamps incompativeis com cada estado; as transicoes validas reserved -> completed e reserved -> released sao verificadas atomicamente pelas RPCs, nao atribuidas somente ao schema.",
+            "Existem os indexes parciais de idempotencia, cota concluida, reservas ativas e leases expiradas, sem unicidade composta de hospital_id e invited_user_id."
+          ]
+        },
+        {
+          "id": "feat-002",
+          "name": "RPCs atomicas de reserva e transicao",
+          "description": "Disponibilizar RPCs privadas para validar tenant e perfil, contar a cota, reservar uma unidade e realizar as transicoes de estado.",
+          "acceptance_criteria": [
+            "A reserva bloqueia e relê ator e alvo, deriva o hospital das linhas, exige ator manager, alvo não excluido no mesmo hospital e activated_at nulo, sem aceitar hospital_id como autoridade do cliente.",
+            "A reserva aplica limite de 3 unidades por hospital_id e invited_user_id na janela semiaberta de 24 horas, contando completed por completed_at e reserved por reserved_at, e retorna a categoria e o Retry-After calculado pelo relogio do banco.",
+            "As RPCs de complete, release, consulta e recuperacao de lease sao atomicas e idempotentes; testes de contrato rejeitam transicoes entre estados terminais ou cruzadas sem alterar timestamps, e uma reserva com auth_call_started_at preenchido nunca pode ser liberada."
+          ]
+        },
+        {
+          "id": "feat-003",
+          "name": "RLS e privilegios da tabela",
+          "description": "Proteger a nova tabela e suas RPCs contra acesso direto por anon e authenticated, mantendo o acesso privilegiado somente no backend.",
+          "acceptance_criteria": [
+            "RLS fica habilitado em invite_resend_operations e SELECT, INSERT, UPDATE e DELETE diretos sao negados para anon e authenticated.",
+            "EXECUTE das RPCs novas e revogado de PUBLIC, anon e authenticated e concedido somente a service_role.",
+            "As funcoes privilegiadas usam search_path controlado e objetos qualificados, sem ampliar ou alterar as politicas existentes de profiles, hospitals, idempotency_logs ou auditoria."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "supabase/migrations/054_profiles_activated_at.sql",
+          "supabase/migrations/026_revoke_public_execute.sql",
+          "supabase/migrations/031_immutable_audit_logs.sql",
+          "supabase/migrations/033_idempotency_logs.sql",
+          "supabase/migrations/057_ai_task_operations.sql",
+          "supabase/seed.sql"
+        ],
+          "key_interfaces": [
+            "public.profiles",
+            "public.hospitals",
+            "public.invite_resend_operations",
+            "profiles.activated_at",
+            "profiles.deleted_at",
+            "reserve_invite_resend_operation(actor_id, invited_user_id, idempotency_key) -> operation_id, status, quota_category, retry_after_seconds",
+            "complete_invite_resend_operation(operation_id, response) -> completed",
+            "release_invite_resend_operation(operation_id) -> released",
+            "get_invite_resend_status(actor_id, invited_user_id, idempotency_key) -> released|processing|completed|ambiguous",
+            "recover_expired_invite_resend_leases() -> released/completed transition counts"
+          ],
+          "architecture_notes": "Use uma migration versionada posterior a 057. A tabela e operacional, nao historico de produto. Nenhuma tabela existente recebe coluna nova. As RPCs devem usar exatamente os nomes e contratos listados em key_interfaces: reserva deriva actor/hospital/alvo e retorna estado/categoria/Retry-After; complete e release recebem operation_id e sao no-op idempotentes no estado terminal; consulta retorna somente estado persistido; recuperacao de lease nao chama Auth."
+      },
+      "dependencies": [],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-002",
+      "index": 1,
+      "name": "Contratos backend e controles transversais",
+      "description": "Preparar configuracoes, contratos de erro, idempotencia, limite Redis e auditoria para que a rota possa executar sem efeitos parciais.",
+      "coder_agent_id": "backend-developer",
+      "stack": [
+        "Python 3.11",
+        "FastAPI",
+        "Pydantic v2",
+        "Redis",
+        "Supabase"
+      ],
+      "features": [
+        {
+          "id": "feat-004",
+          "name": "Configuracoes e verificacao de validade",
+          "description": "Alinhar settings, arquivos de ambiente, configuracao Supabase e verificacao de auth.email.otp_expiry.",
+          "acceptance_criteria": [
+            "backend/core/config.py e os arquivos .env.example mantêm as configuracoes de Redis, cota 3, janela 86400, limite 30/h, retencao de 72 horas e URLs sem versionar secrets.",
+            "supabase/config.toml define auth.email.otp_expiry como 604800; o script backend/scripts/verify_supabase_auth_config.py consulta o projeto remoto e e executado no .github/workflows/ci.yml pelos jobs deploy-staging e deploy-production antes de qualquer etapa de deploy.",
+            "O pipeline compara o valor remoto com 604800 e falha o job/deploy em qualquer divergencia; em sucesso ou falha preserva artifacts/supabase-auth-config-verification.json com valor esperado, valor encontrado, resultado e timestamp, sem incluir secrets."
+          ]
+        },
+        {
+          "id": "feat-005",
+          "name": "Idempotencia por namespace canonico",
+          "description": "Estender a infraestrutura existente para reivindicar, reutilizar e finalizar operacoes de reenvio por Idempotency-Key.",
+          "acceptance_criteria": [
+            "O namespace inclui POST, path, hospital_id, actor_id e invited_user_id; a mesma chave em outro namespace nunca reutiliza resposta.",
+            "Operacoes em processamento retornam idempotency_in_progress, operacoes concluidas reutilizam a resposta original e operacoes ambiguous permanecem terminais.",
+            "A retencao da resposta e de ate 72 horas, o link pode ser lido somente pelo fluxo privilegiado e nenhum token, URL interna, email ou chave e duplicado em invite_resend_operations."
+          ]
+        },
+        {
+          "id": "feat-006",
+          "name": "Limite transversal por gestor",
+          "description": "Implementar o limite Redis separado da cota por convidado para 30 chamadas efetivas por hora por hospital e gestor.",
+          "acceptance_criteria": [
+            "A chave Redis identifica exclusivamente o par hospital_id e manager_id e cada chamada efetiva a generate_link consome uma unidade, inclusive quando termina ambigua.",
+            "Cada operacao Redis respeita timeout de 2 segundos; indisponibilidade falha fechado com erro mapeavel para 503 e nao cria reserva nem chama Auth.",
+            "Retries idempotentes nao consomem nova unidade e uma unidade consumida nunca e devolvida por falha posterior."
+          ]
+        },
+        {
+          "id": "feat-007",
+          "name": "Contratos de erro e auditoria",
+          "description": "Ampliar o tratamento centralizado para os codigos da feature e criar o adaptador de auditoria sem dados sensiveis.",
+          "acceptance_criteria": [
+            "O error_handler aceita os codigos invalid_request, not_found, user_already_active, resend_in_progress, resend_reconciliation_required, idempotency_in_progress, quota_exceeded, resend_rate_limit_exceeded e dependency_unavailable.",
+            "Retry-After e emitido como header quando aplicavel e nao e calculado a partir de contador enviado ao frontend.",
+            "Os eventos de sucesso e negacao usam as categorias previstas e nunca armazenam email, token, link, resposta bruta, Idempotency-Key ou secret; falha de auditoria nao altera a resposta ou a transicao."
+          ]
+        }
+      ],
+      "hints": {
+          "existing_files": [
+          "supabase/migrations/058_invite_resend_operations.sql",
+          "backend/core/config.py",
+          "backend/core/cache.py",
+          "backend/services/idempotency_service.py",
+          "backend/utils/rate_limiter.py",
+          "backend/services/audit_logger.py",
+          "backend/middleware/error_handler.py",
+          "backend/.env.example",
+          "backend/.env.staging.example",
+          "backend/.env.production.example",
+            "railway.json",
+            ".github/workflows/ci.yml",
+            "supabase/config.toml",
+            "backend/scripts/verify_supabase_auth_config.py"
+          ],
+        "key_interfaces": [
+          "idempotency_service",
+          "claim_idempotency_log",
+          "ApiError.detail.code",
+          "CacheDependencyUnavailable",
+            "audit_logger.log",
+            "settings",
+            "verify_supabase_auth_config.py",
+            ".github/workflows/ci.yml deploy-staging/deploy-production",
+            "artifacts/supabase-auth-config-verification.json"
+          ],
+          "architecture_notes": "Reutilizar a infraestrutura existente. O limite Redis e separado da cota SQL por convidado. O backend deve falhar fechado quando Redis estiver indisponivel. Usar Pydantic v2 e preservar o formato centralizado de erros. O gate de otp_expiry pertence ao CI/CD existente: a verificacao remota ocorre antes dos passos de deploy de staging e producao, o artifact e publicado com if: always e nenhum valor secreto pode aparecer no output."
+      },
+      "dependencies": [
+        "sprint-001"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 4
+    },
+    {
+      "id": "sprint-003",
+      "index": 2,
+      "name": "Endpoint de reenvio e emissao Auth",
+      "description": "Implementar o fluxo principal de reenvio, incluindo autorizacao, idempotencia, limite Redis, reserva SQL, Supabase Auth, sanitizacao e resposta HTTP.",
+      "coder_agent_id": "backend-developer",
+      "stack": [
+        "FastAPI",
+        "Python 3.11",
+        "Supabase Auth",
+        "Pydantic v2",
+        "httpx"
+      ],
+      "features": [
+        {
+          "id": "feat-008",
+          "name": "Servico de orquestracao do reenvio",
+          "description": "Criar backend/services/invite_resend_service.py para coordenar a operacao completa e seus estados terminais.",
+          "acceptance_criteria": [
+            "O servico usa o user_id validado para resolver o email autoritativo no Supabase Auth e chama generate_link no maximo uma vez com type recovery e redirect para /auth/accept-invite; a comunicacao Auth usa connect=3s, write=5s, read=10s e timeout total de 15s, sem retry automatico.",
+            "O link retornado passa por _sanitize_supabase_invite_link e a resposta contem somente dominio frontend, path permitido, token e type.",
+            "Sucesso finaliza a reserva como completed e persiste a resposta idempotente; falha antes de auth_call_started_at libera a reserva, enquanto falha depois disso finaliza como completed/ambiguous sem retry automatico."
+          ]
+        },
+        {
+          "id": "feat-009",
+          "name": "POST de reenvio protegido",
+          "description": "Adicionar POST /api/admin/users/{user_id}/resend-invite integrado ao middleware existente.",
+          "acceptance_criteria": [
+            "A rota exige sessao valida, CSRF, origem valida, Idempotency-Key de ate 255 caracteres, UUID no path e body vazio, derivando actor_id e hospital_id da sessao autoritativa.",
+            "Manager e o unico papel autorizado; doctor, admin, papel invalido, alvo excluido, alvo cross-tenant ou inexistente recebem os codigos previstos sem revelar a existencia do alvo.",
+            "A rota retorna 200 com user_id, email, status resent e invite_link sanitizado, Cache-Control no-store, private e nenhum token em headers, redirects, logs ou telemetria."
+          ]
+        },
+        {
+          "id": "feat-010",
+          "name": "Mapeamento de concorrencia e dependencias",
+          "description": "Implementar o mapeamento dos resultados das RPCs, Redis e Supabase Auth para as respostas HTTP da SPEC.",
+          "acceptance_criteria": [
+            "Perfil ativo retorna 409 user_already_active sem reservar cota ou chamar Auth; reserva concorrente retorna 409 resend_in_progress; idempotencia em processamento retorna 409 idempotency_in_progress.",
+            "Cota do convidado retorna 429 quota_exceeded com Retry-After calculado pelo banco; limite do gestor retorna 429 resend_rate_limit_exceeded com Retry-After do Redis.",
+            "Falhas de consulta ou emissao do Auth retornam 404, 400 ou 503 conforme a causa e nunca expõem resposta bruta, URL interna, email completo ou secret; cada RPC de reserva, complete, release, consulta e recuperacao de lease tem timeout maximo de 5 segundos, converte timeout em 503/dependency_unavailable e nao faz retry nem efeitos parciais."
+          ]
+        },
+        {
+          "id": "feat-011",
+          "name": "Compatibilidade com listagem e convite inicial",
+          "description": "Preservar os endpoints administrativos existentes e garantir que somente a nova rota registre operações de reenvio.",
+          "acceptance_criteria": [
+            "GET /api/admin/users continua derivando activation_status exclusivamente de activated_at, filtrando deleted_at e restringindo o hospital da sessao.",
+            "POST /api/admin/users/invite mantém seu contrato, usa o helper de sanitizacao, nao cria invite_resend_operations e nao consome a cota de reenvio.",
+            "Nenhuma alteracao adiciona hospital_id controlado pelo cliente aos payloads ou amplia autorizacao para o papel admin."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/api/routes/admin.py",
+          "backend/services/admin_supabase.py",
+          "backend/middleware/auth.py",
+          "backend/utils/csrf.py",
+          "backend/services/idempotency_service.py",
+          "backend/core/cache.py",
+          "backend/core/database.py",
+          "backend/middleware/error_handler.py",
+          "supabase/migrations/058_invite_resend_operations.sql"
+        ],
+        "key_interfaces": [
+          "_get_invite_base_url",
+          "_sanitize_supabase_invite_link",
+          "get_admin_supabase",
+          "require_role",
+          "get_admin_db",
+            "invite_resend_service",
+            "claim_idempotency_log",
+            "reserve_invite_resend_operation",
+            "complete_invite_resend_operation",
+            "release_invite_resend_operation",
+            "get_invite_resend_status",
+            "recover_expired_invite_resend_leases",
+            "RPC timeout 5s e Auth timeout connect=3s/write=5s/read=10s/total=15s"
+        ],
+          "architecture_notes": "A rota deve ser adicionada ao router administrativo existente. Use o cookie sl_academy_session e a autorizacao autoritativa ja existente. Nao criar fluxo de autenticacao paralelo, nao enviar email e nao aceitar hospital_id do cliente. Chamar as RPCs pelos nomes e contratos definidos em S1; o timeout de cada RPC e 5s e o cliente Auth usa connect=3s, write=5s, read=10s, total=15s, sem retry automatico."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 4
+    },
+    {
+      "id": "sprint-004",
+      "index": 3,
+      "name": "Reconciliacao, status e limpeza operacional",
+      "description": "Completar o ciclo de vida de emissoes incertas, disponibilizar consulta manual segura e implementar recuperacao de leases e retencao operacional.",
+      "coder_agent_id": "backend-developer",
+      "stack": [
+        "FastAPI",
+        "Python 3.11",
+        "Supabase",
+        "Celery",
+        "APScheduler"
+      ],
+      "features": [
+        {
+          "id": "feat-012",
+          "name": "Consulta de status da emissao",
+          "description": "Adicionar GET /api/admin/users/{user_id}/resend-invite/status para consultar e reconciliar somente estados ja persistidos.",
+          "acceptance_criteria": [
+            "A rota exige sessao, papel manager, tenant autoritativo, UUID valido e Idempotency-Key do namespace da tentativa original.",
+            "A resposta retorna somente released, processing, completed ou ambiguous; completed so inclui invite_link sanitizado persistido e ambiguous sempre retorna invite_link nulo quando nao houver link persistido.",
+            "A consulta nunca cria reserva nem chama generate_link; processing e ambiguous bloqueiam novas chaves e released so pode ser retornado com prova de auth_call_started_at nulo."
+          ]
+        },
+        {
+          "id": "feat-013",
+          "name": "Reconciliação de emissões ambiguas",
+          "description": "Persistir e preservar os estados ambiguous e completed quando a chamada Auth puder ter iniciado, incluindo quedas, timeouts e respostas incompletas.",
+          "acceptance_criteria": [
+            "Timeout, erro de transporte, ausencia de campos ou falha de sanitizacao apos auth_call_started_at marcam a operacao como completed e a idempotencia como ambiguous.",
+            "Nenhuma rotina, consulta ou nova chave libera ou reemite uma operacao ambiguous sem prova segura de que a chamada Auth nao iniciou.",
+            "Lease expirada com auth_call_started_at preenchido vira completed/ambiguous; somente lease expirada sem inicio de chamada pode virar released."
+          ]
+        },
+        {
+          "id": "feat-014",
+          "name": "Limpeza de leases e retencao",
+          "description": "Hospedar no scheduler existente a rotina operacional de recuperacao e limpeza de registros antigos.",
+          "acceptance_criteria": [
+            "A rotina libera somente reservas reserved com lease expirada e auth_call_started_at nulo; leases vigentes nunca sao removidas.",
+            "Registros completed e released e respostas de idempotencia sao retidos por exatamente 72 horas, correspondentes a 24 horas de retencao mais margem operacional fixa de 48 horas; depois disso sao removidos sem remover reservas ativas.",
+            "A rotina e idempotente, nao chama Supabase Auth e registra somente metricas ou logs tecnicos sem token, link, email ou secret."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/services/invite_resend_service.py",
+          "backend/api/routes/admin.py",
+          "backend/services/idempotency_service.py",
+          "backend/core/celery_app.py",
+          "backend/tasks/__init__.py",
+          "backend/tasks/watcher_tasks.py",
+          "supabase/migrations/058_invite_resend_operations.sql",
+          "backend/middleware/error_handler.py"
+        ],
+        "key_interfaces": [
+          "GET /api/admin/users/{user_id}/resend-invite/status",
+          "invite_resend_service",
+          "complete_invite_resend_operation",
+          "release_invite_resend_operation",
+          "get_invite_resend_status",
+          "recover_expired_invite_resend_leases",
+          "idempotency_service"
+        ],
+        "architecture_notes": "A consulta de status e somente leitura e reconciliacao de estado persistido. Nao fazer polling no backend, nao gerar novo link automaticamente e nunca converter uma emissao potencial em released sem prova pre-Auth."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-005",
+      "index": 4,
+      "name": "Contratos de API no frontend",
+      "description": "Adicionar os tipos e adaptadores frontend para reenvio, consulta de status, idempotencia, timeout e Retry-After sem alterar o fluxo existente de aceite.",
+      "coder_agent_id": "nextjs-developer",
+      "stack": [
+        "Next.js 14",
+        "TypeScript",
+        "React 18",
+        "SWR"
+      ],
+      "features": [
+        {
+          "id": "feat-015",
+          "name": "Tipos e adaptadores de reenvio",
+          "description": "Definir os contratos snake_case de transporte e os view models camelCase necessarios para as respostas de reenvio e status.",
+          "acceptance_criteria": [
+            "Os tipos representam AdminUser, ActivationStatus, ResendInviteResponse, ResendInviteViewModel, ResendInviteStatusResponse e ResendInviteStatusViewModel conforme a SPEC.",
+            "user_id e invite_link sao mapeados explicitamente para userId e inviteLink sem truncar ou alterar o valor do link.",
+            "Valores de activation_status ausentes ou desconhecidos nao habilitam a acao de reenvio no consumidor."
+          ]
+        },
+        {
+          "id": "feat-016",
+          "name": "Metodos userApi",
+          "description": "Adicionar userApi.resendInvite e userApi.getResendInviteStatus reutilizando fetchApi, cookies, CSRF e headers existentes.",
+          "acceptance_criteria": [
+            "resendInvite envia POST para o path correto, body {}, somente userId no path e uma Idempotency-Key gerada e reutilizavel na mesma tentativa.",
+            "getResendInviteStatus envia GET para o path correto usando exatamente a chave preservada, sem gerar nova chave e sem iniciar nova emissao.",
+            "Os metodos mantêm os contratos de getAll e invite e nao enviam hospital_id como body, query ou header de autoridade."
+          ]
+        },
+        {
+          "id": "feat-017",
+          "name": "Timeout e leitura de Retry-After",
+          "description": "Ajustar fetchApi e ApiError para o timeout de 20 segundos e para os codigos e headers da feature.",
+          "acceptance_criteria": [
+            "A rota de reenvio usa timeout de cliente de 20 segundos e uma expiracao nao dispara retry automatico nem gera nova Idempotency-Key; esse timeout nao altera os limites internos de RPC de 5 segundos nem de Auth connect=3s/write=5s/read=10s/total=15s.",
+            "ApiError.code e lido de detail.code e retryAfterSeconds somente de Retry-After inteiro positivo.",
+            "URL completa, token e corpo bruto contendo invite_link nao sao registrados em logs ou mensagens de erro; respostas com link preservam Cache-Control no-store, private."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "frontend/lib/api/hospital.ts",
+          "frontend/lib/api/client.ts",
+          "frontend/lib/api/index.ts",
+          "frontend/types/index.ts",
+          "frontend/__tests__/lib/api.test.ts",
+          "frontend/__tests__/lib/frontend-session-contracts-final.test.ts",
+          "backend/api/routes/admin.py",
+          "backend/middleware/error_handler.py"
+        ],
+        "key_interfaces": [
+          "fetchApi",
+          "ApiError",
+          "userApi.getAll",
+          "userApi.invite",
+          "userApi.resendInvite",
+          "userApi.getResendInviteStatus",
+          "AdminUser",
+          "ResendInviteResponse",
+          "ResendInviteStatusResponse"
+        ],
+        "architecture_notes": "Preservar o cliente HTTP e os adaptadores atuais. O transporte permanece snake_case; a conversao para camelCase fica explicita no adaptador. A mesma chave representa a mesma tentativa e nunca deve ser substituida automaticamente."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003",
+        "sprint-004"
+      ],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    },
+    {
+      "id": "sprint-006",
+      "index": 5,
+      "name": "Interface de reenvio na tabela de usuarios",
+      "description": "Integrar a acao de reenvio, modal de link, estados de erro, resolucao manual, cooldowns e acessibilidade na pagina existente de gestao de usuarios.",
+      "coder_agent_id": "frontend-developer",
+      "stack": [
+        "Next.js 14",
+        "React 18",
+        "TypeScript",
+        "Tailwind CSS",
+        "lucide-react"
+      ],
+      "features": [
+        {
+          "id": "feat-018",
+          "name": "Acao por linha e estados de loading",
+          "description": "Adicionar a acao icon-only de reenvio somente nas linhas pendentes e controlar loading por user.id.",
+          "acceptance_criteria": [
+            "RefreshCw aparece somente quando activation_status === pending; perfis active, excluidos, nulos ou desconhecidos nao exibem a acao.",
+            "O clique envia user.id, desabilita somente a linha afetada, mostra Reenviando convite... e impede segundo clique enquanto a chamada estiver ativa.",
+            "Em 200, o loading termina e o modal compartilhado abre com o email da linha e o invite_link integral retornado."
+          ]
+        },
+        {
+          "id": "feat-019",
+          "name": "Modal de link e copia manual",
+          "description": "Extrair ou reutilizar InviteLinkModal para sucesso de convite inicial e reenvio, com copia integral e validade de 7 dias.",
+          "acceptance_criteria": [
+            "O modal exibe Convite reenviado, Este link vale por 7 dias., Copiar link e Fechar, preservando o fluxo existente de convite inicial.",
+            "O campo readonly mostra o valor completo sem truncate; em viewport de ate 640px o link quebra ou rola somente dentro do campo e o botao de copia permanece alcancavel.",
+            "Clipboard API e fallback document.execCommand funcionam, exibem Link copiado ou exatamente Nao foi possivel copiar o link. Selecione e copie o valor manualmente. e nao persistem o link em URL, store global, telemetria ou logs."
+          ]
+        },
+        {
+          "id": "feat-020",
+          "name": "Erros, conflitos e consulta manual",
+          "description": "Implementar os estados de 409, 429, 503 e o controle SearchCheck para consultar uma emissao pendente.",
+          "acceptance_criteria": [
+            "user_already_active recarrega getAll e remove a acao quando o usuario aparece ativo; idempotency_in_progress e resend_in_progress retornam estado de operacao em andamento, preservam a mesma chave, mantem a linha bloqueada e exibem Consultar resultado; resend_reconciliation_required informa emissao potencial, bloqueia toda nova chave e tambem oferece somente consulta manual.",
+            "Timeout ou 503 preserva a mesma chave, cria a acao Consultar resultado e nao faz polling, retry automatico ou nova chamada Auth.",
+            "A consulta manual abre o modal somente para completed com link, libera nova chave somente para released e mantem a linha bloqueada para processing ou ambiguous."
+          ]
+        },
+        {
+          "id": "feat-021",
+          "name": "Cooldowns persistidos por usuario",
+          "description": "Persistir deadlines temporarios em sessionStorage para cota do convidado e limite transversal do gestor.",
+          "acceptance_criteria": [
+            "quota_exceeded desabilita somente o user.id afetado, mostra o tempo derivado de retryAfterSeconds e reabilita automaticamente ao expirar.",
+            "resend_rate_limit_exceeded desabilita somente a linha que originou a chamada e nao altera a cota visual de outros usuarios.",
+            "Retry-After ausente, nao inteiro ou menor que 1 nao cria cooldown; deadlines validos sao versionados por hospital_id autoritativo e user_id, sem email."
+          ]
+        }
+      ],
+      "hints": {
+          "existing_files": [
+          "frontend/components/Users/UsersTable.tsx",
+          "frontend/components/Users/UserCard.tsx",
+          "frontend/lib/api/hospital.ts",
+          "frontend/lib/api/client.ts",
+          "frontend/app/manager/users/page.tsx",
+          "frontend/app/auth/accept-invite/page.tsx",
+          "frontend/types/index.ts",
+            "frontend/__tests__/components/admin-workflows.test.tsx",
+            "frontend/lib/contexts/AuthContext.tsx",
+            "frontend/lib/hooks/useAuth.ts",
+            "backend/middleware/auth.py"
+        ],
+        "key_interfaces": [
+          "UsersTable",
+          "InviteModal",
+          "userApi.getAll",
+          "userApi.resendInvite",
+          "userApi.getResendInviteStatus",
+          "ApiError",
+          "RefreshCw",
+            "SearchCheck",
+            "AuthContext hospital_id autoritativo somente para chave de sessionStorage",
+            "backend/middleware/auth.py current_user.hospital_id"
+        ],
+          "architecture_notes": "Manter DashboardLayout, filtros, paginacao, empty state e identidade visual existentes. A autorizacao continua sendo responsabilidade do backend. Nao criar pagina nova nem alterar /auth/accept-invite. O hospital_id autoritativo vem do contexto de sessao existente (AuthContext/useAuth, originado da sessao validada pelo backend) e serve apenas para versionar a chave de sessionStorage; nunca e enviado pelo cliente como autoridade."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003",
+        "sprint-004",
+        "sprint-005"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 4
+    },
+    {
+      "id": "sprint-007",
+      "index": 6,
+      "name": "Testes de integracao e endurecimento final",
+      "description": "Validar concorrencia, seguranca multi-tenant, invalidacao real de links, contratos frontend/backend, configuracao remota e ausencia de vazamentos.",
+      "coder_agent_id": "fullstack-developer",
+      "stack": [
+        "Python 3.11",
+        "FastAPI",
+        "PostgreSQL",
+        "Supabase Auth",
+        "Next.js 14",
+        "TypeScript"
+      ],
+      "features": [
+        {
+          "id": "feat-022",
+          "name": "Testes backend de contrato e concorrencia",
+          "description": "Criar e executar a cobertura unitária, de contrato e concorrencia da feature.",
+          "acceptance_criteria": [
+            "backend/tests/test_invite_resend.py cobre sucesso, 401, 403, 404, 409, 429, 503, sanitizacao, body vazio, Idempotency-Key e Cache-Control.",
+            "backend/tests/test_invite_resend_concurrency.py prova que chamadas concorrentes ao mesmo alvo produzem no maximo uma reserva/emissao, respeitam a cota compartilhada e preservam estados terminais.",
+            "Os testes provam release antes do Auth, complete/ambiguous depois do inicio, lease expirada com Auth iniciado e ausencia de retry externo."
+          ]
+        },
+        {
+          "id": "feat-023",
+          "name": "Teste real de substituicao do convite",
+          "description": "Adicionar teste de integracao contra um projeto Supabase controlado para confirmar a semantica recovery.",
+          "acceptance_criteria": [
+            "backend/tests/test_invite_resend_integration.py gera dois links recovery para o mesmo usuario pendente e confirma que o link anterior e rejeitado e o mais recente e aceito.",
+            "O teste confirma redirect /auth/accept-invite, type recovery e validade de 604800 segundos sem criar TTL local concorrente.",
+            "O teste nunca imprime ou persiste tokens, links completos, emails desnecessarios ou service role key.",
+            "O teste roda somente contra projeto Supabase remoto controlado de ambiente nao produtivo, com usuario pendente e hospital de teste isolados, credenciais fornecidas por secrets do CI e limpeza dos dados ao final; indisponibilidade ou pre-condicao ausente falha o job, sem skip silencioso."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/services/invite_resend_service.py",
+          "backend/api/routes/admin.py",
+          "backend/tests/test_invite_resend.py",
+          "backend/tests/test_invite_resend_concurrency.py",
+          "backend/tests/test_invite_resend_integration.py",
+          "supabase/migrations/058_invite_resend_operations.sql",
+          "supabase/config.toml",
+          "backend/scripts/verify_supabase_auth_config.py"
+        ],
+        "key_interfaces": [
+          "POST /api/admin/users/{user_id}/resend-invite",
+          "GET /api/admin/users/{user_id}/resend-invite/status",
+          "invite_resend_service",
+          "userApi.resendInvite",
+          "userApi.getResendInviteStatus",
+          "ApiError",
+          "verify_supabase_auth_config.py",
+          ".github/workflows/ci.yml deploy-staging/deploy-production"
+        ],
+        "architecture_notes": "Usar o ambiente Supabase controlado para o teste real exigido. Nao mascarar falhas de seguranca ou concorrencia com skips silenciosos. A verificacao final deve respeitar as instrucoes do AGENTS.md: usar black, flake8, pytest e tsc/eslint, sem ruff. O gate remoto de otp_expiry deve ser validado nos jobs deploy-staging e deploy-production do .github/workflows/ci.yml, antes do deploy, com artifact preservado em sucesso ou falha."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003",
+        "sprint-004",
+        "sprint-005",
+        "sprint-006"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-008",
+      "index": 7,
+      "name": "Testes frontend e seguranca final",
+      "description": "Validar os estados de UI, contratos frontend, isolamento, transporte, secrets, configuracao remota e regressao dos fluxos existentes.",
+      "coder_agent_id": "fullstack-developer",
+      "stack": [
+        "Next.js 14",
+        "TypeScript",
+        "Python 3.11",
+        "FastAPI",
+        "Supabase"
+      ],
+      "features": [
+        {
+          "id": "feat-024",
+          "name": "Testes frontend dos estados criticos",
+          "description": "Cobrir os contratos de tabela, modal, cooldown, idempotencia e consulta manual sem exigir Playwright.",
+          "acceptance_criteria": [
+            "Os testes provam que a acao aparece somente para pending e que active, status desconhecido e dados nulos nao habilitam reenvio.",
+            "Existem testes para duplo clique, 409 user_already_active, 429 quota_exceeded, 429 resend_rate_limit_exceeded por linha, Retry-After invalido e timeout/503.",
+            "Existem testes para completed com link abrindo o modal, released permitindo nova chave, processing mantendo consulta manual e ambiguous bloqueando nova emissao."
+          ]
+        },
+        {
+          "id": "feat-025",
+          "name": "Revisao final de seguranca e regressao",
+          "description": "Executar verificacoes finais de isolamento, secrets, formatacao, tipos e preservacao dos fluxos administrativos existentes.",
+          "acceptance_criteria": [
+            "A suite de contrato envia hospital_id no body, query e headers e confirma rejeicao; casos cross-tenant, excluido e inexistente retornam HTTP 404 com o mesmo codigo not_found e detalhe generico, sem revelar qual caso ocorreu.",
+            "A revisao confirma cookie sl_academy_session criptografado com Secure em producao, HttpOnly, SameSite e expiracao/invalidacao existentes preservados; CORS aceita somente origens aprovadas, HTTPS e headers existentes sao preservados.",
+            "Nenhum segredo, service role key, token, link completo, resposta bruta ou Idempotency-Key aparece em codigo cliente, logs, auditoria ou respostas de erro.",
+            "Os comandos backend/.venv311/Scripts/python.exe -m pytest tests/ -v, backend/.venv311/Scripts/python.exe -m flake8 backend/tests/test_invite_resend.py backend/tests/test_invite_resend_concurrency.py backend/tests/test_invite_resend_integration.py --max-line-length=100 --ignore=E501,W503, backend/.venv311/Scripts/python.exe -m black --check . e, em frontend, npx tsc --noEmit, npm run lint e npm run test:ci passam; os testes cobrem convite inicial, listagem, sessao e aceite do convite sem regressao.",
+            "O .github/workflows/ci.yml executa backend/scripts/verify_supabase_auth_config.py nos jobs deploy-staging e deploy-production antes do deploy; divergencia de otp_expiry falha o job e artifacts/supabase-auth-config-verification.json e preservado sem secrets."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "frontend/components/Users/UsersTable.tsx",
+          "frontend/components/Users/UserCard.tsx",
+          "frontend/lib/api/hospital.ts",
+          "frontend/lib/api/client.ts",
+          "frontend/lib/contexts/AuthContext.tsx",
+          "frontend/lib/hooks/useAuth.ts",
+          "frontend/__tests__/components/admin-workflows.test.tsx",
+          "frontend/__tests__/lib/api.test.ts",
+          "frontend/__tests__/lib/frontend-session-contracts-final.test.ts",
+          "backend/middleware/auth.py",
+          "backend/utils/session.py",
+          "backend/core/config.py",
+          "backend/api/routes/admin.py",
+          ".github/workflows/ci.yml",
+          "supabase/config.toml",
+          "backend/scripts/verify_supabase_auth_config.py"
+        ],
+        "key_interfaces": [
+          "UsersTable",
+          "InviteLinkModal",
+          "AuthContext",
+          "userApi.resendInvite",
+          "userApi.getResendInviteStatus",
+          "ApiError",
+          "sl_academy_session",
+          "CORS_ORIGINS",
+          "verify_supabase_auth_config.py",
+          "artifacts/supabase-auth-config-verification.json"
+        ],
+        "architecture_notes": "Manter DashboardLayout, filtros, paginacao, empty state e identidade visual existentes. A autorizacao continua sendo responsabilidade do backend e somente manager e aceito. A verificacao de seguranca deve ser automatizada e reproduzivel, sem skips silenciosos, e deve confirmar o gate remoto antes dos deploys de staging/producao."
+      },
+      "dependencies": [
+        "sprint-007"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    }
+  ],
+  "metadata": {
+    "version": 1,
+    "created_at": "2026-08-08T13:27:29.280Z",
+    "total_sprints": 8,
+    "total_features": 25
+  }
+}

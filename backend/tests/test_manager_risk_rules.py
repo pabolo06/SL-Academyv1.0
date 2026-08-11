@@ -533,9 +533,9 @@ class TestNoNPlusOneQueries:
 
         # Each concrete table should be queried AT MOST ONCE
         for table, count in table_counts.items():
-            assert count == 1, (
-                f"Table '{table}' was queried {count} times — potential N+1 detected"
-            )
+            assert (
+                count == 1
+            ), f"Table '{table}' was queried {count} times — potential N+1 detected"
 
     def test_cockpit_does_not_run_per_team_queries(self) -> None:
         """get_cockpit must call build_snapshot once, not once per team."""
@@ -565,9 +565,9 @@ class TestNoNPlusOneQueries:
         table_calls = [ca[0][0] for ca in db.table.call_args_list]
         table_counts = Counter(table_calls)
         for table, count in table_counts.items():
-            assert count == 1, (
-                f"Table '{table}' was queried {count} times — N+1 detected in get_cockpit"
-            )
+            assert (
+                count == 1
+            ), f"Table '{table}' was queried {count} times — N+1 detected in get_cockpit"
 
 
 class TestDelayedTrackDoctorsCount:

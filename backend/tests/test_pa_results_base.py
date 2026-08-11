@@ -40,16 +40,22 @@ class QueryStub:
         return self
 
     def eq(self, field: str, value: object) -> "QueryStub":
-        self.rows = [row for row in self.rows if field not in row or row.get(field) == value]
+        self.rows = [
+            row for row in self.rows if field not in row or row.get(field) == value
+        ]
         return self
 
     def in_(self, field: str, values: list[object]) -> "QueryStub":
-        self.rows = [row for row in self.rows if field not in row or row.get(field) in values]
+        self.rows = [
+            row for row in self.rows if field not in row or row.get(field) in values
+        ]
         return self
 
     def is_(self, field: str, value: object) -> "QueryStub":
         if value == "null":
-            self.rows = [row for row in self.rows if field not in row or row.get(field) is None]
+            self.rows = [
+                row for row in self.rows if field not in row or row.get(field) is None
+            ]
         return self
 
     def order(self, *_args: object, **_kwargs: object) -> "QueryStub":
@@ -85,7 +91,9 @@ def test_request_models_trim_boundaries_and_forbid_tenant_injection() -> None:
     assert PAInsurancePlanCreate(display_name="  Unimed  ").display_name == "Unimed"
 
     with pytest.raises(ValidationError):
-        PAInsurancePlanCreate.model_validate({"display_name": "Unimed", "hospital_id": HOSPITAL_ID})
+        PAInsurancePlanCreate.model_validate(
+            {"display_name": "Unimed", "hospital_id": HOSPITAL_ID}
+        )
 
     with pytest.raises(ValidationError):
         PAInsurancePlanStatusUpdate.model_validate({"is_active": True, "reason": "ok"})
@@ -215,7 +223,11 @@ def test_sector_sources_are_truthful_and_cross_tenant_scope_is_filtered() -> Non
     )
 
     assert len(result["items"]) == 1
-    assert result["items"][0]["selection_sources"] == ["effective_scope", "history", "t0"]
+    assert result["items"][0]["selection_sources"] == [
+        "effective_scope",
+        "history",
+        "t0",
+    ]
 
 
 def test_invalid_cursor_is_rejected_without_database_access() -> None:

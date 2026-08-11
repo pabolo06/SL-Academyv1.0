@@ -172,9 +172,15 @@ class LessonCompletionCreate(_RequestModel):
     @model_validator(mode="after")
     def validate_completion_source(self) -> "LessonCompletionCreate":
         has_attempt = self.test_attempt_id is not None
-        if self.completion_method is LessonCompletionMethod.POST_TEST and not has_attempt:
+        if (
+            self.completion_method is LessonCompletionMethod.POST_TEST
+            and not has_attempt
+        ):
             raise ValueError("post_test completion requires test_attempt_id")
-        if self.completion_method is LessonCompletionMethod.LESSON_MARKER and has_attempt:
+        if (
+            self.completion_method is LessonCompletionMethod.LESSON_MARKER
+            and has_attempt
+        ):
             raise ValueError("lesson_marker completion cannot include test_attempt_id")
         return self
 
@@ -324,7 +330,9 @@ class MandatoryCampaignAggregateResponse(_ResponseModel):
     """Campaign plus scope and progress counters for managerial views."""
 
     campaign: MandatoryCampaignResponse
-    scope: MandatoryCampaignScopeResponse = Field(default_factory=MandatoryCampaignScopeResponse)
+    scope: MandatoryCampaignScopeResponse = Field(
+        default_factory=MandatoryCampaignScopeResponse
+    )
     assigned_doctors: int = Field(ge=0)
     completed_doctors: int = Field(ge=0)
     pending_doctors: int = Field(ge=0)

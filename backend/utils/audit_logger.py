@@ -26,6 +26,10 @@ class AuditLogger:
         "CROSS_HOSPITAL_ACCESS": "Security - Cross-Hospital Access Attempt",
         "ACCOUNT_DELETION": "Account - Permanent Deletion (GDPR)",
         "DOUBT_CRITICALITY_REVIEW": "Doubt - Criticality Review",
+        "INVITE_RESEND_SUCCESS": "Invite - Resend Success",
+        "INVITE_RESEND_CONFLICT": "Invite - Resend Conflict",
+        "INVITE_RESEND_RATE_LIMITED": "Invite - Resend Rate Limited",
+        "INVITE_RESEND_DENIED": "Invite - Resend Denied",
     }
 
     @staticmethod
@@ -155,7 +159,11 @@ class AuditLogger:
             event_type="FILE_UPLOAD",
             user_id=user_id,
             hospital_id=hospital_id,
-            details={"filename": filename, "file_type": file_type, "file_size": file_size},
+            details={
+                "filename": filename,
+                "file_type": file_type,
+                "file_size": file_size,
+            },
             ip_address=ip_address,
         )
 
@@ -193,7 +201,10 @@ class AuditLogger:
             event_type="CROSS_HOSPITAL_ACCESS",
             user_id=user_id,
             hospital_id=user_hospital_id,
-            details={"attempted_hospital_id": attempted_hospital_id, "resource": resource},
+            details={
+                "attempted_hospital_id": attempted_hospital_id,
+                "resource": resource,
+            },
             ip_address=ip_address,
         )
 

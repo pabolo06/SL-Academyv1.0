@@ -79,7 +79,9 @@ async def health_check():
 
 
 @router.get(
-    "/metrics", response_model=MetricsResponse, dependencies=[Depends(require_role("manager"))]
+    "/metrics",
+    response_model=MetricsResponse,
+    dependencies=[Depends(require_role("manager"))],
 )
 async def get_metrics():
     """
@@ -93,7 +95,9 @@ async def get_metrics():
 
 
 @router.get(
-    "/system", response_model=SystemMetricsResponse, dependencies=[Depends(require_role("manager"))]
+    "/system",
+    response_model=SystemMetricsResponse,
+    dependencies=[Depends(require_role("manager"))],
 )
 async def get_system_metrics():
     """

@@ -57,8 +57,11 @@ def _auth_patches(user: dict):
     the given user (middleware + FastAPI dependency).
     """
     return [
-        patch("middleware.auth.session_manager.get_session", return_value=user),
-        patch("utils.session.session_manager.get_session", return_value=user),
+        patch("middleware.auth.session_manager.get_session", return_value=None),
+        patch(
+            "middleware.auth.SessionValidationMiddleware._get_session_from_bearer",
+            return_value=user,
+        ),
     ]
 
 
@@ -106,7 +109,9 @@ class TestGetSchedule:
         patches = _auth_patches(MOCK_DOCTOR)
         with patches[0], patches[1]:
             with patch("services.rostering_service.RosteringService") as MockSvc:
-                MockSvc.return_value.get_doctor_schedule = AsyncMock(return_value=mock_slots)
+                MockSvc.return_value.get_doctor_schedule = AsyncMock(
+                    return_value=mock_slots
+                )
                 resp = client.get(
                     "/api/rostering/schedule",
                     params={
@@ -141,7 +146,11 @@ class TestGetSchedule:
         # No overrides or auth patches: middleware returns 401
         resp = client.get(
             "/api/rostering/schedule",
-            params={"doctor_id": "doc-1", "start_date": "2026-05-01", "end_date": "2026-05-31"},
+            params={
+                "doctor_id": "doc-1",
+                "start_date": "2026-05-01",
+                "end_date": "2026-05-31",
+            },
         )
         assert resp.status_code == 401
 
@@ -160,11 +169,15 @@ class TestGetAvailableDoctors:
         """Valid shift param — 200."""
         _override_user(MOCK_MANAGER)
         _override_db()
-        mock_doctors = [{"doctor_id": "doc-2", "full_name": "Dr. Silva", "email": "silva@test.com"}]
+        mock_doctors = [
+            {"doctor_id": "doc-2", "full_name": "Dr. Silva", "email": "silva@test.com"}
+        ]
         patches = _auth_patches(MOCK_MANAGER)
         with patches[0], patches[1]:
             with patch("services.rostering_service.RosteringService") as MockSvc:
-                MockSvc.return_value.get_available_doctors = AsyncMock(return_value=mock_doctors)
+                MockSvc.return_value.get_available_doctors = AsyncMock(
+                    return_value=mock_doctors
+                )
                 resp = client.get(
                     "/api/rostering/available-doctors",
                     params={"slot_date": "2026-05-10", "shift": "morning"},
@@ -229,7 +242,11 @@ class TestListSwaps:
             resp = client.get("/api/rostering/swaps")
 
         assert resp.status_code == 410
-        assert "legacy" in resp.json()["detail"].lower()
+        detail = resp.json()["detail"]
+        if isinstance(detail, dict):
+            assert detail["code"].startswith("Legacy endpoint removed")
+        else:
+            assert "legacy endpoint removed" in detail.lower()
 
 
 # ── PATCH /api/rostering/swaps/{id}/approve ───────────────────────────────────
@@ -272,7 +289,9 @@ class TestRejectSwap:
         _override_db()
         patches = _auth_patches(MOCK_DOCTOR)
         with patches[0], patches[1]:
-            resp = client.patch("/api/rostering/swaps/00000000-0000-0000-0000-000000000010/reject")
+            resp = client.patch(
+                "/api/rostering/swaps/00000000-0000-0000-0000-000000000010/reject"
+            )
         assert resp.status_code == 403
 
 

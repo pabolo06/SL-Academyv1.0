@@ -26,7 +26,9 @@ router = APIRouter()
 @router.get("", response_model=List[Track])
 @cached(ttl=600, prefix="tracks")  # 10 minutes cache
 async def get_tracks(
-    request: Request, current_user: dict = Depends(get_current_user), db: Client = Depends(get_db)
+    request: Request,
+    current_user: dict = Depends(get_current_user),
+    db: Client = Depends(get_db),
 ):
     """
     Get all tracks for current user's hospital
@@ -69,7 +71,9 @@ async def get_tracks(
 
 @router.get("/{track_id}", response_model=TrackWithLessons)
 async def get_track(
-    track_id: UUID, current_user: dict = Depends(get_current_user), db: Client = Depends(get_db)
+    track_id: UUID,
+    current_user: dict = Depends(get_current_user),
+    db: Client = Depends(get_db),
 ):
     """
     Get track by ID with lessons
@@ -87,11 +91,15 @@ async def get_track(
         )
 
         if not response.data:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Track not found")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Track not found"
+            )
 
         track_data = response.data
         if not track_data:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Track not found")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Track not found"
+            )
 
         # Extract lessons and remove from track_data to avoid duplicate kwarg in Pydantic model
         raw_lessons = track_data.pop("lessons", [])
@@ -136,13 +144,16 @@ async def create_track(
 
         if not response.data:
             raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to create track"
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to create track",
             )
 
         # Invalidate tracks cache for this hospital
         await invalidate_cache("tracks:get_tracks:*")
 
-        logger.info(f"Track created: {response.data[0]['id']} by {current_user['email']}")
+        logger.info(
+            f"Track created: {response.data[0]['id']} by {current_user['email']}"
+        )
 
         return Track(**response.data[0], lesson_count=0)
 
@@ -190,7 +201,9 @@ async def update_track(
         )
 
         if not response.data:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Track not found")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Track not found"
+            )
 
         # Invalidate tracks and lessons cache
         await invalidate_cache("tracks:get_tracks:*")
@@ -239,7 +252,9 @@ async def delete_track(
             .execute()
         )
         if not existing.data:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Track not found")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Track not found"
+            )
 
         (
             admin_db.table("tracks")

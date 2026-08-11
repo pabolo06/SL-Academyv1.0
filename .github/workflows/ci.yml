@@ -37,8 +37,11 @@ jobs:
 
       - name: Run linting
         working-directory: ./backend
+        env:
+          BLACK_CACHE_DIR: ${{ runner.temp }}/black-cache
         run: |
-          pip install flake8
+          pip install black flake8
+          python -m black --check .
           flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics
           flake8 . --count --exit-zero --max-complexity=10 --max-line-length=127 --statistics
 
@@ -58,7 +61,7 @@ jobs:
           ENVIRONMENT: test
         run: |
           pip install pytest pytest-cov pytest-asyncio
-          pytest tests/ --cov=. --cov-report=xml --cov-report=term
+          pytest tests/ -m "not invite_resend_integration" --cov=. --cov-report=xml --cov-report=term
 
       - name: Check outdated Python packages (informativo)
         # Não bloqueante — apenas registra quais pacotes têm atualizações disponíveis.
@@ -121,6 +124,48 @@ jobs:
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY_TEST }}
         run: npm run build
 
+  # Real Supabase recovery-link replacement test. Missing credentials fail the
+  # job in the test itself; this is intentionally never a silent skip.
+  invite-resend-integration:
+    name: Invite Resend Supabase Integration
+    runs-on: ubuntu-latest
+    needs: [backend-test]
+    # This job must only ever use the protected non-production Supabase
+    # environment. Production deployments do not depend on this job.
+    if: github.ref == 'refs/heads/staging'
+    environment:
+      name: supabase-invite-integration
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install backend dependencies
+        working-directory: ./backend
+        run: pip install -r requirements.txt pytest pytest-asyncio
+
+      - name: Run real Supabase recovery-link replacement test
+        working-directory: ./backend
+        env:
+          SUPABASE_INVITE_INTEGRATION_URL: ${{ secrets.SUPABASE_INVITE_INTEGRATION_URL }}
+          SUPABASE_INVITE_INTEGRATION_SERVICE_KEY: ${{ secrets.SUPABASE_INVITE_INTEGRATION_SERVICE_KEY }}
+          SUPABASE_INVITE_INTEGRATION_ACCESS_TOKEN: ${{ secrets.SUPABASE_INVITE_INTEGRATION_ACCESS_TOKEN }}
+          # The allowlist is an Environment variable, independent from the
+          # target ref secret, URL, and service credentials.
+          SUPABASE_INVITE_INTEGRATION_PROJECT_REF: ${{ secrets.SUPABASE_INVITE_INTEGRATION_PROJECT_REF }}
+          SUPABASE_INVITE_INTEGRATION_ALLOWED_PROJECT_REF: ${{ vars.SUPABASE_INVITE_INTEGRATION_ALLOWED_PROJECT_REF }}
+          SUPABASE_INVITE_INTEGRATION_ENVIRONMENT: non-production
+          SUPABASE_INVITE_INTEGRATION_EMAIL_DOMAIN: ${{ secrets.SUPABASE_INVITE_INTEGRATION_EMAIL_DOMAIN }}
+          SUPABASE_INVITE_INTEGRATION_REDIRECT_BASE: ${{ secrets.SUPABASE_INVITE_INTEGRATION_REDIRECT_BASE }}
+        run: pytest tests/test_invite_resend_integration.py -m invite_resend_integration -q
+
   # E2E tests (only on staging deployment)
   e2e-test:
     name: E2E Tests
@@ -165,7 +210,7 @@ jobs:
   deploy-staging:
     name: Deploy to Staging
     runs-on: ubuntu-latest
-    needs: [backend-test, frontend-test]
+    needs: [backend-test, frontend-test, invite-resend-integration]
     if: github.ref == 'refs/heads/staging'
     environment:
       name: staging
@@ -174,6 +219,21 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+
+      - name: Verify Supabase Auth OTP expiry
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_ID_STAGING }}
+        run: python backend/scripts/verify_supabase_auth_config.py
+
+      - name: Upload Supabase Auth verification
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: supabase-auth-config-verification-staging
+          path: artifacts/supabase-auth-config-verification.json
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Deploy backend to staging
         env:
@@ -272,6 +332,21 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+
+      - name: Verify Supabase Auth OTP expiry
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_ID_PRODUCTION }}
+        run: python backend/scripts/verify_supabase_auth_config.py
+
+      - name: Upload Supabase Auth verification
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: supabase-auth-config-verification-production
+          path: artifacts/supabase-auth-config-verification.json
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Create backup
         env:

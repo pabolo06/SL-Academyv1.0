@@ -20,7 +20,10 @@ from models.ai import (
     ManagerAIQueuedResponse,
     ManagerAIPatternSummaryRequest,
 )
-from services.ai_task_operation_service import AITaskOperationError, AITaskOperationService
+from services.ai_task_operation_service import (
+    AITaskOperationError,
+    AITaskOperationService,
+)
 from services.manager_ai_service import ManagerAIService
 from utils.celery_status import register_task
 from utils.rate_limiter import check_ai_request_rate_limit
@@ -61,7 +64,9 @@ class TaskStatusResponse(BaseModel):
     error: Optional[str] = None
 
 
-def _require_source_identifier(request_data: ManagerAIInterventionSuggestionRequest) -> None:
+def _require_source_identifier(
+    request_data: ManagerAIInterventionSuggestionRequest,
+) -> None:
     requirements = {
         "team_dossier": request_data.team_id,
         "doctor_dossier": request_data.doctor_id,
@@ -99,6 +104,11 @@ def _register_manager_ai_task(
 
 async def _run_with_timeout(operation, timeout_seconds: float, error_code: str) -> Any:
     """Run a synchronous Supabase/Celery adapter outside the event loop."""
+    public_error_code = (
+        "ai_validation_timeout"
+        if error_code == "ai_validation_timeout"
+        else "ai_queue_timeout"
+    )
     try:
         return await asyncio.wait_for(asyncio.to_thread(operation), timeout_seconds)
     except asyncio.TimeoutError as exc:
@@ -109,8 +119,10 @@ async def _run_with_timeout(operation, timeout_seconds: float, error_code: str) 
         )
         raise HTTPException(
             status_code=response_status,
-            detail={"code": error_code, "message": "AI operation timed out"},
+            detail={"code": public_error_code, "message": "AI operation timed out"},
         ) from exc
+    except HTTPException:
+        raise
     except AITaskOperationError as exc:
         response_status = (
             status.HTTP_408_REQUEST_TIMEOUT
@@ -119,7 +131,18 @@ async def _run_with_timeout(operation, timeout_seconds: float, error_code: str) 
         )
         raise HTTPException(
             status_code=response_status,
-            detail={"code": error_code, "message": "AI operation metadata unavailable"},
+            detail={
+                "code": public_error_code,
+                "message": "AI operation metadata unavailable",
+            },
+        ) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "AI_QUEUE_UNAVAILABLE",
+                "message": "AI operation unavailable",
+            },
         ) from exc
 
 
@@ -127,12 +150,18 @@ def _require_idempotency_key(idempotency_key: Optional[str]) -> str:
     if not idempotency_key:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail={"code": "IDEMPOTENCY_KEY_REQUIRED", "message": "Idempotency-Key is required"},
+            detail={
+                "code": "REQUEST_VALIDATION_ERROR",
+                "message": "Idempotency-Key is required",
+            },
         )
     if len(idempotency_key) > 255:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail={"code": "IDEMPOTENCY_KEY_TOO_LONG", "message": "Idempotency-Key is too long"},
+            detail={
+                "code": "REQUEST_VALIDATION_ERROR",
+                "message": "Idempotency-Key is too long",
+            },
         )
     return idempotency_key
 
@@ -165,7 +194,7 @@ async def _queue_manager_ai_task(
             payload=payload,
         )
 
-    operation = await _run_with_timeout(claim_operation, 3, "ai_metadata_timeout")
+    operation = await _run_with_timeout(claim_operation, 3, "ai_queue_timeout")
 
     if operation.get("idempotency_conflict"):
         raise HTTPException(
@@ -220,7 +249,10 @@ async def _queue_manager_ai_task(
 
     try:
         transition = await _run_with_timeout(mark_queued, 3, "ai_queue_timeout")
-        if not transition.get("updated", True) and transition.get("operation_status") == "CREATED":
+        if (
+            not transition.get("updated", True)
+            and transition.get("operation_status") == "CREATED"
+        ):
             raise AITaskOperationError("AI operation was not marked queued")
     except HTTPException:
         # Celery has accepted the task, but durable state did not advance.
@@ -228,7 +260,10 @@ async def _queue_manager_ai_task(
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail={"code": "ai_queue_timeout", "message": "AI queue metadata unavailable"},
+            detail={
+                "code": "ai_queue_timeout",
+                "message": "AI queue metadata unavailable",
+            },
         ) from exc
 
     await asyncio.to_thread(
@@ -282,7 +317,9 @@ async def generate_recommendations(
         )
 
         if not (lesson_response.data or []):
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lesson not found")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Lesson not found"
+            )
 
         lesson = lesson_response.data[0]
 
@@ -343,7 +380,8 @@ async def generate_recommendations(
 
 @router.post("/assistant", status_code=status.HTTP_202_ACCEPTED)
 async def chat_with_assistant(
-    request_data: AssistantRequest, current_user: dict = Depends(require_role("manager"))
+    request_data: AssistantRequest,
+    current_user: dict = Depends(require_role("manager")),
 ):
     """
     Queue AI assistant chat for background processing (async, 202 Accepted).
@@ -363,7 +401,8 @@ async def chat_with_assistant(
         # Validate at least one message
         if not request_data.messages:
             raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST, detail="At least one message is required"
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="At least one message is required",
             )
 
         # Convert ChatMessage objects to dicts for AI service
@@ -421,6 +460,7 @@ async def queue_manager_intervention_suggestion(
     try:
         _require_source_identifier(request_data)
         from tasks.ai_tasks import manager_intervention_suggestion_task
+
         key = _require_idempotency_key(idempotency_key)
         return await _queue_manager_ai_task(
             request_data=request_data,
@@ -468,6 +508,7 @@ async def queue_manager_pattern_summary(
                 )
 
         from tasks.ai_tasks import manager_pattern_summary_task
+
         key = _require_idempotency_key(idempotency_key)
         return await _queue_manager_ai_task(
             request_data=request_data,
@@ -525,7 +566,12 @@ async def get_task_status(
     except asyncio.TimeoutError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail={"code": "ai_status_timeout", "message": "AI task status unavailable"},
+            detail={
+                "code": "AI_QUEUE_UNAVAILABLE",
+                "message": "AI task status unavailable",
+            },
         ) from exc
-    logger.info(f"Task status polled: {task_id} → {data['status']} (user: {current_user['email']})")
+    logger.info(
+        f"Task status polled: {task_id} → {data['status']} (user: {current_user['email']})"
+    )
     return TaskStatusResponse(**data)

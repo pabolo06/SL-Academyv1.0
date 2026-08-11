@@ -44,7 +44,9 @@ class ManagerCockpitService:
         team_id: Optional[str] = None,
     ) -> dict:
         snapshot = self.risk_service.build_snapshot(hospital_id=hospital_id)
-        questions = self._load_questions([lesson["id"] for lesson in snapshot["lessons"]])
+        questions = self._load_questions(
+            [lesson["id"] for lesson in snapshot["lessons"]]
+        )
         questions_by_track: dict[str, list[dict]] = {}
         for question in questions:
             lesson = snapshot["lessons_by_id"].get(question.get("lesson_id"))
@@ -73,11 +75,14 @@ class ManagerCockpitService:
             completed_pairs = {
                 (attempt["profile_id"], attempt["lesson_id"])
                 for attempt in attempts
-                if attempt.get("type") == "post" and float(attempt.get("score") or 0) >= 70
+                if attempt.get("type") == "post"
+                and float(attempt.get("score") or 0) >= 70
             }
             denominator = len(team_doctor_ids) * len(lesson_ids)
             completion_rate = (
-                round((len(completed_pairs) / denominator) * 100, 2) if denominator else 0.0
+                round((len(completed_pairs) / denominator) * 100, 2)
+                if denominator
+                else 0.0
             )
 
             delayed_doctors = []
@@ -89,7 +94,9 @@ class ManagerCockpitService:
                     if profile_id == doctor_id
                 }
                 doctor_attempts = [
-                    attempt for attempt in attempts if attempt.get("profile_id") == doctor_id
+                    attempt
+                    for attempt in attempts
+                    if attempt.get("profile_id") == doctor_id
                 ]
                 post_avg = average_score(doctor_attempts, "post")
                 if lesson_ids and not lesson_ids.issubset(completed_lessons):
@@ -165,7 +172,9 @@ class ManagerCockpitService:
                 question = questions_by_id.get(question_id)
                 if question is None:
                     continue
-                if int(selected_option) != int(question.get("correct_option_index", -1)):
+                if int(selected_option) != int(
+                    question.get("correct_option_index", -1)
+                ):
                     wrong_counter[question_id] += 1
 
         result = []
@@ -183,7 +192,9 @@ class ManagerCockpitService:
 
     def _find_risk_teams(self, track_id: str, snapshot: dict) -> list[str]:
         risk_team_ids = []
-        lesson_ids = {lesson["id"] for lesson in snapshot["lessons_by_track"].get(track_id, [])}
+        lesson_ids = {
+            lesson["id"] for lesson in snapshot["lessons_by_track"].get(track_id, [])
+        }
         for team_id, doctor_ids in snapshot["team_doctor_ids"].items():
             if not doctor_ids:
                 continue
@@ -206,7 +217,9 @@ class ManagerCockpitService:
                 if (average_score(attempts, "post") or 100) < 70:
                     low_score_count += 1
             denominator = len(doctor_ids) * len(lesson_ids)
-            completion_rate = round((team_completed / denominator) * 100, 2) if denominator else 0.0
+            completion_rate = (
+                round((team_completed / denominator) * 100, 2) if denominator else 0.0
+            )
             if completion_rate < 70 or low_score_count:
                 risk_team_ids.append(team_id)
         return risk_team_ids

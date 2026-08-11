@@ -1,5 +1,7 @@
 """Focused contracts for server-side authentication sessions."""
 
+import base64
+import json
 import os
 import sys
 from datetime import datetime, timedelta
@@ -45,7 +47,9 @@ def _session(session_id: str, jti: str | None = None) -> dict:
 
 def _revocation_db(rows: list[dict]) -> MagicMock:
     db = MagicMock()
-    chain = db.table.return_value.select.return_value.eq.return_value.order.return_value.limit
+    chain = (
+        db.table.return_value.select.return_value.eq.return_value.order.return_value.limit
+    )
     chain.return_value.execute.return_value = SimpleNamespace(data=rows)
     return db
 
@@ -93,7 +97,9 @@ def test_revoke_session_persists_before_removing_redis_tokens() -> None:
     db = MagicMock()
     redis_client = MagicMock()
     events: list[str] = []
-    db.table.return_value.insert.return_value.execute.side_effect = lambda: events.append("db")
+    db.table.return_value.insert.return_value.execute.side_effect = (
+        lambda: events.append("db")
+    )
     redis_client.delete.side_effect = lambda *keys: events.append("redis")
 
     with (
@@ -110,7 +116,9 @@ def test_revoke_session_persists_before_removing_redis_tokens() -> None:
     )
 
 
-def test_session_validation_fails_closed_when_revocation_source_is_unavailable() -> None:
+def test_session_validation_fails_closed_when_revocation_source_is_unavailable() -> (
+    None
+):
     manager = SessionManager()
     response = MagicMock()
     redis_client = MagicMock()
@@ -139,6 +147,32 @@ def test_session_validation_fails_closed_when_revocation_source_is_unavailable()
         database.get_client.return_value = broken_db
         with pytest.raises(SessionDependencyUnavailable):
             manager.get_session(request)
+
+
+def test_revocation_timeout_emits_metric_and_safe_alert() -> None:
+    manager = SessionManager()
+    session = _session("session-1", "jti-1")
+
+    with (
+        patch(
+            "utils.session._run_with_timeout",
+            side_effect=SessionDependencyUnavailable("timeout"),
+        ),
+        patch("utils.session.metrics.increment") as increment,
+        patch("utils.session.security_dependency_unavailable_alert") as alert,
+        patch("utils.session.logger.warning") as warning,
+    ):
+        with pytest.raises(SessionDependencyUnavailable):
+            manager.is_session_revoked(session)
+
+    increment.assert_called_once_with("session_revocation_failure")
+    alert.assert_called_once()
+    assert alert.call_args.args[0] == "session_revocation"
+    assert alert.call_args.args[1].args[0] == "timeout"
+    warning.assert_called_once()
+    assert warning.call_args.kwargs["extra"] == {
+        "error_type": "SessionDependencyUnavailable"
+    }
 
 
 def test_current_user_maps_revocation_dependency_failure_to_503() -> None:
@@ -197,3 +231,54 @@ def test_signed_cookie_with_unsupported_role_is_not_authenticated() -> None:
     cookie = response.set_cookie.call_args.kwargs["value"]
 
     assert manager.get_session(_request_with_cookie(manager, cookie)) is None
+
+
+def test_signed_cookie_with_invalid_identity_field_types_is_not_authenticated() -> None:
+    manager = SessionManager()
+    response = MagicMock()
+    session = manager.create_session(
+        response=response,
+        user_id="user-1",
+        email="user@example.com",
+        hospital_id="hospital-1",
+        role="doctor",
+    )
+    session["hospital_id"] = {"unexpected": "object"}
+    cookie = manager.cipher.encrypt(json.dumps(session).encode())
+    encoded_cookie = base64.urlsafe_b64encode(cookie).decode()
+
+    assert manager.get_session(_request_with_cookie(manager, encoded_cookie)) is None
+
+
+def test_signed_cookie_with_incomplete_identity_is_not_authenticated() -> None:
+    manager = SessionManager()
+    response = MagicMock()
+    session = manager.create_session(
+        response=response,
+        user_id="user-1",
+        email="user@example.com",
+        hospital_id="hospital-1",
+        role="doctor",
+    )
+    session.pop("email")
+    cookie = manager.cipher.encrypt(json.dumps(session).encode())
+    encoded_cookie = base64.urlsafe_b64encode(cookie).decode()
+
+    assert manager.get_session(_request_with_cookie(manager, encoded_cookie)) is None
+
+
+def test_signed_cookie_with_non_boolean_token_flags_is_not_authenticated() -> None:
+    manager = SessionManager()
+    response = MagicMock()
+    session = manager.create_session(
+        response=response,
+        user_id="user-1",
+        email="user@example.com",
+        hospital_id="hospital-1",
+        role="doctor",
+    )
+    session["has_access_token"] = "false"
+    cookie = manager.cipher.encrypt(json.dumps(session).encode())
+    encoded_cookie = base64.urlsafe_b64encode(cookie).decode()
+
+    assert manager.get_session(_request_with_cookie(manager, encoded_cookie)) is None

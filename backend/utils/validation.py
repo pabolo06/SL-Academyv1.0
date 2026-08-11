@@ -111,10 +111,14 @@ def validate_numeric_range(
         ValidationError: If value out of range
     """
     if min_value is not None and value < min_value:
-        raise ValidationError(f"{field_name} must be greater than or equal to {min_value}.")
+        raise ValidationError(
+            f"{field_name} must be greater than or equal to {min_value}."
+        )
 
     if max_value is not None and value > max_value:
-        raise ValidationError(f"{field_name} must be less than or equal to {max_value}.")
+        raise ValidationError(
+            f"{field_name} must be less than or equal to {max_value}."
+        )
 
     return value
 
@@ -143,9 +147,13 @@ def validate_string_length(
     length = len(value)
 
     if min_length is not None and length < min_length:
-        raise ValidationError(f"{field_name} must be at least {min_length} characters long.")
+        raise ValidationError(
+            f"{field_name} must be at least {min_length} characters long."
+        )
 
     if max_length is not None and length > max_length:
-        raise ValidationError(f"{field_name} must be at most {max_length} characters long.")
+        raise ValidationError(
+            f"{field_name} must be at most {max_length} characters long."
+        )
 
     return value

@@ -48,7 +48,9 @@ def test_funcoes_de_mutacao_pa_devem_ser_security_definer_e_derivar_sessao() -> 
 
     assert migration.count("LANGUAGE plpgsql\nSECURITY DEFINER") >= len(functions)
     assert migration.count("v_actor_id UUID := auth.uid()") == len(functions)
-    assert migration.count("v_hospital_id UUID := public.user_hospital_id()") == len(functions)
+    assert migration.count("v_hospital_id UUID := public.user_hospital_id()") == len(
+        functions
+    )
     assert migration.count("NOT public.is_manager()") >= len(functions)
     for function in functions:
         assert f"CREATE OR REPLACE FUNCTION public.{function}" in migration
@@ -59,8 +61,12 @@ def test_funcoes_de_mutacao_pa_devem_ser_security_definer_e_derivar_sessao() -> 
 
 def test_rpc_de_mutacao_rejeita_contextos_cross_tenant_em_path_query_e_body() -> None:
     migration = _migration("051_pa_results_versioned_mutations.sql")
-    create_start = migration.index("CREATE OR REPLACE FUNCTION public.create_pa_operational_entry")
-    create_end = migration.index("CREATE OR REPLACE FUNCTION public.correct_pa_operational_entry")
+    create_start = migration.index(
+        "CREATE OR REPLACE FUNCTION public.create_pa_operational_entry"
+    )
+    create_end = migration.index(
+        "CREATE OR REPLACE FUNCTION public.correct_pa_operational_entry"
+    )
     create_block = migration[create_start:create_end]
 
     assert "s.hospital_id = v_hospital_id" in create_block
@@ -94,14 +100,18 @@ def test_funcoes_de_mutacao_pa_nao_devem_ser_executaveis_por_anon() -> None:
         start = migration.index(f"REVOKE EXECUTE ON FUNCTION public.{function}")
         end = migration.index("GRANT EXECUTE", start)
         revoke_block = migration[start:end]
-        assert "FROM PUBLIC, anon" in revoke_block or "FROM PUBLIC, anon;" in revoke_block
+        assert (
+            "FROM PUBLIC, anon" in revoke_block or "FROM PUBLIC, anon;" in revoke_block
+        )
 
 
 def test_mutacoes_pa_devem_preservar_cadeia_append_only_e_transicoes() -> None:
     migration = _migration("049_pa_results_foundation.sql")
 
     assert "CREATE TRIGGER pa_operational_entry_versions_immutable" in migration
-    assert "BEFORE UPDATE OR DELETE ON public.pa_operational_entry_versions" in migration
+    assert (
+        "BEFORE UPDATE OR DELETE ON public.pa_operational_entry_versions" in migration
+    )
     assert "CREATE TRIGGER pa_campaign_sector_t0_immutable" in migration
     assert "BEFORE UPDATE OR DELETE ON public.pa_campaign_sector_t0" in migration
     assert "PA initial version must be the first active version" in migration

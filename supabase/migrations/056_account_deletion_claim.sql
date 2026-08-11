@@ -60,8 +60,10 @@ BEGIN
             RETURN;
         END IF;
 
+        -- Keep the sanitized code visible while a retry is processing. A
+        -- successful completion clears it explicitly in the application.
         UPDATE public.account_deletion_operations
-        SET status = 'processing', last_error_code = NULL, updated_at = NOW()
+        SET status = 'processing', updated_at = NOW()
         WHERE id = v_operation.id;
 
         RETURN QUERY SELECT

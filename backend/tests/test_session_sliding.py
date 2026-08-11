@@ -10,12 +10,12 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-import base64
-import json
-from datetime import datetime, timedelta
-from unittest.mock import MagicMock, patch
+import base64  # noqa: E402
+import json  # noqa: E402
+from datetime import datetime, timedelta  # noqa: E402
+from unittest.mock import MagicMock, patch  # noqa: E402
 
-import pytest
+import pytest  # noqa: E402
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
 

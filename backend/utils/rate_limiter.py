@@ -140,9 +140,9 @@ def rate_limit(
         else:
             from utils.session import session_manager
 
-            session = getattr(request.state, "session", None) or session_manager.get_session(
-                request
-            )
+            session = getattr(
+                request.state, "session", None
+            ) or session_manager.get_session(request)
             if not session:
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
@@ -165,7 +165,9 @@ def rate_limit(
                     else "RATE_LIMIT_UNAVAILABLE"
                 ),
                 headers={
-                    "Retry-After": str(settings.rate_limit_unavailable_retry_after_seconds),
+                    "Retry-After": str(
+                        settings.rate_limit_unavailable_retry_after_seconds
+                    ),
                 },
             ) from exc
 

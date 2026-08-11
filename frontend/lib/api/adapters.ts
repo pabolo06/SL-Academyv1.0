@@ -2,6 +2,10 @@ import type {
   CampaignOverrideAction,
   CampaignStatus,
   ApiRiskLevel,
+  ResendInviteResponse,
+  ResendInviteStatusResponse,
+  ResendInviteStatusViewModel,
+  ResendInviteViewModel,
   ManagerCockpitAction,
   ManagerCockpitItem,
   ManagerCockpitResponse,
@@ -24,6 +28,25 @@ import type {
   RiskEvidence,
   RiskLevel,
 } from '@/types';
+
+export function adaptResendInviteResponse(raw: ResendInviteResponse): ResendInviteViewModel {
+  return {
+    userId: raw.user_id,
+    email: raw.email,
+    status: raw.status,
+    inviteLink: raw.invite_link,
+  };
+}
+
+export function adaptResendInviteStatusResponse(
+  raw: ResendInviteStatusResponse,
+): ResendInviteStatusViewModel {
+  return {
+    userId: raw.user_id,
+    status: raw.status,
+    inviteLink: raw.invite_link,
+  };
+}
 
 interface RawCockpitEvidence {
   source: string;

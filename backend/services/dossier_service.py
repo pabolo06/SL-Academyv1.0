@@ -31,9 +31,13 @@ class DossierService:
         self.risk_service = EducationalRiskService(db=db)
 
     def get_team_dossier(self, hospital_id: str, team_id: str) -> dict:
-        team = self.risk_service.get_team_or_404(team_id=team_id, hospital_id=hospital_id)
+        team = self.risk_service.get_team_or_404(
+            team_id=team_id, hospital_id=hospital_id
+        )
         snapshot = self.risk_service.build_snapshot(hospital_id=hospital_id)
-        team_risk = self.risk_service.build_team_risk(team_id=team_id, snapshot=snapshot)
+        team_risk = self.risk_service.build_team_risk(
+            team_id=team_id, snapshot=snapshot
+        )
         doctor_ids = sorted(snapshot["team_doctor_ids"].get(team_id, set()))
 
         doctors = []
@@ -41,7 +45,9 @@ class DossierService:
             doctor = snapshot["doctors_by_id"].get(doctor_id)
             if not doctor:
                 continue
-            risk = self.risk_service.build_doctor_risk(doctor_id=doctor_id, snapshot=snapshot)
+            risk = self.risk_service.build_doctor_risk(
+                doctor_id=doctor_id, snapshot=snapshot
+            )
             doctors.append(
                 DoctorRiskSummary(
                     doctor=ManagerReference(id=doctor["id"], name=doctor["full_name"]),
@@ -57,7 +63,9 @@ class DossierService:
             risk_factors=team_risk["risk_factors"],
             doctors=doctors,
             critical_tracks=self._build_team_tracks(team_id, snapshot),
-            critical_doubts=self._build_doubts(snapshot["doubts_by_team"].get(team_id, []), snapshot),
+            critical_doubts=self._build_doubts(
+                snapshot["doubts_by_team"].get(team_id, []), snapshot
+            ),
             interventions=self._build_interventions(
                 snapshot["interventions_by_team"].get(team_id, []),
                 snapshot,
@@ -70,9 +78,13 @@ class DossierService:
         ).model_dump(mode="json")
 
     def get_doctor_dossier(self, hospital_id: str, doctor_id: str) -> dict:
-        doctor = self.risk_service.get_doctor_or_404(doctor_id=doctor_id, hospital_id=hospital_id)
+        doctor = self.risk_service.get_doctor_or_404(
+            doctor_id=doctor_id, hospital_id=hospital_id
+        )
         snapshot = self.risk_service.build_snapshot(hospital_id=hospital_id)
-        risk = self.risk_service.build_doctor_risk(doctor_id=doctor_id, snapshot=snapshot)
+        risk = self.risk_service.build_doctor_risk(
+            doctor_id=doctor_id, snapshot=snapshot
+        )
         team_id = snapshot["doctor_team_id"].get(doctor_id)
         team = snapshot["teams_by_id"].get(team_id) if team_id else None
         attempts = snapshot["attempts_by_doctor"].get(doctor_id, [])
@@ -85,7 +97,9 @@ class DossierService:
             risk_level=risk["risk_level"],
             risk_factors=risk["risk_factors"],
             tracks=self._build_doctor_tracks(doctor_id, snapshot),
-            doubts=self._build_doubts(snapshot["doubts_by_doctor"].get(doctor_id, []), snapshot),
+            doubts=self._build_doubts(
+                snapshot["doubts_by_doctor"].get(doctor_id, []), snapshot
+            ),
             engagement=DoctorEngagementSummary(
                 last_activity_at=snapshot["latest_activity_by_doctor"].get(doctor_id),
                 completed_lessons_count=len(
@@ -106,9 +120,14 @@ class DossierService:
                 open_interventions_count=len(
                     [
                         item
-                        for item in snapshot["interventions_by_doctor"].get(doctor_id, [])
+                        for item in snapshot["interventions_by_doctor"].get(
+                            doctor_id, []
+                        )
                         if item.get("status")
-                        in {InterventionStatus.OPEN.value, InterventionStatus.IN_PROGRESS.value}
+                        in {
+                            InterventionStatus.OPEN.value,
+                            InterventionStatus.IN_PROGRESS.value,
+                        }
                     ]
                 ),
             ),
@@ -123,7 +142,9 @@ class DossierService:
             partial_data=[],
         ).model_dump(mode="json")
 
-    def _build_team_tracks(self, team_id: str, snapshot: dict) -> list[TrackDossierSummary]:
+    def _build_team_tracks(
+        self, team_id: str, snapshot: dict
+    ) -> list[TrackDossierSummary]:
         doctor_ids = snapshot["team_doctor_ids"].get(team_id, set())
         result = []
         for track in snapshot["tracks"]:
@@ -141,7 +162,8 @@ class DossierService:
                     attempts = [
                         attempt
                         for attempt in snapshot["attempts_by_doctor"].get(doctor_id, [])
-                        if attempt.get("track_id") == track["id"] and attempt.get("type") == "post"
+                        if attempt.get("track_id") == track["id"]
+                        and attempt.get("type") == "post"
                     ]
                     completed_lessons = {
                         attempt["lesson_id"]
@@ -152,7 +174,9 @@ class DossierService:
                     scores.extend(attempts)
                     if not lesson_ids.issubset(completed_lessons):
                         delayed_doctors += 1
-                completion_rate = round((completed / (len(doctor_ids) * len(lessons))) * 100, 2)
+                completion_rate = round(
+                    (completed / (len(doctor_ids) * len(lessons))) * 100, 2
+                )
                 delayed_count = delayed_doctors
             if delayed_count or (average_score(scores, "post") or 100) < 70:
                 result.append(
@@ -165,20 +189,29 @@ class DossierService:
                 )
         return result
 
-    def _build_doctor_tracks(self, doctor_id: str, snapshot: dict) -> list[DoctorTrackDossierSummary]:
+    def _build_doctor_tracks(
+        self, doctor_id: str, snapshot: dict
+    ) -> list[DoctorTrackDossierSummary]:
         result = []
         attempts = snapshot["attempts_by_doctor"].get(doctor_id, [])
         for track in snapshot["tracks"]:
             lessons = snapshot["lessons_by_track"].get(track["id"], [])
             lesson_ids = {lesson["id"] for lesson in lessons}
-            track_attempts = [attempt for attempt in attempts if attempt.get("track_id") == track["id"]]
+            track_attempts = [
+                attempt
+                for attempt in attempts
+                if attempt.get("track_id") == track["id"]
+            ]
             completed_lessons = {
                 attempt["lesson_id"]
                 for attempt in track_attempts
-                if attempt.get("type") == "post" and float(attempt.get("score") or 0) >= 70
+                if attempt.get("type") == "post"
+                and float(attempt.get("score") or 0) >= 70
             }
             completion_rate = (
-                round((len(completed_lessons) / len(lesson_ids)) * 100, 2) if lesson_ids else 0.0
+                round((len(completed_lessons) / len(lesson_ids)) * 100, 2)
+                if lesson_ids
+                else 0.0
             )
             result.append(
                 DoctorTrackDossierSummary(
@@ -191,7 +224,9 @@ class DossierService:
             )
         return result
 
-    def _build_doubts(self, doubts: list[dict], snapshot: dict) -> list[DoubtDossierSummary]:
+    def _build_doubts(
+        self, doubts: list[dict], snapshot: dict
+    ) -> list[DoubtDossierSummary]:
         result = []
         for doubt in doubts:
             doctor = snapshot["doctors_by_id"].get(doubt.get("profile_id"))
@@ -226,20 +261,26 @@ class DossierService:
                     id=item["id"],
                     title=item["title"],
                     status=item["status"],
-                    team=ManagerReference(id=team["id"], name=team["name"]) if team else None,
+                    team=ManagerReference(id=team["id"], name=team["name"])
+                    if team
+                    else None,
                     doctor=(
                         ManagerReference(id=doctor["id"], name=doctor["full_name"])
                         if doctor
                         else None
                     ),
-                    track=ManagerReference(id=track["id"], name=track["title"]) if track else None,
+                    track=ManagerReference(id=track["id"], name=track["title"])
+                    if track
+                    else None,
                     due_date=item.get("due_date"),
                     is_overdue=self.risk_service._is_overdue(item),
                 )
             )
         return result[:50]
 
-    def _build_schedule_signals(self, slots: list[dict], snapshot: dict) -> list[ScheduleSignal]:
+    def _build_schedule_signals(
+        self, slots: list[dict], snapshot: dict
+    ) -> list[ScheduleSignal]:
         grouped: dict[str, dict] = {}
         for slot in slots:
             required_track_id = slot.get("required_track_id")
@@ -269,7 +310,9 @@ class DossierService:
             result.append(
                 ScheduleSignal(
                     required_track=(
-                        ManagerReference(id=track["id"], name=track["title"]) if track else None
+                        ManagerReference(id=track["id"], name=track["title"])
+                        if track
+                        else None
                     ),
                     slots_count=group["slots"],
                     exposed_doctors_count=len(group["doctors"]),

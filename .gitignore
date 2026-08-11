@@ -30,6 +30,17 @@ frontend/.env.test
 .codegraph/
 .claude/scheduled_tasks.lock
 
+# Caches de ferramentas — não dependa do .gitignore que a própria
+# ferramenta escreve dentro do diretório, ele some junto na limpeza
+.mypy_cache/
+.uv-cache/
+.uv-cache-local/
+.uv-python/
+.uv-tools/
+.tmp/
+.black-cache/
+.tmp-black-cache/
+
 # ============================================================================
 # Python
 # ============================================================================

@@ -35,13 +35,16 @@ def claim_account_deletion(db: Client, user_id: str) -> dict:
         ).execute()
         operation = _first_row(response)
         if not operation:
-            raise AccountDeletionDependencyUnavailable("Deletion operation was not claimed")
+            raise AccountDeletionDependencyUnavailable(
+                "Deletion operation was not claimed"
+            )
         normalized = {
             "id": operation.get("operation_id") or operation.get("id"),
             "user_id": operation.get("operation_user_id") or operation.get("user_id"),
             "status": operation.get("operation_status") or operation.get("status"),
             "claimed": operation.get("claimed"),
-            "last_error_code": operation.get("error_code") or operation.get("last_error_code"),
+            "last_error_code": operation.get("error_code")
+            or operation.get("last_error_code"),
         }
         if not normalized.get("claimed") and normalized.get("status") == "processing":
             raise AccountDeletionInProgress
@@ -102,7 +105,8 @@ def reconcile_account_deletion(db: Client, user_id: str) -> Optional[dict]:
             "user_id": operation.get("operation_user_id") or operation.get("user_id"),
             "status": operation.get("operation_status") or operation.get("status"),
             "claimed": operation.get("claimed"),
-            "last_error_code": operation.get("error_code") or operation.get("last_error_code"),
+            "last_error_code": operation.get("error_code")
+            or operation.get("last_error_code"),
         }
     except Exception as exc:
         logger.error(

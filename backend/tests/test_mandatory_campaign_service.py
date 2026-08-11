@@ -61,7 +61,9 @@ class _CampaignDetailService(MandatoryCampaignService):
             "updated_at": "2026-07-20T12:00:00Z",
         }
 
-    def _load_track_titles(self, hospital_id: str, track_ids: set[str]) -> dict[str, str]:
+    def _load_track_titles(
+        self, hospital_id: str, track_ids: set[str]
+    ) -> dict[str, str]:
         return {"55555555-5555-4555-8555-555555555555": "Seguranca"}
 
     def _load_team_scopes(self, campaign_id: UUID, hospital_id: str) -> list[dict]:
@@ -73,7 +75,9 @@ class _CampaignDetailService(MandatoryCampaignService):
     def _load_overrides(self, campaign_id: UUID, hospital_id: str) -> list[dict]:
         return []
 
-    def _load_assignment_summary(self, campaign: dict, hospital_id: str) -> dict[str, int]:
+    def _load_assignment_summary(
+        self, campaign: dict, hospital_id: str
+    ) -> dict[str, int]:
         return {
             "current_count": 0,
             "completed_count": 0,

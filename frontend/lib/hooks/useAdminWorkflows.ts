@@ -10,6 +10,13 @@ export interface PurgeResponse {
   purged_by_table: Record<string, number>;
 }
 
+export type PurgeEndpoint = 'purge' | 'purge-deleted';
+
+export interface DeleteAccountResponse {
+  success: boolean;
+  message: string;
+}
+
 export type UserUpdatePayload = Partial<Pick<User, 'full_name' | 'role' | 'is_focal_point'>>;
 
 export function useDeleteAccount() {
@@ -20,8 +27,9 @@ export function useDeleteAccount() {
     setIsLoading(true);
     setError(null);
     try {
-      return await fetchApi<{ success: boolean; message: string }>('/api/auth/me', {
+      return await fetchApi<DeleteAccountResponse>('/api/auth/me', {
         method: 'DELETE',
+        expectedStatus: 200,
       });
     } catch (cause: unknown) {
       setError(cause);
@@ -48,6 +56,7 @@ export function useUpdateUser() {
       return await fetchApi<{ status: 'updated'; user_id: string }>(`/api/admin/users/${userId}`, {
         method: 'PATCH',
         body: JSON.stringify(changes),
+        expectedStatus: 200,
       });
     } catch (cause: unknown) {
       setError(cause);
@@ -65,11 +74,11 @@ export function usePurgeDeletedRecords() {
   const [error, setError] = useState<unknown>(null);
   const [lastResponse, setLastResponse] = useState<PurgeResponse | null>(null);
 
-  const request = useCallback(async (confirm: boolean) => {
+  const request = useCallback(async (confirm: boolean, endpoint: PurgeEndpoint) => {
     setIsLoading(true);
     setError(null);
     try {
-      const response = await fetchApi<PurgeResponse>('/api/admin/purge?dry_run=' + (!confirm), {
+      const response = await fetchApi<PurgeResponse>(`/api/admin/${endpoint}?dry_run=${!confirm}`, {
         method: 'POST',
         body: JSON.stringify({ confirm }),
       });
@@ -84,8 +93,8 @@ export function usePurgeDeletedRecords() {
   }, []);
 
   return {
-    preview: () => request(false),
-    execute: () => request(true),
+    preview: (endpoint: PurgeEndpoint = 'purge') => request(false, endpoint),
+    execute: (endpoint: PurgeEndpoint = 'purge') => request(true, endpoint),
     isLoading,
     error,
     lastResponse,

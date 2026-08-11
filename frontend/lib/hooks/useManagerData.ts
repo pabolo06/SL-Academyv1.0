@@ -418,11 +418,30 @@ export function useAiTask<T = unknown>(taskId: string | null) {
 
     setIsLoading(true);
 
+    const finishTimeout = () => {
+      if (cancelled) return;
+      cancelled = true;
+      controller.abort();
+      if (timer) clearTimeout(timer);
+      setIsLoading(false);
+      setIsTimeout(true);
+    };
+
+    const timeoutTimer = setTimeout(finishTimeout, MANAGER_AI_TIMEOUT_MS);
+
+    const handleSessionExpired = () => {
+      cancelled = true;
+      controller.abort();
+      if (timer) clearTimeout(timer);
+      clearTimeout(timeoutTimer);
+      setIsLoading(false);
+    };
+    window.addEventListener('sl-academy:session-expired', handleSessionExpired);
+
     const poll = async (): Promise<void> => {
       if (cancelled) return;
       if (queryCount >= MANAGER_AI_MAX_POLLS || Date.now() - startedAt >= MANAGER_AI_TIMEOUT_MS) {
-        setIsLoading(false);
-        setIsTimeout(true);
+        finishTimeout();
         return;
       }
 
@@ -432,16 +451,24 @@ export function useAiTask<T = unknown>(taskId: string | null) {
         if (cancelled) return;
         setTask(nextTask);
         if (MANAGER_AI_TERMINAL_STATUSES.includes(nextTask.status)) {
+          if (timeoutTimer) clearTimeout(timeoutTimer);
           setIsLoading(false);
+          return;
+        }
+
+        if (queryCount >= MANAGER_AI_MAX_POLLS) {
+          finishTimeout();
           return;
         }
 
         const delay = MANAGER_AI_POLL_DELAYS_MS[
           Math.min(queryCount - 1, MANAGER_AI_POLL_DELAYS_MS.length - 1)
         ];
-        timer = setTimeout(() => void poll(), delay);
+        const remainingTime = MANAGER_AI_TIMEOUT_MS - (Date.now() - startedAt);
+        timer = setTimeout(() => void poll(), Math.min(delay, Math.max(remainingTime, 0)));
       } catch (pollError: unknown) {
         if (cancelled || isAbortError(pollError)) return;
+        if (timeoutTimer) clearTimeout(timeoutTimer);
         setError(pollError);
         setIsLoading(false);
       }
@@ -452,6 +479,8 @@ export function useAiTask<T = unknown>(taskId: string | null) {
       cancelled = true;
       controller.abort();
       if (timer) clearTimeout(timer);
+      if (timeoutTimer) clearTimeout(timeoutTimer);
+      window.removeEventListener('sl-academy:session-expired', handleSessionExpired);
     };
   }, [retryToken, sessionKey, taskId]);
 

@@ -13,6 +13,7 @@ jest.mock('@/lib/supabase', () => ({
 }));
 
 import { ApiError } from '@/lib/api';
+import { apiFetch } from '@/lib/fetch';
 
 describe('ApiError', () => {
   it('creates an error with status and message', () => {
@@ -63,5 +64,28 @@ describe('ApiError', () => {
       const error = new ApiError(code, 'Mensagem');
       expect(error.status).toBe(code);
     });
+  });
+});
+
+describe('apiFetch error transport', () => {
+  it('does not retain a raw non-JSON response body in ApiError', async () => {
+    const json = jest.fn().mockRejectedValue(new SyntaxError('invalid json'));
+    const text = jest.fn().mockResolvedValue('raw upstream response with secret-like data');
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: false,
+      status: 503,
+      json,
+      text,
+      headers: new Headers(),
+    });
+
+    await expect(apiFetch('/api/admin/users/user-1/resend-invite')).rejects.toEqual(
+      expect.objectContaining({
+        status: 503,
+        body: undefined,
+        details: undefined,
+      }),
+    );
+    expect(text).not.toHaveBeenCalled();
   });
 });

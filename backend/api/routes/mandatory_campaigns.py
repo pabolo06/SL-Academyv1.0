@@ -34,7 +34,9 @@ doctor_router = APIRouter()
 
 def _require_idempotency_key(value: Optional[str]) -> str:
     if not value or not value.strip():
-        raise HTTPException(status_code=400, detail="Idempotency-Key header is required")
+        raise HTTPException(
+            status_code=400, detail="Idempotency-Key header is required"
+        )
     key = value.strip()
     if len(key) > 255:
         raise HTTPException(status_code=422, detail="Idempotency-Key is too long")
@@ -177,7 +179,10 @@ async def create_mandatory_campaign(
                 hospital_id,
                 campaign_id,
                 None,
-                {"track_id": str(payload.track_id), "status": CampaignStatus.DRAFT.value},
+                {
+                    "track_id": str(payload.track_id),
+                    "status": CampaignStatus.DRAFT.value,
+                },
             ),
         )
         resolved_campaign_id = UUID(str(mutation["response"]["campaign_id"]))
@@ -195,7 +200,9 @@ async def create_mandatory_campaign(
             "Failed to create mandatory campaign",
             extra={"error_type": type(exc).__name__},
         )
-        raise HTTPException(status_code=500, detail="Failed to create campaign") from exc
+        raise HTTPException(
+            status_code=500, detail="Failed to create campaign"
+        ) from exc
 
 
 @router.put("/{campaign_id}/scope", response_model=MandatoryCampaignDetailResponse)
@@ -215,7 +222,9 @@ async def replace_mandatory_campaign_scope(
     endpoint = _mutation_endpoint("scope", hospital_id, actor_id, campaign_id)
 
     try:
-        before = service.get_campaign_detail(campaign_id=campaign_id, hospital_id=hospital_id)
+        before = service.get_campaign_detail(
+            campaign_id=campaign_id, hospital_id=hospital_id
+        )
         new_scope = {
             "team_ids": [str(team_id) for team_id in payload.team_ids],
             "sector_ids": [str(sector_id) for sector_id in payload.sector_ids],
@@ -241,7 +250,9 @@ async def replace_mandatory_campaign_scope(
                 campaign_id,
                 {
                     "team_ids": [item["team_id"] for item in before["team_scopes"]],
-                    "sector_ids": [item["sector_id"] for item in before["sector_scopes"]],
+                    "sector_ids": [
+                        item["sector_id"] for item in before["sector_scopes"]
+                    ],
                     "doctor_overrides": before["doctor_overrides"],
                 },
                 new_scope,
@@ -249,7 +260,9 @@ async def replace_mandatory_campaign_scope(
         )
         if not mutation.get("replayed", False):
             await _invalidate_campaign_caches(hospital_id)
-        result = service.get_campaign_detail(campaign_id=campaign_id, hospital_id=hospital_id)
+        result = service.get_campaign_detail(
+            campaign_id=campaign_id, hospital_id=hospital_id
+        )
         return result
     except HTTPException:
         raise
@@ -258,7 +271,9 @@ async def replace_mandatory_campaign_scope(
             "Failed to replace mandatory campaign scope",
             extra={"campaign_id": str(campaign_id), "error_type": type(exc).__name__},
         )
-        raise HTTPException(status_code=500, detail="Failed to replace campaign scope") from exc
+        raise HTTPException(
+            status_code=500, detail="Failed to replace campaign scope"
+        ) from exc
 
 
 @router.post("/{campaign_id}/activate", response_model=MandatoryCampaignDetailResponse)
@@ -278,7 +293,9 @@ async def activate_mandatory_campaign(
     endpoint = _mutation_endpoint("activate", hospital_id, actor_id, campaign_id)
 
     try:
-        before = service._get_campaign_or_404(campaign_id=campaign_id, hospital_id=hospital_id)
+        before = service._get_campaign_or_404(
+            campaign_id=campaign_id, hospital_id=hospital_id
+        )
         mutation = service.activate_campaign(
             campaign_id=campaign_id,
             hospital_id=hospital_id,
@@ -304,7 +321,9 @@ async def activate_mandatory_campaign(
         response = mutation.get("response")
         if isinstance(response, dict) and response.get("id"):
             return response
-        return service.get_campaign_detail(campaign_id=campaign_id, hospital_id=hospital_id)
+        return service.get_campaign_detail(
+            campaign_id=campaign_id, hospital_id=hospital_id
+        )
     except HTTPException:
         raise
     except Exception as exc:
@@ -312,7 +331,9 @@ async def activate_mandatory_campaign(
             "Failed to activate mandatory campaign",
             extra={"campaign_id": str(campaign_id), "error_type": type(exc).__name__},
         )
-        raise HTTPException(status_code=500, detail="Failed to activate campaign") from exc
+        raise HTTPException(
+            status_code=500, detail="Failed to activate campaign"
+        ) from exc
 
 
 @router.patch("/{campaign_id}/due-date", response_model=MandatoryCampaignResponse)
@@ -332,7 +353,9 @@ async def update_mandatory_campaign_due_date(
     endpoint = _mutation_endpoint("due-date", hospital_id, actor_id, campaign_id)
 
     try:
-        before = service._get_campaign_or_404(campaign_id=campaign_id, hospital_id=hospital_id)
+        before = service._get_campaign_or_404(
+            campaign_id=campaign_id, hospital_id=hospital_id
+        )
         mutation = service.update_due_date(
             campaign_id=campaign_id,
             hospital_id=hospital_id,
@@ -355,7 +378,9 @@ async def update_mandatory_campaign_due_date(
         )
         if not mutation.get("replayed", False):
             await _invalidate_campaign_caches(hospital_id)
-        result = service.get_campaign_detail(campaign_id=campaign_id, hospital_id=hospital_id)
+        result = service.get_campaign_detail(
+            campaign_id=campaign_id, hospital_id=hospital_id
+        )
         return result
     except HTTPException:
         raise
@@ -364,7 +389,9 @@ async def update_mandatory_campaign_due_date(
             "Failed to update mandatory campaign due date",
             extra={"campaign_id": str(campaign_id), "error_type": type(exc).__name__},
         )
-        raise HTTPException(status_code=500, detail="Failed to update campaign due date") from exc
+        raise HTTPException(
+            status_code=500, detail="Failed to update campaign due date"
+        ) from exc
 
 
 @router.post("/{campaign_id}/archive", response_model=MandatoryCampaignStatusResponse)
@@ -383,7 +410,9 @@ async def archive_mandatory_campaign(
     endpoint = _mutation_endpoint("archive", hospital_id, actor_id, campaign_id)
 
     try:
-        before = service._get_campaign_or_404(campaign_id=campaign_id, hospital_id=hospital_id)
+        before = service._get_campaign_or_404(
+            campaign_id=campaign_id, hospital_id=hospital_id
+        )
         mutation = service.archive_campaign(
             campaign_id=campaign_id,
             hospital_id=hospital_id,
@@ -410,4 +439,6 @@ async def archive_mandatory_campaign(
             "Failed to archive mandatory campaign",
             extra={"campaign_id": str(campaign_id), "error_type": type(exc).__name__},
         )
-        raise HTTPException(status_code=500, detail="Failed to archive campaign") from exc
+        raise HTTPException(
+            status_code=500, detail="Failed to archive campaign"
+        ) from exc

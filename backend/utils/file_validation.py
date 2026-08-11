@@ -51,7 +51,9 @@ class FileValidator:
     MAX_SPREADSHEET_SIZE = 10 * 1024 * 1024  # 10MB
 
     @staticmethod
-    def validate_file_size(file: UploadFile, max_size: int, file_type: str = "file") -> None:
+    def validate_file_size(
+        file: UploadFile, max_size: int, file_type: str = "file"
+    ) -> None:
         """
         Validate file size
 
@@ -185,7 +187,9 @@ class FileValidator:
             HTTPException: If validation fails
         """
         # Validate size
-        FileValidator.validate_file_size(file, FileValidator.MAX_SPREADSHEET_SIZE, "spreadsheet")
+        FileValidator.validate_file_size(
+            file, FileValidator.MAX_SPREADSHEET_SIZE, "spreadsheet"
+        )
 
         # Validate type
         mime_type = FileValidator.validate_file_type(

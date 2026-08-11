@@ -3,7 +3,7 @@
  */
 
 import { API_URL } from '../config';
-import { apiFetch, ApiError } from '../fetch';
+import { apiFetch, ApiError, parseRetryAfterSeconds } from '../fetch';
 import { cacheClear } from '../cache';
 import { mutate as mutateGlobal } from 'swr';
 
@@ -13,6 +13,7 @@ let _csrfToken: string | null = null;
 let _csrfPromise: Promise<string> | null = null;
 
 type ApiRequestOptions = RequestInit & {
+  expectedStatus?: number;
   timeoutMs?: number;
   skipIdempotencyKey?: boolean;
 };
@@ -59,6 +60,25 @@ export function getApiErrorCode(body: unknown): string | null {
   return null;
 }
 
+function isInvalidSessionCode(code: string | null): boolean {
+  return code === 'AUTH_SESSION_INVALID' || code === 'AUTH_SESSION_REVOKED';
+}
+
+function getApiErrorMessage(body: unknown): string {
+  if (!body || typeof body !== 'object') return 'Request failed';
+
+  const errorBody = body as ErrorBody;
+  const detail = errorBody.detail;
+  if (typeof detail === 'string') return detail;
+  if (detail && typeof detail === 'object' && 'message' in detail) {
+    const message = (detail as { message?: unknown }).message;
+    if (typeof message === 'string') return message;
+  }
+  if (errorBody.error?.message) return errorBody.error.message;
+  if (errorBody.message) return errorBody.message;
+  return 'Request failed';
+}
+
 export async function getCsrfToken(force = false): Promise<string> {
   if (_csrfPromise) return _csrfPromise;
   if (_csrfToken && !force) return _csrfToken;
@@ -81,11 +101,16 @@ export async function getCsrfToken(force = false): Promise<string> {
         body = undefined;
       }
       if (!response.ok) {
+        const code = getApiErrorCode(body);
+        if (response.status === 401 && isInvalidSessionCode(code)) {
+          clearCsrfToken();
+          await notifySessionExpired();
+        }
         throw new ApiError(
           response.status,
           'Unable to obtain CSRF token',
           body,
-          getApiErrorCode(body),
+          code,
         );
       }
       const token = body && typeof body === 'object'
@@ -127,14 +152,24 @@ function clearSessionPresence(): void {
 async function clearRemoteSWRCache(): Promise<void> {
   // Session-scoped SWR data must not survive the redirect to login. Disabling
   // revalidation also prevents mounted hooks from fetching again with a stale session.
-  await mutateGlobal(() => true, undefined, { revalidate: false });
+  try {
+    await mutateGlobal(() => true, undefined, { revalidate: false });
+  } catch {
+    // Local session markers are still cleared when a cache adapter is unavailable.
+  }
+}
+
+/** Clear browser-side session state after the server has confirmed it. */
+export async function clearClientSessionState(): Promise<void> {
+  clearCsrfToken();
+  cacheClear();
+  await clearRemoteSWRCache();
+  clearSessionPresence();
 }
 
 async function notifySessionExpired(): Promise<void> {
   if (typeof window === 'undefined') return;
-  cacheClear();
-  await clearRemoteSWRCache();
-  clearSessionPresence();
+  await clearClientSessionState();
   window.dispatchEvent(new Event('sl-academy:session-expired'));
 }
 
@@ -152,6 +187,7 @@ export async function fetchApi<T>(
 ): Promise<T> {
   const url = `${API_URL}${endpoint}`;
   const {
+    expectedStatus,
     timeoutMs = 15000,
     skipIdempotencyKey = false,
     signal: externalSignal,
@@ -209,20 +245,25 @@ export async function fetchApi<T>(
         }
         if (
           response.status === 401
-          && (code === 'AUTH_SESSION_INVALID' || code === 'AUTH_SESSION_REVOKED')
+          && isInvalidSessionCode(code)
         ) {
           await notifySessionExpired();
         }
 
-        const error = body as ErrorBody;
-        const detail = error.detail;
-        const msg =
-          typeof detail === 'string'
-            ? detail
-            : typeof detail === 'object' && detail !== null && 'message' in detail
-            ? String(detail.message)
-            : error.error?.message || error.message || 'Request failed';
-        throw new ApiError(response.status, msg, body, code);
+        throw new ApiError(
+          response.status,
+          getApiErrorMessage(body),
+          body,
+          code,
+          parseRetryAfterSeconds(response.headers, response.status),
+        );
+      }
+
+      if (expectedStatus !== undefined && response.status !== expectedStatus) {
+        throw new ApiError(
+          response.status,
+          `Unexpected HTTP status ${response.status}; expected ${expectedStatus}`,
+        );
       }
 
       clearTimeout(timeoutId);
@@ -238,11 +279,7 @@ export async function fetchApi<T>(
     clearTimeout(timeoutId);
     if (error instanceof ApiError) throw error;
     if (isAbortError(error)) throw new ApiError(408, 'Request timeout');
-    const message = error instanceof Error ? error.message : 'Request failed';
-    if (process.env.NODE_ENV !== 'production') {
-      console.error(`API Error at ${url}:`, message);
-    }
-    throw new ApiError(500, message, error);
+    throw new ApiError(503, 'Service unavailable');
   } finally {
     clearTimeout(timeoutId);
     externalSignal?.removeEventListener('abort', abortFromCaller);

@@ -142,8 +142,15 @@ class PAResultsService:
         history_sector_ids = self._value_set(history_rows, "sector_id")
 
         effective_sector_ids = self._campaign_sector_scope_ids(hospital_id, campaign_id)
-        explicit_sector_ids = self._campaign_include_sector_ids(hospital_id, campaign_id)
-        source_ids = effective_sector_ids | explicit_sector_ids | history_sector_ids | t0_sector_ids
+        explicit_sector_ids = self._campaign_include_sector_ids(
+            hospital_id, campaign_id
+        )
+        source_ids = (
+            effective_sector_ids
+            | explicit_sector_ids
+            | history_sector_ids
+            | t0_sector_ids
+        )
 
         if str(campaign.get("status")) == "draft":
             raise HTTPException(status_code=404, detail="Campaign not found")
@@ -166,7 +173,9 @@ class PAResultsService:
             is_active = bool(row.get("is_active"))
             has_history = sector_id in history_sector_ids
             has_t0 = sector_id in t0_sector_ids
-            if not is_active and not (query_params.include_inactive and (has_history or has_t0)):
+            if not is_active and not (
+                query_params.include_inactive and (has_history or has_t0)
+            ):
                 continue
             sources = [
                 source
@@ -232,7 +241,9 @@ class PAResultsService:
         if query_params.sector_id is not None:
             entry_query = entry_query.eq("sector_id", str(query_params.sector_id))
         if query_params.insurance_plan_id is not None:
-            entry_query = entry_query.eq("insurance_plan_id", str(query_params.insurance_plan_id))
+            entry_query = entry_query.eq(
+                "insurance_plan_id", str(query_params.insurance_plan_id)
+            )
         entry_rows = self._rows(entry_query)
         entry_rows = self._filter_competence_range(
             entry_rows,
@@ -289,7 +300,11 @@ class PAResultsService:
         for entry in entry_rows:
             entry_id = str(entry["id"])
             current_version_id = entry.get("current_version_id")
-            version = versions_by_id.get(str(current_version_id)) if current_version_id else None
+            version = (
+                versions_by_id.get(str(current_version_id))
+                if current_version_id
+                else None
+            )
             if version is None:
                 if not query_params.include_void:
                     continue
@@ -333,14 +348,18 @@ class PAResultsService:
         calculated. This preserves the predecessor context needed to produce
         correct ``changed_fields`` even when the predecessor is filtered out.
         """
-        self._validate_context_resource("hospital_sectors", query_params.sector_id, hospital_id)
+        self._validate_context_resource(
+            "hospital_sectors", query_params.sector_id, hospital_id
+        )
         self._validate_context_resource(
             "pa_insurance_plans",
             query_params.insurance_plan_id,
             hospital_id,
         )
 
-        selected_entry_id = str(query_params.entry_id) if query_params.entry_id else None
+        selected_entry_id = (
+            str(query_params.entry_id) if query_params.entry_id else None
+        )
         if query_params.entry_id is not None:
             self._validate_context_resource(
                 "pa_operational_entries",
@@ -376,7 +395,8 @@ class PAResultsService:
             entry_rows = [
                 row
                 for row in entry_rows
-                if self._row_month(row.get("competence_month")) == query_params.competence_month
+                if self._row_month(row.get("competence_month"))
+                == query_params.competence_month
             ]
         if not entry_rows:
             return {"items": [], "next_cursor": None}
@@ -401,7 +421,9 @@ class PAResultsService:
             entry = entry_by_id.get(str(version.get("entry_id")))
             if entry is None:
                 continue
-            if query_params.version_id and str(version.get("id")) != str(query_params.version_id):
+            if query_params.version_id and str(version.get("id")) != str(
+                query_params.version_id
+            ):
                 continue
             if (
                 query_params.version_type
@@ -453,7 +475,9 @@ class PAResultsService:
         rate arithmetic after summing the raw counters for a comparison period.
         """
         if window_days not in (30, 60, 90):
-            raise HTTPException(status_code=422, detail="window_days must be 30, 60 or 90")
+            raise HTTPException(
+                status_code=422, detail="window_days must be 30, 60 or 90"
+            )
 
         campaign, sector, plan = self._analysis_context(
             hospital_id,
@@ -562,7 +586,9 @@ class PAResultsService:
             raise HTTPException(status_code=404, detail="PA analysis context not found")
         campaign, sector, plan = campaign_rows[0], sector_rows[0], plan_rows[0]
         if campaign.get("status") == "draft" or not campaign.get("track_id"):
-            raise HTTPException(status_code=404, detail="PA analysis campaign not available")
+            raise HTTPException(
+                status_code=404, detail="PA analysis campaign not available"
+            )
         if sector.get("deleted_at") is not None:
             raise HTTPException(status_code=404, detail="PA analysis sector not found")
 
@@ -654,7 +680,9 @@ class PAResultsService:
         return {
             "status": "pending",
             "pending_reason": (
-                "completion_below_threshold" if eligible_count else "no_eligible_doctors"
+                "completion_below_threshold"
+                if eligible_count
+                else "no_eligible_doctors"
             ),
             "effective_at": None,
             "fixed_at": None,
@@ -815,7 +843,8 @@ class PAResultsService:
             pending_competences
             or void_competences
             or any(
-                month not in entries or entries[month].get("availability") != "available"
+                month not in entries
+                or entries[month].get("availability") != "available"
                 for month in required
             )
             or not self._after_window_ended(after_months, timezone_name)
@@ -831,7 +860,8 @@ class PAResultsService:
             "before": before,
             "after": after,
             "absolute_differences": {
-                field: after_period[field] - before_period[field] for field in PA_COUNTER_FIELDS
+                field: after_period[field] - before_period[field]
+                for field in PA_COUNTER_FIELDS
             },
             "percentage_point_differences": {
                 key: self._percentage_difference(
@@ -875,7 +905,9 @@ class PAResultsService:
         return {
             "numerator": numerator,
             "denominator": denominator,
-            "percentage": PAResultsService._percentage(Decimal(numerator) * 100 / denominator)
+            "percentage": PAResultsService._percentage(
+                Decimal(numerator) * 100 / denominator
+            )
             if denominator
             else None,
             "state": "available" if denominator else "not_applicable",
@@ -899,7 +931,9 @@ class PAResultsService:
         """Normalize a numeric percentage to six decimal places."""
         if value is None:
             return None
-        decimal = Decimal(str(value)).quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP)
+        decimal = Decimal(str(value)).quantize(
+            Decimal("0.000001"), rounding=ROUND_HALF_UP
+        )
         return float(decimal)
 
     @classmethod
@@ -999,12 +1033,16 @@ class PAResultsService:
             {
                 "p_plan_id": str(plan_id),
                 "p_is_active": payload.is_active,
-                "p_campaign_id": str(payload.campaign_id) if payload.campaign_id else None,
+                "p_campaign_id": str(payload.campaign_id)
+                if payload.campaign_id
+                else None,
                 "p_sector_id": str(payload.sector_id) if payload.sector_id else None,
                 "p_reason": payload.reason,
             },
         )
-        response = self._single_dict(result, "Insurance plan status mutation returned no result")
+        response = self._single_dict(
+            result, "Insurance plan status mutation returned no result"
+        )
         self._audit(
             "pa_insurance_plan.status_changed",
             audit_context,
@@ -1013,7 +1051,9 @@ class PAResultsService:
             {
                 "is_active": payload.is_active,
                 "reason": payload.reason,
-                "campaign_id": str(payload.campaign_id) if payload.campaign_id else None,
+                "campaign_id": str(payload.campaign_id)
+                if payload.campaign_id
+                else None,
                 "sector_id": str(payload.sector_id) if payload.sector_id else None,
             },
         )
@@ -1073,7 +1113,9 @@ class PAResultsService:
         version_id = uuid4()
         audit_created_at = datetime.utcnow().isoformat()
         old_value = self._version_audit_value(
-            self._load_version_for_audit(entry_id, payload.expected_version_id, audit_context),
+            self._load_version_for_audit(
+                entry_id, payload.expected_version_id, audit_context
+            ),
             include_reason=False,
         )
         new_value = self._entry_audit_value(
@@ -1121,7 +1163,9 @@ class PAResultsService:
         version_id = uuid4()
         audit_created_at = datetime.utcnow().isoformat()
         old_value = self._version_audit_value(
-            self._load_version_for_audit(entry_id, payload.expected_version_id, audit_context),
+            self._load_version_for_audit(
+                entry_id, payload.expected_version_id, audit_context
+            ),
             include_reason=False,
         )
         new_value = {
@@ -1164,7 +1208,9 @@ class PAResultsService:
         version_id = uuid4()
         audit_created_at = datetime.utcnow().isoformat()
         old_value = self._version_audit_value(
-            self._load_version_for_audit(entry_id, payload.expected_version_id, audit_context),
+            self._load_version_for_audit(
+                entry_id, payload.expected_version_id, audit_context
+            ),
             include_reason=False,
         )
         new_value = self._entry_audit_value(
@@ -1284,7 +1330,10 @@ class PAResultsService:
                 continue
             key = str(entry_id)
             current = latest.get(key)
-            candidate_key = (str(version.get("created_at") or ""), str(version.get("id") or ""))
+            candidate_key = (
+                str(version.get("created_at") or ""),
+                str(version.get("id") or ""),
+            )
             current_key = (
                 (str(current.get("created_at") or ""), str(current.get("id") or ""))
                 if current
@@ -1322,7 +1371,9 @@ class PAResultsService:
     @staticmethod
     def _sanitize_created_by_name(value: Any) -> str:
         """Remove control characters and bound display names for list responses."""
-        text = "".join(character for character in str(value or "Gestor") if ord(character) >= 32)
+        text = "".join(
+            character for character in str(value or "Gestor") if ord(character) >= 32
+        )
         return text.strip()[:120] or "Gestor"
 
     @staticmethod
@@ -1404,7 +1455,9 @@ class PAResultsService:
         return rows[0] if rows else {"id": str(expected_version_id)}
 
     @staticmethod
-    def _version_audit_value(row: dict[str, Any], include_reason: bool) -> dict[str, Any]:
+    def _version_audit_value(
+        row: dict[str, Any], include_reason: bool
+    ) -> dict[str, Any]:
         """Normalize a persisted version into the audit schema."""
         value: dict[str, Any] = {
             "schema_version": 1,
@@ -1490,7 +1543,9 @@ class PAResultsService:
             raise HTTPException(status_code=404, detail="Campaign not found")
         return rows[0]
 
-    def _campaign_sector_scope_ids(self, hospital_id: str, campaign_id: UUID) -> set[str]:
+    def _campaign_sector_scope_ids(
+        self, hospital_id: str, campaign_id: UUID
+    ) -> set[str]:
         direct = self._value_set(
             self._rows(
                 self.db.table("mandatory_campaign_sector_scopes")
@@ -1521,7 +1576,9 @@ class PAResultsService:
         )
         return direct | {str(row["sector_id"]) for row in teams if row.get("sector_id")}
 
-    def _campaign_include_sector_ids(self, hospital_id: str, campaign_id: UUID) -> set[str]:
+    def _campaign_include_sector_ids(
+        self, hospital_id: str, campaign_id: UUID
+    ) -> set[str]:
         include_doctor_ids = self._value_set(
             self._rows(
                 self.db.table("mandatory_campaign_doctor_overrides")
@@ -1678,7 +1735,9 @@ class PAResultsService:
             encoded, encoded_signature = cursor.split(".", 1)
             raw = encoded.encode("ascii")
             padding = "=" * (-len(encoded_signature) % 4)
-            signature = base64.urlsafe_b64decode((encoded_signature + padding).encode("ascii"))
+            signature = base64.urlsafe_b64decode(
+                (encoded_signature + padding).encode("ascii")
+            )
             expected = hmac.new(CURSOR_SECRET, raw, hashlib.sha256).digest()[:16]
             if not hmac.compare_digest(signature, expected):
                 raise PACursorError("invalid cursor signature")
@@ -1719,7 +1778,9 @@ class PAResultsService:
             },
         )
         if "pa_manager_required" in message:
-            raise HTTPException(status_code=403, detail="Manager access is required") from exc
+            raise HTTPException(
+                status_code=403, detail="Manager access is required"
+            ) from exc
         if "pa_operational_entry_duplicate" in message:
             raise HTTPException(
                 status_code=409,
@@ -1731,30 +1792,48 @@ class PAResultsService:
                 detail="Insurance plan name already exists",
             ) from exc
         if "pa_insurance_plan_not_found" in message:
-            raise HTTPException(status_code=404, detail="Insurance plan not found") from exc
+            raise HTTPException(
+                status_code=404, detail="Insurance plan not found"
+            ) from exc
         if "pa_reactivation_context_invalid" in message:
-            raise HTTPException(status_code=422, detail="Reactivation context is invalid") from exc
+            raise HTTPException(
+                status_code=422, detail="Reactivation context is invalid"
+            ) from exc
         if "pa_insurance_plan_name_invalid" in message:
-            raise HTTPException(status_code=422, detail="Insurance plan name is invalid") from exc
+            raise HTTPException(
+                status_code=422, detail="Insurance plan name is invalid"
+            ) from exc
         if "pa_status_reason_invalid" in message:
-            raise HTTPException(status_code=422, detail="Status reason is invalid") from exc
+            raise HTTPException(
+                status_code=422, detail="Status reason is invalid"
+            ) from exc
         if "pa_entry_not_found" in message:
             raise HTTPException(status_code=404, detail="PA entry not found") from exc
         if "pa_entry_context_invalid" in message:
-            raise HTTPException(status_code=404, detail="PA entry context is invalid") from exc
+            raise HTTPException(
+                status_code=404, detail="PA entry context is invalid"
+            ) from exc
         if "pa_expected_version_conflict" in message:
-            raise HTTPException(status_code=409, detail="Expected PA version is stale") from exc
+            raise HTTPException(
+                status_code=409, detail="Expected PA version is stale"
+            ) from exc
         if "pa_expected_void_version_conflict" in message:
             raise HTTPException(
                 status_code=409,
                 detail="Expected void PA version is stale",
             ) from exc
         if "pa_entry_not_active" in message or "pa_reopen_context_invalid" in message:
-            raise HTTPException(status_code=409, detail="PA entry transition is invalid") from exc
+            raise HTTPException(
+                status_code=409, detail="PA entry transition is invalid"
+            ) from exc
         if "pa_reason_invalid" in message or "pa_counters_required" in message:
-            raise HTTPException(status_code=422, detail="PA entry values are invalid") from exc
+            raise HTTPException(
+                status_code=422, detail="PA entry values are invalid"
+            ) from exc
         if "PA competence_month" in message or "PA counter relationships" in message:
-            raise HTTPException(status_code=422, detail="PA entry values are invalid") from exc
+            raise HTTPException(
+                status_code=422, detail="PA entry values are invalid"
+            ) from exc
         logger.error(
             "PA database operation failed",
             extra={"error_type": type(exc).__name__},

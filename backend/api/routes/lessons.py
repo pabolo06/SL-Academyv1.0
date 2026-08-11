@@ -31,7 +31,9 @@ router = APIRouter()
 
 def _require_completion_idempotency_key(value: Optional[str]) -> str:
     if not value or not value.strip():
-        raise HTTPException(status_code=400, detail="Idempotency-Key header is required")
+        raise HTTPException(
+            status_code=400, detail="Idempotency-Key header is required"
+        )
     key = value.strip()
     if len(key) > 255:
         raise HTTPException(status_code=422, detail="Idempotency-Key is too long")
@@ -63,7 +65,9 @@ async def complete_lesson(
     audit_new_value = {
         "lesson_id": str(lesson_id),
         "completion_method": payload.completion_method.value,
-        "test_attempt_id": str(payload.test_attempt_id) if payload.test_attempt_id else None,
+        "test_attempt_id": str(payload.test_attempt_id)
+        if payload.test_attempt_id
+        else None,
     }
     audit = {
         "event_type": "lesson.completed",
@@ -97,7 +101,9 @@ async def complete_lesson(
     )
     result = mutation.get("response")
     if not isinstance(result, dict):
-        raise HTTPException(status_code=500, detail="Lesson completion returned no result")
+        raise HTTPException(
+            status_code=500, detail="Lesson completion returned no result"
+        )
     response.status_code = (
         status.HTTP_200_OK if mutation.get("replayed") else status.HTTP_201_CREATED
     )
@@ -130,7 +136,9 @@ async def get_all_lessons(
 @router.get("/tracks/{track_id}/lessons", response_model=List[Lesson])
 @cached(ttl=600, prefix="lessons")  # 10 minutes cache
 async def get_track_lessons(
-    track_id: UUID, current_user: dict = Depends(get_current_user), db: Client = Depends(get_db)
+    track_id: UUID,
+    current_user: dict = Depends(get_current_user),
+    db: Client = Depends(get_db),
 ):
     """
     Get all lessons for a track
@@ -151,7 +159,9 @@ async def get_track_lessons(
         )
 
         if not track_response.data:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Track not found")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Track not found"
+            )
 
         # Get lessons ordered by position field
         response = (
@@ -178,7 +188,9 @@ async def get_track_lessons(
 @router.get("/{lesson_id}", response_model=LessonDetail)
 @cached(ttl=600, prefix="lessons")  # 10 minutes cache
 async def get_lesson(
-    lesson_id: UUID, current_user: dict = Depends(get_current_user), db: Client = Depends(get_db)
+    lesson_id: UUID,
+    current_user: dict = Depends(get_current_user),
+    db: Client = Depends(get_db),
 ):
     """
     Get lesson by ID with track info and question counts
@@ -197,7 +209,9 @@ async def get_lesson(
         )
 
         if not response.data:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lesson not found")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Lesson not found"
+            )
 
         lesson_data = response.data
 
@@ -207,7 +221,10 @@ async def get_lesson(
         if lesson_data.get("questions"):
             # questions table does NOT have deleted_at column
             questions_response = (
-                db.table("questions").select("type").eq("lesson_id", str(lesson_id)).execute()
+                db.table("questions")
+                .select("type")
+                .eq("lesson_id", str(lesson_id))
+                .execute()
             )
 
             for q in questions_response.data:
@@ -257,7 +274,9 @@ async def create_lesson(
         )
 
         if not track_response.data:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Track not found")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Track not found"
+            )
 
         # Check for duplicate position in track
         existing_order = (
@@ -293,14 +312,17 @@ async def create_lesson(
 
         if not response.data:
             raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to create lesson"
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to create lesson",
             )
 
         # Invalidate lessons cache for this track
         await invalidate_cache(f"lessons:get_track_lessons:*{lesson.track_id}*")
         await invalidate_cache(f"tracks:get_tracks:*")
 
-        logger.info(f"Lesson created: {response.data[0]['id']} by {current_user['email']}")
+        logger.info(
+            f"Lesson created: {response.data[0]['id']} by {current_user['email']}"
+        )
 
         return Lesson(**response.data[0])
 
@@ -342,7 +364,9 @@ async def update_lesson(
         )
 
         if not current_lesson.data:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lesson not found")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Lesson not found"
+            )
 
         # Build update data
         update_data = {}
@@ -388,10 +412,14 @@ async def update_lesson(
         )
 
         if not response.data:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lesson not found")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Lesson not found"
+            )
 
         # Invalidate lessons cache
-        await invalidate_cache(f"lessons:get_track_lessons:*{current_lesson.data['track_id']}*")
+        await invalidate_cache(
+            f"lessons:get_track_lessons:*{current_lesson.data['track_id']}*"
+        )
         await invalidate_cache(f"lessons:get_lesson:*{lesson_id}*")
         await invalidate_cache(f"tracks:get_tracks:*")
 
@@ -437,7 +465,9 @@ async def delete_lesson(
         )
 
         if not lesson_response.data:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lesson not found")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Lesson not found"
+            )
 
         track_id = lesson_response.data["track_id"]
 
@@ -510,7 +540,8 @@ async def submit_lesson_feedback(
 
         if not response.data:
             raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to save feedback"
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to save feedback",
             )
 
         logger.info(

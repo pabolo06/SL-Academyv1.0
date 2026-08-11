@@ -24,8 +24,8 @@ export const aiApi = {
     }),
   sendMessage: (data: AssistantRequest) =>
     fetchApi<AiTaskAccepted>('/api/ai/assistant', { method: 'POST', body: JSON.stringify(data) }),
-  getTask: (taskId: string) =>
-    fetchApi<AiTaskStatus>(`/api/ai/task/${taskId}`),
+  getTask: (taskId: string, signal?: AbortSignal) =>
+    fetchApi<AiTaskStatus>(`/api/ai/task/${taskId}`, { signal }),
   suggestManagerIntervention: (
     data: ManagerAIInterventionSuggestionRequest,
     idempotencyKey?: string,

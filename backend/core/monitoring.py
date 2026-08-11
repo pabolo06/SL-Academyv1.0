@@ -53,7 +53,10 @@ def init_sentry():
     except ImportError:
         logger.warning("sentry-sdk not installed. Install with: pip install sentry-sdk")
     except Exception as e:
-        logger.error(f"Failed to initialize Sentry: {e}")
+        logger.error(
+            "Failed to initialize Sentry.",
+            extra={"environment": SENTRY_ENVIRONMENT, "error_type": type(e).__name__},
+        )
 
 
 def capture_exception(error: Exception, context: Optional[dict] = None):
@@ -75,9 +78,15 @@ def capture_exception(error: Exception, context: Optional[dict] = None):
         else:
             sentry_sdk.capture_exception(error)
     except ImportError:
-        logger.error(f"Exception occurred but Sentry not available: {error}", exc_info=True)
+        logger.error(
+            "Exception occurred but Sentry is not available.",
+            extra={"error_type": type(error).__name__},
+        )
     except Exception as e:
-        logger.error(f"Failed to capture exception in Sentry: {e}", exc_info=True)
+        logger.error(
+            "Failed to capture exception in Sentry.",
+            extra={"error_type": type(e).__name__},
+        )
 
 
 def capture_message(message: str, level: str = "info", context: Optional[dict] = None):
@@ -102,10 +111,15 @@ def capture_message(message: str, level: str = "info", context: Optional[dict] =
     except ImportError:
         logger.log(getattr(logging, level.upper(), logging.INFO), message)
     except Exception as e:
-        logger.error(f"Failed to capture message in Sentry: {e}")
+        logger.error(
+            "Failed to capture message in Sentry.",
+            extra={"error_type": type(e).__name__},
+        )
 
 
-def set_user_context(user_id: str, email: Optional[str] = None, hospital_id: Optional[str] = None):
+def set_user_context(
+    user_id: str, email: Optional[str] = None, hospital_id: Optional[str] = None
+):
     """
     Set user context for error tracking.
 
@@ -130,11 +144,17 @@ def set_user_context(user_id: str, email: Optional[str] = None, hospital_id: Opt
     except ImportError:
         pass
     except Exception as e:
-        logger.error(f"Failed to set user context: {e}")
+        logger.error(
+            "Failed to set user context.",
+            extra={"error_type": type(e).__name__},
+        )
 
 
 def add_breadcrumb(
-    message: str, category: str = "default", level: str = "info", data: Optional[dict] = None
+    message: str,
+    category: str = "default",
+    level: str = "info",
+    data: Optional[dict] = None,
 ):
     """
     Add a breadcrumb for debugging context.
@@ -148,11 +168,16 @@ def add_breadcrumb(
     try:
         import sentry_sdk
 
-        sentry_sdk.add_breadcrumb(message=message, category=category, level=level, data=data or {})
+        sentry_sdk.add_breadcrumb(
+            message=message, category=category, level=level, data=data or {}
+        )
     except ImportError:
         pass
     except Exception as e:
-        logger.error(f"Failed to add breadcrumb: {e}")
+        logger.error(
+            "Failed to add breadcrumb.",
+            extra={"error_type": type(e).__name__},
+        )
 
 
 def monitor_performance(operation_name: str):
@@ -173,7 +198,9 @@ def monitor_performance(operation_name: str):
             try:
                 import sentry_sdk
 
-                with sentry_sdk.start_span(op=operation_name, description=func.__name__):
+                with sentry_sdk.start_span(
+                    op=operation_name, description=func.__name__
+                ):
                     result = await func(*args, **kwargs)
             except ImportError:
                 result = await func(*args, **kwargs)
@@ -195,7 +222,9 @@ def monitor_performance(operation_name: str):
             try:
                 import sentry_sdk
 
-                with sentry_sdk.start_span(op=operation_name, description=func.__name__):
+                with sentry_sdk.start_span(
+                    op=operation_name, description=func.__name__
+                ):
                     result = func(*args, **kwargs)
             except ImportError:
                 result = func(*args, **kwargs)
@@ -236,7 +265,9 @@ class PerformanceMonitor:
         try:
             import sentry_sdk
 
-            self.span = sentry_sdk.start_span(op=self.operation_name, description=self.description)
+            self.span = sentry_sdk.start_span(
+                op=self.operation_name, description=self.description
+            )
             self.span.__enter__()
         except ImportError:
             pass
@@ -251,11 +282,19 @@ class PerformanceMonitor:
 
         # Log slow operations
         if duration > 1.0:
-            logger.warning(f"Slow operation: {self.operation_name} took {duration:.2f}s")
+            logger.warning(
+                f"Slow operation: {self.operation_name} took {duration:.2f}s"
+            )
 
         # Log errors
         if exc_type:
-            logger.error(f"Error in {self.operation_name}: {exc_val}", exc_info=True)
+            logger.error(
+                "Error in monitored operation.",
+                extra={
+                    "operation": self.operation_name,
+                    "error_type": exc_type.__name__,
+                },
+            )
 
         return False  # Don't suppress exceptions
 
@@ -318,6 +357,9 @@ def security_dependency_unavailable_alert(
 ) -> None:
     """Emit a safe operational signal without logging dependency details."""
     metrics.increment("security_dependency_unavailable")
+    metrics.increment(
+        "security_dependency_unavailable", tags={"dependency": dependency}
+    )
     logger.error(
         "Security dependency unavailable.",
         extra={

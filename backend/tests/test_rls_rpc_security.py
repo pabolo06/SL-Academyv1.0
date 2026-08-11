@@ -103,8 +103,11 @@ client = TestClient(app, raise_server_exceptions=False)
 
 def _auth_patches(user: dict):
     return [
-        patch("middleware.auth.session_manager.get_session", return_value=user),
-        patch("utils.session.session_manager.get_session", return_value=user),
+        patch("middleware.auth.session_manager.get_session", return_value=None),
+        patch(
+            "middleware.auth.SessionValidationMiddleware._get_session_from_bearer",
+            return_value=user,
+        ),
     ]
 
 
@@ -203,7 +206,9 @@ class TestMultiTenantIsolation:
 
         # DB was called with hospital_id filter (check eq was called with HOSP_A)
         calls_on_swap_table = [
-            c for c in db.table.call_args_list if c.args and c.args[0] == "shift_swap_requests"
+            c
+            for c in db.table.call_args_list
+            if c.args and c.args[0] == "shift_swap_requests"
         ]
         assert calls_on_swap_table, "shift_swap_requests table should have been queried"
 
@@ -338,7 +343,9 @@ class TestApproveShiftSwapAtomicRPC:
 
         patches = _auth_patches(MOCK_MANAGER_A)
         with patches[0], patches[1]:
-            with patch("api.routes.shift_swap.validate_swap_constraints", return_value=valid):
+            with patch(
+                "api.routes.shift_swap.validate_swap_constraints", return_value=valid
+            ):
                 with patch("core.database.Database") as mD:
                     mD.get_client.return_value = mock_svc
                     with patch(
@@ -383,7 +390,9 @@ class TestApproveShiftSwapAtomicRPC:
 
         patches = _auth_patches(MOCK_MANAGER_A)
         with patches[0], patches[1]:
-            with patch("api.routes.shift_swap.validate_swap_constraints", return_value=valid):
+            with patch(
+                "api.routes.shift_swap.validate_swap_constraints", return_value=valid
+            ):
                 with patch("core.database.Database") as mD:
                     mD.get_client.return_value = mock_svc
                     with patch(
@@ -396,7 +405,7 @@ class TestApproveShiftSwapAtomicRPC:
                         )
 
         assert resp.status_code == 409
-        assert "team" in resp.json()["detail"].lower()
+        assert "team" in resp.json()["detail"]["message"].lower()
 
     def test_rpc_target_not_active_in_team_surfaces_409(self) -> None:
         """
@@ -419,7 +428,9 @@ class TestApproveShiftSwapAtomicRPC:
 
         patches = _auth_patches(MOCK_MANAGER_A)
         with patches[0], patches[1]:
-            with patch("api.routes.shift_swap.validate_swap_constraints", return_value=valid):
+            with patch(
+                "api.routes.shift_swap.validate_swap_constraints", return_value=valid
+            ):
                 with patch("core.database.Database") as mD:
                     mD.get_client.return_value = mock_svc
                     with patch(
@@ -432,7 +443,7 @@ class TestApproveShiftSwapAtomicRPC:
                         )
 
         assert resp.status_code == 409
-        assert "team" in resp.json()["detail"].lower()
+        assert "team" in resp.json()["detail"]["message"].lower()
 
     def test_rpc_swap_not_pending_surfaces_409(self) -> None:
         """
@@ -455,7 +466,9 @@ class TestApproveShiftSwapAtomicRPC:
 
         patches = _auth_patches(MOCK_MANAGER_A)
         with patches[0], patches[1]:
-            with patch("api.routes.shift_swap.validate_swap_constraints", return_value=valid):
+            with patch(
+                "api.routes.shift_swap.validate_swap_constraints", return_value=valid
+            ):
                 with patch("core.database.Database") as mD:
                     mD.get_client.return_value = mock_svc
                     with patch(
@@ -529,7 +542,9 @@ class TestApproveShiftSwapAtomicRPC:
 
         patches = _auth_patches(MOCK_MANAGER_A)
         with patches[0], patches[1]:
-            with patch("api.routes.shift_swap.validate_swap_constraints", return_value=valid):
+            with patch(
+                "api.routes.shift_swap.validate_swap_constraints", return_value=valid
+            ):
                 with patch("core.database.Database") as mD:
                     mD.get_client.return_value = mock_svc
                     with patch(
@@ -542,7 +557,9 @@ class TestApproveShiftSwapAtomicRPC:
                                 headers={"Origin": "http://localhost:3000"},
                             )
 
-        assert resp.status_code == 200, f"Expected 200, got {resp.status_code}: {resp.text}"
+        assert (
+            resp.status_code == 200
+        ), f"Expected 200, got {resp.status_code}: {resp.text}"
 
         # Both tables must be updated together after the successful RPC
         assert db_state["swap_status"] == ShiftSwapStatus.APPROVED_MANUAL.value, (
@@ -580,7 +597,9 @@ class TestApproveShiftSwapAtomicRPC:
         snapshot_doctor = db_state["slot_doctor_id"]
 
         db = MagicMock()
-        db.table.return_value = _chain([{**PENDING_SWAP_A, "status": db_state["swap_status"]}])
+        db.table.return_value = _chain(
+            [{**PENDING_SWAP_A, "status": db_state["swap_status"]}]
+        )
         _override_db(db)
 
         from models.shift_swap import SwapValidationResult
@@ -603,7 +622,9 @@ class TestApproveShiftSwapAtomicRPC:
 
         patches = _auth_patches(MOCK_MANAGER_A)
         with patches[0], patches[1]:
-            with patch("api.routes.shift_swap.validate_swap_constraints", return_value=valid):
+            with patch(
+                "api.routes.shift_swap.validate_swap_constraints", return_value=valid
+            ):
                 with patch("core.database.Database") as mD:
                     mD.get_client.return_value = mock_svc
                     with patch(
@@ -616,9 +637,9 @@ class TestApproveShiftSwapAtomicRPC:
                         )
 
         # Route must surface 409 for this revalidation failure
-        assert resp.status_code == 409, (
-            f"Expected 409 from revalidation failure, got {resp.status_code}: {resp.text}"
-        )
+        assert (
+            resp.status_code == 409
+        ), f"Expected 409 from revalidation failure, got {resp.status_code}: {resp.text}"
 
         # Critical: both tables must remain in initial state (atomic rollback confirmed)
         assert db_state["swap_status"] == snapshot_status, (
@@ -695,7 +716,9 @@ class TestMigrationTenantAndAtomicityGuards:
         assert f"EXECUTE FUNCTION public.{function_name}();" in sql
 
     @pytest.mark.parametrize("table_name", ["hospital_sectors", "hospital_teams"])
-    def test_new_manager_tables_scope_rls_to_session_hospital(self, table_name: str) -> None:
+    def test_new_manager_tables_scope_rls_to_session_hospital(
+        self, table_name: str
+    ) -> None:
         sql = _migration_sql(self.FOUNDATION_MIGRATION)
         policy_start = sql.index(f'CREATE POLICY "{table_name}_insert"')
         policy_end = sql.index(";", policy_start)
@@ -719,7 +742,9 @@ class TestMigrationTenantAndAtomicityGuards:
         schedule_rls_sql = _migration_sql("024_fix_rls_all_tables.sql")
 
         assert "s.hospital_id = public.user_hospital_id()" in schedule_rls_sql
-        assert "NEW.hospital_id IS DISTINCT FROM v_schedule_hospital_id" in foundation_sql
+        assert (
+            "NEW.hospital_id IS DISTINCT FROM v_schedule_hospital_id" in foundation_sql
+        )
         assert "ht.hospital_id = v_schedule_hospital_id" in foundation_sql
         assert "p.hospital_id = v_schedule_hospital_id" in foundation_sql
 
@@ -731,7 +756,12 @@ class TestMigrationTenantAndAtomicityGuards:
         function_end = sql.index("$$;", function_start)
         function_sql = sql[function_start:function_end]
 
-        for final_status in ("APPROVED_MANUAL", "APPROVED_AUTO", "REJECTED", "CANCELLED"):
+        for final_status in (
+            "APPROVED_MANUAL",
+            "APPROVED_AUTO",
+            "REJECTED",
+            "CANCELLED",
+        ):
             assert final_status in function_sql
         assert "NEW.status IS DISTINCT FROM OLD.status" in function_sql
         assert "final swap status cannot be changed" in function_sql
@@ -767,7 +797,12 @@ class TestCSRFFeatureMutationMatrix:
     """Every write endpoint and compatibility alias rejects an untrusted source first."""
 
     CASES = [
-        ("POST", "/api/manager/teams", {"name": "Team", "new_sector_name": "Sector"}, "manager"),
+        (
+            "POST",
+            "/api/manager/teams",
+            {"name": "Team", "new_sector_name": "Sector"},
+            "manager",
+        ),
         ("PUT", f"/api/manager/teams/{TEAM_A}", {"name": "Renamed"}, "manager"),
         ("PATCH", f"/api/manager/teams/{TEAM_A}", {"name": "Renamed"}, "manager"),
         (
@@ -793,19 +828,34 @@ class TestCSRFFeatureMutationMatrix:
         (
             "POST",
             "/api/schedule/slots",
-            {"doctor_id": DOC_A, "team_id": TEAM_A, "slot_date": TOMORROW, "shift_type": "morning"},
+            {
+                "doctor_id": DOC_A,
+                "team_id": TEAM_A,
+                "slot_date": TOMORROW,
+                "shift_type": "morning",
+            },
             "manager",
         ),
         (
             "POST",
             f"/api/schedule/{REQ_A}/slots",
-            {"doctor_id": DOC_A, "team_id": TEAM_A, "slot_date": TOMORROW, "shift_type": "morning"},
+            {
+                "doctor_id": DOC_A,
+                "team_id": TEAM_A,
+                "slot_date": TOMORROW,
+                "shift_type": "morning",
+            },
             "manager",
         ),
         (
             "PUT",
             f"/api/schedule/slots/{SLOT_A}",
-            {"doctor_id": DOC_A, "team_id": TEAM_A, "slot_date": TOMORROW, "shift_type": "morning"},
+            {
+                "doctor_id": DOC_A,
+                "team_id": TEAM_A,
+                "slot_date": TOMORROW,
+                "shift_type": "morning",
+            },
             "manager",
         ),
         ("PATCH", f"/api/schedule/slots/{SLOT_A}/team", {"team_id": TEAM_A}, "manager"),
@@ -824,7 +874,12 @@ class TestCSRFFeatureMutationMatrix:
             "doctor",
         ),
         ("POST", f"/api/shift-swap/approve/{REQ_A}", None, "manager"),
-        ("POST", f"/api/shift-swap/reject/{REQ_A}", {"reason": "Coverage risk"}, "manager"),
+        (
+            "POST",
+            f"/api/shift-swap/reject/{REQ_A}",
+            {"reason": "Coverage risk"},
+            "manager",
+        ),
         ("POST", f"/api/shift-swap/cancel/{REQ_A}", None, "doctor"),
         ("DELETE", f"/api/shift-swap/request/{REQ_A}", None, "doctor"),
         ("DELETE", f"/api/shift-swap/history/{REQ_A}", None, "doctor"),
@@ -870,7 +925,7 @@ class TestCSRFFeatureMutationMatrix:
                 )
 
         assert response.status_code == 403, response.text
-        assert "origin" in response.json()["detail"].lower()
+        assert "origin" in response.json()["detail"]["message"].lower()
         assert db.mock_calls == []
         team_service.assert_not_called()
 
@@ -906,7 +961,7 @@ class TestCSRFProtectionShiftSwap:
             )
 
         assert resp.status_code == 403
-        assert "origin" in resp.json()["detail"].lower()
+        assert "origin" in resp.json()["detail"]["message"].lower()
         db.table.assert_not_called()
 
     def test_swap_request_wrong_origin_returns_403(self) -> None:
@@ -937,7 +992,7 @@ class TestCSRFProtectionShiftSwap:
             resp = client.post(f"/api/shift-swap/approve/{REQ_A}")
 
         assert resp.status_code == 403
-        assert "origin" in resp.json()["detail"].lower()
+        assert "origin" in resp.json()["detail"]["message"].lower()
 
     def test_swap_approve_wrong_origin_returns_403(self) -> None:
         """POST /api/shift-swap/approve/{id} with non-allowed Origin → 403."""
@@ -968,7 +1023,7 @@ class TestCSRFProtectionShiftSwap:
             )
 
         assert resp.status_code == 403
-        assert "origin" in resp.json()["detail"].lower()
+        assert "origin" in resp.json()["detail"]["message"].lower()
 
     def test_swap_reject_wrong_origin_returns_403(self) -> None:
         """POST /api/shift-swap/reject/{id} with non-allowed Origin → 403."""
@@ -997,7 +1052,7 @@ class TestCSRFProtectionShiftSwap:
             resp = client.post(f"/api/shift-swap/cancel/{REQ_A}")
 
         assert resp.status_code == 403
-        assert "origin" in resp.json()["detail"].lower()
+        assert "origin" in resp.json()["detail"]["message"].lower()
 
     def test_allowed_referer_accepted_instead_of_origin(self) -> None:
         """Referer from an allowed domain is accepted when no Origin header present."""
@@ -1016,7 +1071,10 @@ class TestCSRFProtectionShiftSwap:
             )
 
         # Must NOT be rejected by CSRF check (may fail for other reasons)
-        assert resp.status_code != 403 or "origin" not in resp.json().get("detail", "").lower()
+        assert (
+            resp.status_code != 403
+            or "origin" not in resp.json().get("detail", {}).get("message", "").lower()
+        )
 
 
 class TestCSRFProtectionScheduleSlots:
@@ -1050,7 +1108,7 @@ class TestCSRFProtectionScheduleSlots:
             resp = client.post("/api/schedule/slots", json=self.SLOT_PAYLOAD)
 
         assert resp.status_code == 403
-        assert "origin" in resp.json()["detail"].lower()
+        assert "origin" in resp.json()["detail"]["message"].lower()
         db.table.assert_not_called()
 
     def test_post_slots_wrong_origin_returns_403(self) -> None:
@@ -1084,7 +1142,7 @@ class TestCSRFProtectionScheduleSlots:
             )
 
         assert resp.status_code == 403
-        assert "origin" in resp.json()["detail"].lower()
+        assert "origin" in resp.json()["detail"]["message"].lower()
 
     def test_patch_slot_team_wrong_origin_returns_403(self) -> None:
         """PATCH /api/schedule/slots/{id}/team with wrong Origin → 403."""
@@ -1116,7 +1174,7 @@ class TestCSRFProtectionScheduleSlots:
             )
 
         assert resp.status_code == 403
-        assert "origin" in resp.json()["detail"].lower()
+        assert "origin" in resp.json()["detail"]["message"].lower()
 
     def test_put_slot_wrong_origin_returns_403(self) -> None:
         """PUT /api/schedule/slots/{id} with wrong Origin → 403."""
@@ -1199,9 +1257,9 @@ class TestCSRFProtectionManagerTeams:
             )
 
         assert resp.status_code == 403
-        assert "origin" in resp.json()["detail"].lower(), (
-            f"Detail must mention 'origin'; got: {resp.json().get('detail')!r}"
-        )
+        assert (
+            "origin" in resp.json()["detail"]["message"].lower()
+        ), f"Detail must mention 'origin'; got: {resp.json().get('detail')!r}"
         # No DB write must have occurred
         db.table.assert_not_called()
 
@@ -1223,9 +1281,9 @@ class TestCSRFProtectionManagerTeams:
             )
 
         assert resp.status_code == 403
-        assert "origin" in resp.json()["detail"].lower(), (
-            f"Detail must mention 'origin'; got: {resp.json().get('detail')!r}"
-        )
+        assert (
+            "origin" in resp.json()["detail"]["message"].lower()
+        ), f"Detail must mention 'origin'; got: {resp.json().get('detail')!r}"
         db.table.assert_not_called()
 
     def test_allowed_referer_accepted_for_manager_teams(self) -> None:
@@ -1250,7 +1308,9 @@ class TestCSRFProtectionManagerTeams:
 
         # Must NOT be blocked by CSRF (may fail for other reasons but not 403 origin)
         if resp.status_code == 403:
-            assert "origin" not in resp.json().get("detail", "").lower(), (
+            assert (
+                "origin" not in resp.json().get("detail", {}).get("message", "").lower()
+            ), (
                 "Request with valid Referer must not be CSRF-blocked; "
                 f"got detail: {resp.json().get('detail')!r}"
             )
@@ -1277,7 +1337,9 @@ class TestNoServiceRoleKeyInAuth:
     def teardown_method(self) -> None:
         _clear()
 
-    def test_authenticated_call_does_not_require_service_role_key(self) -> None:
+    def test_authenticated_call_does_not_require_service_role_key(
+        self, monkeypatch
+    ) -> None:
         """
         An authenticated API call must succeed even if SUPABASE_SERVICE_ROLE_KEY
         is set to a dummy value (as in the test env), proving that user auth
@@ -1288,10 +1350,9 @@ class TestNoServiceRoleKeyInAuth:
         db.table.return_value = _chain([])
         _override_db(db)
 
-        # Ensure test env has only a dummy service key (not a real one)
-        assert os.environ.get("SUPABASE_SERVICE_KEY", "").startswith("eyJ"), (
-            "Test env should use a dummy JWT, not a real service role key"
-        )
+        # Keep this structural test independent from import order and host env.
+        monkeypatch.setenv("SUPABASE_SERVICE_KEY", "dummy-service-key")
+        assert os.environ["SUPABASE_SERVICE_KEY"] == "dummy-service-key"
 
         patches = _auth_patches(MOCK_MANAGER_A)
         with patches[0], patches[1]:
@@ -1395,7 +1456,10 @@ class TestSecurityDependencyFailureMatrix:
 
             if flow == "refresh":
                 stack.enter_context(
-                    patch("api.routes.auth.session_manager.refresh_session", side_effect=failure)
+                    patch(
+                        "api.routes.auth.session_manager.refresh_session",
+                        side_effect=failure,
+                    )
                 )
                 response = client.post("/api/auth/refresh")
             elif flow == "logout":
@@ -1403,16 +1467,24 @@ class TestSecurityDependencyFailureMatrix:
                     patch("api.routes.auth.validate_mutation_source", return_value=None)
                 )
                 stack.enter_context(
-                    patch("api.routes.auth.session_manager.destroy_session", side_effect=failure)
+                    patch(
+                        "api.routes.auth.session_manager.destroy_session",
+                        side_effect=failure,
+                    )
                 )
                 response = client.post("/api/auth/logout")
             elif flow == "purge":
                 _override_db(MagicMock())
                 stack.enter_context(
-                    patch("api.routes.admin.validate_mutation_source", return_value=None)
+                    patch(
+                        "api.routes.admin.validate_mutation_source", return_value=None
+                    )
                 )
                 stack.enter_context(
-                    patch("api.routes.admin.purge_service.purge_all_tables", side_effect=failure)
+                    patch(
+                        "api.routes.admin.purge_service.purge_all_tables",
+                        side_effect=failure,
+                    )
                 )
                 response = client.post("/api/admin/purge", json={"confirm": True})
             elif flow == "admin_cache":
@@ -1437,9 +1509,9 @@ class TestSecurityDependencyFailureMatrix:
         self._assert_unavailable(response)
 
     def test_logout_idempotency_is_the_only_success_exception(self) -> None:
-        auth_source = (Path(__file__).resolve().parents[1] / "api/routes/auth.py").read_text(
-            encoding="utf-8"
-        )
+        auth_source = (
+            Path(__file__).resolve().parents[1] / "api/routes/auth.py"
+        ).read_text(encoding="utf-8")
         middleware_source = (
             Path(__file__).resolve().parents[1] / "middleware/auth.py"
         ).read_text(encoding="utf-8")
@@ -1449,12 +1521,12 @@ class TestSecurityDependencyFailureMatrix:
         assert "already_revoked=True" in auth_source
 
     def test_redis_cache_health_never_reports_disabled_as_success(self) -> None:
-        cache_source = (Path(__file__).resolve().parents[1] / "core/cache.py").read_text(
-            encoding="utf-8"
-        )
-        admin_source = (Path(__file__).resolve().parents[1] / "api/routes/admin.py").read_text(
-            encoding="utf-8"
-        )
+        cache_source = (
+            Path(__file__).resolve().parents[1] / "core/cache.py"
+        ).read_text(encoding="utf-8")
+        admin_source = (
+            Path(__file__).resolve().parents[1] / "api/routes/admin.py"
+        ).read_text(encoding="utf-8")
 
         assert "class CacheDependencyUnavailable" in cache_source
         assert "raise CacheDependencyUnavailable" in cache_source
@@ -1466,14 +1538,16 @@ class TestTenantScopedQueriesAndRLSAssertions:
     """Verify source-level tenant filters and database RLS enablement."""
 
     def test_purge_queries_require_session_hospital_id(self) -> None:
-        source = (Path(__file__).resolve().parents[1] / "utils/purge_deleted.py").read_text(
-            encoding="utf-8"
-        )
+        source = (
+            Path(__file__).resolve().parents[1] / "utils/purge_deleted.py"
+        ).read_text(encoding="utf-8")
         assert source.count(".eq(hospital_filter_column, str(hospital_id))") >= 2
         assert "hospital_id: str" in source
         assert "request" not in source
 
-    def test_ai_queries_require_hospital_id_and_do_not_accept_client_tenant(self) -> None:
+    def test_ai_queries_require_hospital_id_and_do_not_accept_client_tenant(
+        self,
+    ) -> None:
         source = (
             Path(__file__).resolve().parents[1] / "services/manager_ai_service.py"
         ).read_text(encoding="utf-8")
@@ -1482,24 +1556,44 @@ class TestTenantScopedQueriesAndRLSAssertions:
         assert '.eq("lessons.tracks.hospital_id", hospital_id)' in source
         assert "payload.hospital_id" not in source
 
-    def test_admin_queries_filter_session_hospital_and_models_reject_client_tenant(self) -> None:
-        source = (Path(__file__).resolve().parents[1] / "api/routes/admin.py").read_text(
-            encoding="utf-8"
-        )
+    def test_admin_queries_filter_session_hospital_and_models_reject_client_tenant(
+        self,
+    ) -> None:
+        source = (
+            Path(__file__).resolve().parents[1] / "api/routes/admin.py"
+        ).read_text(encoding="utf-8")
         assert source.count('.eq("hospital_id", hospital_id)') >= 1
         assert "class PurgeRequest" in source
-        assert "hospital_id" not in source[
-            source.index("class PurgeRequest"):source.index("router =")
-        ]
-        assert "hospital_id" not in source[
-            source.index("class UpdateUserRequest"):source.index("class PurgeRequest")
-        ]
+        assert (
+            "hospital_id"
+            not in source[
+                source.index("class PurgeRequest") : source.index(
+                    "router ="
+                )  # noqa: E203
+            ]
+        )
+        assert (
+            "hospital_id"
+            not in source[
+                source.index("class UpdateUserRequest") : source.index(  # noqa: E203
+                    "class PurgeRequest"
+                )
+            ]
+        )
 
     def test_rls_is_enabled_for_business_tables_used_by_these_flows(self) -> None:
         migrations = Path(__file__).resolve().parents[2] / "supabase" / "migrations"
-        sql = "\n".join(path.read_text(encoding="utf-8") for path in migrations.glob("*.sql"))
+        sql = "\n".join(
+            path.read_text(encoding="utf-8") for path in migrations.glob("*.sql")
+        )
 
-        for table_name in ("profiles", "tracks", "doubts", "test_attempts", "hospital_teams"):
+        for table_name in (
+            "profiles",
+            "tracks",
+            "doubts",
+            "test_attempts",
+            "hospital_teams",
+        ):
             assert re.search(
                 rf"ALTER TABLE (?:public\.)?{table_name}\s+ENABLE ROW LEVEL SECURITY",
                 sql,

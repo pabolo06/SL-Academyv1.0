@@ -347,7 +347,9 @@ class PAOperationalEntryListItem(_ResponseModel):
 class PAOperationalEntryListResponse(_ResponseModel):
     """Cursor-paginated operational entry response."""
 
-    items: list[PAOperationalEntryListItem] = Field(default_factory=list, max_length=100)
+    items: list[PAOperationalEntryListItem] = Field(
+        default_factory=list, max_length=100
+    )
     next_cursor: str | None = None
 
 

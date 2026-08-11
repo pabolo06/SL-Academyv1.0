@@ -14,7 +14,9 @@ class LoginRequest(BaseModel):
 
     email: EmailStr = Field(..., description="User email address")
     password: str = Field(..., min_length=8, description="User password")
-    accept_terms: bool = Field(..., description="User consent to terms and privacy policy")
+    accept_terms: bool = Field(
+        ..., description="User consent to terms and privacy policy"
+    )
 
 
 class LoginResponse(BaseModel):

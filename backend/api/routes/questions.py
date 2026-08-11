@@ -27,7 +27,11 @@ class QuestionUpdate(BaseModel):
 
     @validator("correct_option_index")
     def validate_correct_option(cls, v, values):
-        if v is not None and values.get("options") is not None and v >= len(values["options"]):
+        if (
+            v is not None
+            and values.get("options") is not None
+            and v >= len(values["options"])
+        ):
             raise ValueError("correct_option_index must be within options range")
         return v
 
@@ -42,7 +46,9 @@ def _get_admin_db() -> Client:
     return Database.get_client()
 
 
-def _assert_lesson_in_user_hospital(admin_db: Client, lesson_id: UUID, hospital_id: str) -> None:
+def _assert_lesson_in_user_hospital(
+    admin_db: Client, lesson_id: UUID, hospital_id: str
+) -> None:
     lesson_response = (
         admin_db.table("lessons")
         .select("id, tracks!inner(hospital_id)")
@@ -53,7 +59,9 @@ def _assert_lesson_in_user_hospital(admin_db: Client, lesson_id: UUID, hospital_
         .execute()
     )
     if not (lesson_response.data or []):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lesson not found")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Lesson not found"
+        )
 
 
 def _assert_question_in_user_hospital(
@@ -69,13 +77,17 @@ def _assert_question_in_user_hospital(
         .execute()
     )
     if not (question_response.data or []):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Question not found")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Question not found"
+        )
 
 
 @router.get("/lessons/{lesson_id}/questions", response_model=List[QuestionPublic])
 async def get_lesson_questions(
     lesson_id: UUID,
-    type: Optional[QuestionType] = Query(None, description="Filter by question type (pre/post)"),
+    type: Optional[QuestionType] = Query(
+        None, description="Filter by question type (pre/post)"
+    ),
     current_user: dict = Depends(get_current_user),
     db: Client = Depends(get_db),
 ):
@@ -100,7 +112,9 @@ async def get_lesson_questions(
         )
 
         if not lesson_response.data:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lesson not found")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Lesson not found"
+            )
 
         # Build query - questions table does NOT have deleted_at column
         query = (
@@ -122,7 +136,9 @@ async def get_lesson_questions(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error fetching questions for lesson {lesson_id}: {e}", exc_info=True)
+        logger.error(
+            f"Error fetching questions for lesson {lesson_id}: {e}", exc_info=True
+        )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=INTERNAL_ERROR_MESSAGE,
@@ -140,7 +156,9 @@ async def get_lesson_questions_admin(
     _assert_lesson_in_user_hospital(admin_db, lesson_id, current_user["hospital_id"])
     query = (
         admin_db.table("questions")
-        .select("id, lesson_id, type, question_text, options, correct_option_index, created_at")
+        .select(
+            "id, lesson_id, type, question_text, options, correct_option_index, created_at"
+        )
         .eq("lesson_id", str(lesson_id))
         .is_("deleted_at", "null")
     )
@@ -150,14 +168,18 @@ async def get_lesson_questions_admin(
     return [Question(**q) for q in (response.data or [])]
 
 
-@router.post("/lessons/questions", response_model=Question, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/lessons/questions", response_model=Question, status_code=status.HTTP_201_CREATED
+)
 async def create_question(
     payload: QuestionCreate,
     current_user: dict = Depends(require_role("manager")),
 ):
     """Manager-only: create a new question for a lesson."""
     admin_db = _get_admin_db()
-    _assert_lesson_in_user_hospital(admin_db, payload.lesson_id, current_user["hospital_id"])
+    _assert_lesson_in_user_hospital(
+        admin_db, payload.lesson_id, current_user["hospital_id"]
+    )
     response = (
         admin_db.table("questions")
         .insert(
@@ -173,7 +195,8 @@ async def create_question(
     )
     if not response.data:
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to create question"
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to create question",
         )
     return Question(**response.data[0])
 
@@ -186,7 +209,9 @@ async def update_question(
 ):
     """Manager-only: update fields of an existing question."""
     admin_db = _get_admin_db()
-    _assert_question_in_user_hospital(admin_db, question_id, current_user["hospital_id"])
+    _assert_question_in_user_hospital(
+        admin_db, question_id, current_user["hospital_id"]
+    )
     update: dict = {}
     if payload.type is not None:
         update["type"] = payload.type.value
@@ -198,16 +223,23 @@ async def update_question(
         update["correct_option_index"] = payload.correct_option_index
     if not update:
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail="No fields provided to update"
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No fields provided to update",
         )
 
-    response = admin_db.table("questions").update(update).eq("id", str(question_id)).execute()
+    response = (
+        admin_db.table("questions").update(update).eq("id", str(question_id)).execute()
+    )
     if not response.data:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Question not found")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Question not found"
+        )
     return Question(**response.data[0])
 
 
-@router.delete("/lessons/questions/{question_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/lessons/questions/{question_id}", status_code=status.HTTP_204_NO_CONTENT
+)
 async def delete_question(
     question_id: UUID,
     current_user: dict = Depends(require_role("manager")),
@@ -216,7 +248,9 @@ async def delete_question(
     from datetime import datetime, timezone
 
     admin_db = _get_admin_db()
-    _assert_question_in_user_hospital(admin_db, question_id, current_user["hospital_id"])
+    _assert_question_in_user_hospital(
+        admin_db, question_id, current_user["hospital_id"]
+    )
     response = (
         admin_db.table("questions")
         .update({"deleted_at": datetime.now(timezone.utc).isoformat()})
@@ -224,5 +258,7 @@ async def delete_question(
         .execute()
     )
     if not response.data:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Question not found")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Question not found"
+        )
     return None

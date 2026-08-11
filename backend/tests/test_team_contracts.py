@@ -2,6 +2,7 @@
 
 import os
 import sys
+from types import SimpleNamespace
 from typing import Any, Optional
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import UUID
@@ -26,8 +27,13 @@ with patch("core.database.Database") as _mock_database:
     from fastapi.testclient import TestClient  # noqa: E402
     from main import app  # noqa: E402
 
-from models.teams import HospitalSectorCreate, HospitalTeamCreate, HospitalTeamUpdate  # noqa: E402
+from models.teams import (
+    HospitalSectorCreate,
+    HospitalTeamCreate,
+    HospitalTeamUpdate,
+)  # noqa: E402
 from services.team_service import TeamService  # noqa: E402
+from api.routes import admin  # noqa: E402
 
 
 HOSPITAL_ID = "00000000-0000-0000-0000-000000000001"
@@ -110,7 +116,11 @@ class _Query:
             rows = rows[: self.limit_count]
         if self.selected_fields:
             rows = [
-                {field: row.get(field) for field in self.selected_fields if field in row}
+                {
+                    field: row.get(field)
+                    for field in self.selected_fields
+                    if field in row
+                }
                 for row in rows
             ]
         return _Result(rows)
@@ -210,8 +220,11 @@ def _client() -> TestClient:
 
 def _auth_patches(user: dict):
     return (
-        patch("middleware.auth.session_manager.get_session", return_value=user),
-        patch("utils.session.session_manager.get_session", return_value=user),
+        patch("middleware.auth.session_manager.get_session", return_value=None),
+        patch(
+            "middleware.auth.SessionValidationMiddleware._get_session_from_bearer",
+            return_value=user,
+        ),
     )
 
 
@@ -222,11 +235,15 @@ def _clear_state() -> None:
 class TestHospitalTeamSchemas:
     def test_team_create_rejects_hospital_id_from_body(self) -> None:
         with pytest.raises(ValueError):
-            HospitalTeamCreate.model_validate({"name": "ER", "hospital_id": HOSPITAL_ID})
+            HospitalTeamCreate.model_validate(
+                {"name": "ER", "hospital_id": HOSPITAL_ID}
+            )
 
     def test_team_update_rejects_hospital_id_from_body(self) -> None:
         with pytest.raises(ValueError):
-            HospitalTeamUpdate.model_validate({"is_active": False, "hospital_id": HOSPITAL_ID})
+            HospitalTeamUpdate.model_validate(
+                {"is_active": False, "hospital_id": HOSPITAL_ID}
+            )
 
     def test_create_team_endpoint_rejects_hospital_id_from_body(self) -> None:
         _clear_state()
@@ -286,19 +303,27 @@ class TestHospitalTeamSchemas:
     def test_create_rejects_whitespace_only_name(self) -> None:
         """Team name consisting only of whitespace → ValidationError."""
         with pytest.raises(ValueError):
-            HospitalTeamCreate.model_validate({"name": "   ", "new_sector_name": "Setor X"})
+            HospitalTeamCreate.model_validate(
+                {"name": "   ", "new_sector_name": "Setor X"}
+            )
 
     def test_create_rejects_empty_string_name(self) -> None:
         """Empty string team name → ValidationError."""
         with pytest.raises(ValueError):
-            HospitalTeamCreate.model_validate({"name": "", "new_sector_name": "Setor X"})
+            HospitalTeamCreate.model_validate(
+                {"name": "", "new_sector_name": "Setor X"}
+            )
 
     def test_new_sector_name_whitespace_only_rejected(self) -> None:
         """new_sector_name consisting only of whitespace → ValidationError."""
         with pytest.raises(ValueError):
-            HospitalTeamCreate.model_validate({"name": "Equipe A", "new_sector_name": "   "})
+            HospitalTeamCreate.model_validate(
+                {"name": "Equipe A", "new_sector_name": "   "}
+            )
 
-    def test_create_sector_uses_insert_representation_without_select_chain(self) -> None:
+    def test_create_sector_uses_insert_representation_without_select_chain(
+        self,
+    ) -> None:
         db = MagicMock()
         table = MagicMock()
         insert_request = MagicMock(spec=["execute"])
@@ -338,7 +363,9 @@ class TestHospitalTeamSchemas:
         update_query.update.return_value = update_query
         update_query.eq.return_value = update_query
         update_query.is_.return_value = update_query
-        update_query.execute.return_value = MagicMock(data=[{"id": SECTOR_ID, "is_active": False}])
+        update_query.execute.return_value = MagicMock(
+            data=[{"id": SECTOR_ID, "is_active": False}]
+        )
 
         db = MagicMock()
         db.table.side_effect = [linked_teams_query, update_query]
@@ -409,11 +436,15 @@ class TestTeamEndpointSectorValidation:
 
                 def eq(self, field, value):
                     if field == "hospital_id":
-                        self._rows = [r for r in self._rows if r.get("hospital_id") == value]
+                        self._rows = [
+                            r for r in self._rows if r.get("hospital_id") == value
+                        ]
                     elif field == "id":
                         self._rows = [r for r in self._rows if r.get("id") == value]
                     elif field == "is_active":
-                        self._rows = [r for r in self._rows if r.get("is_active") == value]
+                        self._rows = [
+                            r for r in self._rows if r.get("is_active") == value
+                        ]
                     return self
 
                 def is_(self, *a, **kw):
@@ -619,13 +650,20 @@ class TestAdminUsersPrimaryTeam:
             patches[0],
             patches[1],
             patch("api.routes.admin.get_admin_db", return_value=_FakeDb()),
-            patch("api.routes.admin._load_auth_users_by_id", new=AsyncMock(return_value=auth_users)),
+            patch(
+                "api.routes.admin._load_auth_users_by_id",
+                new=AsyncMock(return_value=auth_users),
+            ),
         ):
             response = _client().get("/api/admin/users")
 
         assert response.status_code == 200
         data = response.json()
-        assert [user["id"] for user in data] == [DOCTOR_ID, UNASSIGNED_DOCTOR_ID, MANAGER_ID]
+        assert [user["id"] for user in data] == [
+            DOCTOR_ID,
+            UNASSIGNED_DOCTOR_ID,
+            MANAGER_ID,
+        ]
         assert data[0]["primary_team"] == {
             "id": TEAM_ID,
             "name": "Emergency",
@@ -640,14 +678,15 @@ class TestAdminUsersPrimaryTeam:
 
     def test_list_users_filters_by_primary_team_inside_manager_hospital(self) -> None:
         patches = _auth_patches(MOCK_MANAGER)
-        auth_users = {
-            DOCTOR_ID: {"email": "doctor.assigned@test.com"}
-        }
+        auth_users = {DOCTOR_ID: {"email": "doctor.assigned@test.com"}}
         with (
             patches[0],
             patches[1],
             patch("api.routes.admin.get_admin_db", return_value=_FakeDb()),
-            patch("api.routes.admin._load_auth_users_by_id", new=AsyncMock(return_value=auth_users)),
+            patch(
+                "api.routes.admin._load_auth_users_by_id",
+                new=AsyncMock(return_value=auth_users),
+            ),
         ):
             response = _client().get(f"/api/admin/users?team_id={TEAM_ID}")
 
@@ -678,9 +717,54 @@ class TestAdminUsersPrimaryTeam:
             patches[0],
             patches[1],
             patch("api.routes.admin.get_admin_db", return_value=_FakeDb()),
-            patch("api.routes.admin._load_auth_users_by_id", new=AsyncMock(return_value={})),
+            patch(
+                "api.routes.admin._load_auth_users_by_id",
+                new=AsyncMock(return_value={}),
+            ),
         ):
             response = _client().get(f"/api/admin/users?team_id={OTHER_TEAM_ID}")
 
         assert response.status_code == 200
         assert response.json() == []
+
+
+@pytest.mark.asyncio
+async def test_load_auth_users_scopes_supabase_auth_requests_to_profile_ids() -> None:
+    calls: list[str] = []
+    users = [{"id": "first"}, {"id": "second"}]
+
+    class FakeResponse:
+        def __init__(self, payload: dict[str, str]) -> None:
+            self.payload = payload
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, str]:
+            return self.payload
+
+    class FakeClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args) -> None:
+            return None
+
+        async def get(self, _url: str, **kwargs) -> FakeResponse:
+            calls.append(_url)
+            return FakeResponse(users.pop(0))
+
+    with (
+        patch(
+            "api.routes.admin.get_admin_supabase",
+            return_value=SimpleNamespace(supabase_key="key"),
+        ),
+        patch("api.routes.admin.httpx.AsyncClient", return_value=FakeClient()),
+    ):
+        result = await admin._load_auth_users_by_id(["first", "second"])
+
+    assert set(result) == {"first", "second"}
+    assert calls == [
+        f"{admin.settings.supabase_url}/auth/v1/admin/users/first",
+        f"{admin.settings.supabase_url}/auth/v1/admin/users/second",
+    ]

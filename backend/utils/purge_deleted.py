@@ -62,7 +62,9 @@ class PurgeService:
             Dict with table_name, count, and status
         """
         try:
-            hospital_filter_column = "id" if table_name == "hospitals" else "hospital_id"
+            hospital_filter_column = (
+                "id" if table_name == "hospitals" else "hospital_id"
+            )
 
             # First, count records to be purged
             count_response = (
@@ -85,7 +87,9 @@ class PurgeService:
                 return {"table": table_name, "count": 0, "status": "no_records"}
 
             if dry_run:
-                logger.info(f"[DRY RUN] Would purge {record_count} records from {table_name}")
+                logger.info(
+                    f"[DRY RUN] Would purge {record_count} records from {table_name}"
+                )
                 return {"table": table_name, "count": record_count, "status": "dry_run"}
 
             # Permanently delete records
@@ -109,15 +113,14 @@ class PurgeService:
                 "Purge query failed.",
                 extra={"table": table_name, "error_type": type(exc).__name__},
             )
-            return {
-                "table": table_name,
-                "count": 0,
-                "status": "error",
-                "error_code": "PURGE_DEPENDENCY_UNAVAILABLE",
-            }
+            raise PurgeDependencyUnavailable(
+                f"Purge query unavailable for table {table_name}"
+            ) from exc
 
     @staticmethod
-    async def purge_all_tables(db: Client, hospital_id: str, dry_run: bool = False) -> dict:
+    async def purge_all_tables(
+        db: Client, hospital_id: str, dry_run: bool = False
+    ) -> dict:
         """
         Purge soft-deleted records from all tables
 

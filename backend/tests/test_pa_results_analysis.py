@@ -43,7 +43,11 @@ def _context_tables(
                 {"id": PLAN_ID, "hospital_id": HOSPITAL_ID, "is_active": True}
             ],
             "mandatory_campaign_sector_scopes": [
-                {"campaign_id": CAMPAIGN_ID, "hospital_id": HOSPITAL_ID, "sector_id": SECTOR_ID}
+                {
+                    "campaign_id": CAMPAIGN_ID,
+                    "hospital_id": HOSPITAL_ID,
+                    "sector_id": SECTOR_ID,
+                }
             ],
             "mandatory_campaign_team_scopes": [],
             "mandatory_campaign_doctor_overrides": [],
@@ -159,10 +163,14 @@ def test_analysis_preserves_zero_and_distinguishes_void_from_missing() -> None:
     )
 
     february = next(
-        item for item in result["monthly"] if item["competence_month"] == date(2026, 2, 1)
+        item
+        for item in result["monthly"]
+        if item["competence_month"] == date(2026, 2, 1)
     )
     april = next(
-        item for item in result["monthly"] if item["competence_month"] == date(2026, 4, 1)
+        item
+        for item in result["monthly"]
+        if item["competence_month"] == date(2026, 4, 1)
     )
     assert february["availability"] == "void"
     assert february["pa_visits"] is None

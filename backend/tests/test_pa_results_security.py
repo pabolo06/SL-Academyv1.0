@@ -77,8 +77,11 @@ def _client() -> TestClient:
 
 def _auth_patches(user: dict[str, Any]) -> tuple[Any, Any]:
     return (
-        patch("middleware.auth.session_manager.get_session", return_value=user),
-        patch("utils.session.session_manager.get_session", return_value=user),
+        patch("middleware.auth.session_manager.get_session", return_value=None),
+        patch(
+            "middleware.auth.SessionValidationMiddleware._get_session_from_bearer",
+            return_value=user,
+        ),
     )
 
 
@@ -146,7 +149,16 @@ class TestPAEndpointAuthorization:
                 f"/insurance-plans/{PLAN_ID}/status",
                 {"is_active": False, "reason": "Desativacao"},
             ),
-            ("post", "/entries", {"sector_id": SECTOR_ID, "insurance_plan_id": PLAN_ID, "competence_month": "2026-07-01", **COUNTERS}),
+            (
+                "post",
+                "/entries",
+                {
+                    "sector_id": SECTOR_ID,
+                    "insurance_plan_id": PLAN_ID,
+                    "competence_month": "2026-07-01",
+                    **COUNTERS,
+                },
+            ),
             (
                 "post",
                 f"/entries/{ENTRY_ID}/correction",
@@ -280,7 +292,10 @@ def test_ids_cross_tenant_em_path_e_body_sao_rejeitados_antes_da_resposta(
         )
 
     assert response.status_code == 404
-    assert database.rpc_name in {"correct_pa_operational_entry", "create_pa_operational_entry"}
+    assert database.rpc_name in {
+        "correct_pa_operational_entry",
+        "create_pa_operational_entry",
+    }
     assert database.rpc_params is not None
     assert "p_hospital_id" not in database.rpc_params
     assert "p_actor_id" not in database.rpc_params
@@ -298,7 +313,16 @@ class TestPASecurityBoundaries:
                 f"/insurance-plans/{PLAN_ID}/status",
                 {"is_active": False, "reason": "Desativacao"},
             ),
-            ("post", "/entries", {"sector_id": SECTOR_ID, "insurance_plan_id": PLAN_ID, "competence_month": "2026-07-01", **COUNTERS}),
+            (
+                "post",
+                "/entries",
+                {
+                    "sector_id": SECTOR_ID,
+                    "insurance_plan_id": PLAN_ID,
+                    "competence_month": "2026-07-01",
+                    **COUNTERS,
+                },
+            ),
             (
                 "post",
                 f"/entries/{ENTRY_ID}/correction",
@@ -363,7 +387,9 @@ class TestPASecurityBoundaries:
 
         assert response.status_code == 422
 
-    def test_mutacao_pa_deve_retornar_retry_after_ao_atingir_limite(self, monkeypatch) -> None:
+    def test_mutacao_pa_deve_retornar_retry_after_ao_atingir_limite(
+        self, monkeypatch
+    ) -> None:
         app.dependency_overrides[get_db] = lambda: MagicMock()
 
         async def deny_request(**kwargs: Any) -> tuple[bool, int]:
@@ -396,7 +422,9 @@ class TestPASecurityBoundaries:
 class TestPAResponsePrivacy:
     """PA read contracts expose only sanitized author identity fields."""
 
-    def test_resposta_de_historico_nao_deve_expor_email_ou_metadados_tecnicos(self) -> None:
+    def test_resposta_de_historico_nao_deve_expor_email_ou_metadados_tecnicos(
+        self,
+    ) -> None:
         from services.pa_results_service import PAResultsService
         from .test_pa_results_reads import _database
 
@@ -454,7 +482,9 @@ class TestPAResponsePrivacy:
 
         with patch(
             "services.pa_results_service.audit_logger.log",
-            side_effect=RuntimeError("audit backend unavailable: " + " ".join(sensitive_values)),
+            side_effect=RuntimeError(
+                "audit backend unavailable: " + " ".join(sensitive_values)
+            ),
         ):
             with caplog.at_level("ERROR"):
                 with pytest.raises(HTTPException):
@@ -531,7 +561,7 @@ def test_http_exception_sanitization_does_not_return_database_details() -> None:
 
 
 @pytest.mark.asyncio
-async def test_rate_limiter_deve_ser_fail_open_quando_redis_nao_estiver_disponivel(
+async def test_rate_limiter_deve_ser_fail_closed_quando_redis_nao_estiver_disponivel(
     monkeypatch,
 ) -> None:
     from utils import rate_limiter as rate_limiter_module
@@ -541,9 +571,7 @@ async def test_rate_limiter_deve_ser_fail_open_quando_redis_nao_estiver_disponiv
 
     monkeypatch.setattr(rate_limiter_module, "get_redis_client", unavailable_redis)
 
-    allowed, retry_after = await rate_limiter_module.RateLimiter().check_rate_limit(
-        "pa_results:test", 30, 300
-    )
-
-    assert allowed is True
-    assert retry_after == 0
+    with pytest.raises(rate_limiter_module.RateLimiterUnavailable):
+        await rate_limiter_module.RateLimiter().check_rate_limit(
+            "pa_results:test", 30, 300
+        )

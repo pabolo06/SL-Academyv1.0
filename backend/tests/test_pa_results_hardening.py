@@ -117,7 +117,10 @@ def _mutation_database(version_status: str) -> DatabaseStub:
                 }
             ]
         },
-        {"id": ENTRY_ID, "status": "active" if version_status == "void" else version_status},
+        {
+            "id": ENTRY_ID,
+            "status": "active" if version_status == "void" else version_status,
+        },
     )
 
 
@@ -142,7 +145,9 @@ def test_correcao_envia_expected_version_e_nao_recebe_tenant_do_cliente() -> Non
 def test_anulacao_envia_apenas_versao_esperada_e_dados_auditaveis() -> None:
     database = _mutation_database("active")
     service = PAResultsService(database)
-    payload = PAOperationalEntryVoid(expected_version_id=UUID(VERSION_ID), reason="Anulacao")
+    payload = PAOperationalEntryVoid(
+        expected_version_id=UUID(VERSION_ID), reason="Anulacao"
+    )
 
     with patch.object(service, "_sign_entry_audit", return_value="audit-signature"):
         service.void_operational_entry(UUID(ENTRY_ID), payload, _audit_context())
@@ -184,7 +189,9 @@ def test_reabertura_exige_versao_void_e_reenvia_os_seis_contadores() -> None:
         ("pa_entry_context_invalid", 404),
     ],
 )
-def test_transicoes_invalidas_do_banco_tem_status_http_estavel(marker: str, status: int) -> None:
+def test_transicoes_invalidas_do_banco_tem_status_http_estavel(
+    marker: str, status: int
+) -> None:
     with pytest.raises(HTTPException) as exc_info:
         PAResultsService._raise_database_error(Exception(marker))
 
@@ -214,7 +221,9 @@ def test_janela_incompleta_nao_disponibiliza_comparacao() -> None:
 
 def test_mes_do_t0_usa_timezone_do_hospital_antes_de_excluir_competencia() -> None:
     database = _context_tables()
-    database.tables["pa_campaign_sector_t0"][0]["effective_at"] = "2026-03-01T02:00:00+00:00"
+    database.tables["pa_campaign_sector_t0"][0][
+        "effective_at"
+    ] = "2026-03-01T02:00:00+00:00"
     database.tables["hospitals"][0]["timezone"] = "America/Sao_Paulo"
 
     result = PAResultsService(database).analyze(
@@ -225,7 +234,9 @@ def test_mes_do_t0_usa_timezone_do_hospital_antes_de_excluir_competencia() -> No
         30,
     )
 
-    excluded = [item for item in result["monthly"] if item["availability"] == "excluded"]
+    excluded = [
+        item for item in result["monthly"] if item["availability"] == "excluded"
+    ]
     assert [item["competence_month"] for item in excluded] == [date(2026, 2, 1)]
 
 
@@ -234,10 +245,12 @@ def test_migrations_preservam_invariantes_de_tenant_auditoria_e_append_only() ->
     foundation = (root / "supabase/migrations/049_pa_results_foundation.sql").read_text(
         encoding="utf-8"
     )
-    t0 = (root / "supabase/migrations/050_pa_results_t0.sql").read_text(encoding="utf-8")
-    mutations = (root / "supabase/migrations/051_pa_results_versioned_mutations.sql").read_text(
+    t0 = (root / "supabase/migrations/050_pa_results_t0.sql").read_text(
         encoding="utf-8"
     )
+    mutations = (
+        root / "supabase/migrations/051_pa_results_versioned_mutations.sql"
+    ).read_text(encoding="utf-8")
 
     for table in (
         "pa_insurance_plans",
@@ -246,14 +259,18 @@ def test_migrations_preservam_invariantes_de_tenant_auditoria_e_append_only() ->
         "pa_campaign_sector_t0",
     ):
         assert f"ALTER TABLE public.{table} ENABLE ROW LEVEL SECURITY" in foundation
-        assert f"hospital_id = (SELECT public.user_hospital_id())" in foundation
+        assert "hospital_id = (SELECT public.user_hospital_id())" in foundation
 
-    assert "BEFORE UPDATE OR DELETE ON public.pa_operational_entry_versions" in foundation
+    assert (
+        "BEFORE UPDATE OR DELETE ON public.pa_operational_entry_versions" in foundation
+    )
     assert "BEFORE UPDATE OR DELETE ON public.pa_campaign_sector_t0" in foundation
     assert "FOR UPDATE" in mutations
     assert mutations.count("PERFORM public.append_pa_operational_audit(") == 4
     assert "regexp_replace" in mutations
-    assert "CREATE OR REPLACE FUNCTION public.pa_operational_entry_response" in mutations
+    assert (
+        "CREATE OR REPLACE FUNCTION public.pa_operational_entry_response" in mutations
+    )
     assert "'created_by', p_version.created_by" in mutations
     assert "'created_by_name', LEFT" in mutations
     assert "created_by_name" in mutations
@@ -274,4 +291,6 @@ def test_sanitizador_de_autor_remove_controles_sem_incluir_metadados() -> None:
 
     assert name == "GestorOperacional"
     assert "@" not in name
-    assert all(field not in name for field in ("email", "ip_address", "user_agent", "hmac"))
+    assert all(
+        field not in name for field in ("email", "ip_address", "user_agent", "hmac")
+    )

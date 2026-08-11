@@ -42,7 +42,12 @@ async def get_indicators(
     try:
         query = db.table("indicators").select("*").is_("deleted_at", "null")
         query = query.eq("hospital_id", current_user["hospital_id"])
-        response = query.order("reference_date", desc=True).limit(limit).offset(offset).execute()
+        response = (
+            query.order("reference_date", desc=True)
+            .limit(limit)
+            .offset(offset)
+            .execute()
+        )
 
         return [Indicator(**indicator) for indicator in response.data]
 
@@ -71,11 +76,15 @@ async def import_indicators(
         from services.indicators import indicator_import_service
 
         # Map request items to service data model
-        service_indicators = [IndicatorImportRow(**row.dict()) for row in import_data.indicators]
+        service_indicators = [
+            IndicatorImportRow(**row.dict()) for row in import_data.indicators
+        ]
 
         # Execute import via service
         result = await indicator_import_service.import_indicators(
-            db=db, hospital_id=current_user["hospital_id"], indicators=service_indicators
+            db=db,
+            hospital_id=current_user["hospital_id"],
+            indicators=service_indicators,
         )
 
         # Invalidate indicators cache
@@ -114,7 +123,9 @@ async def delete_indicator(
         )
 
         if not response.data:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Indicator not found")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Indicator not found"
+            )
 
         # Invalidate indicators cache
         await invalidate_cache("indicators:get_indicators:*")

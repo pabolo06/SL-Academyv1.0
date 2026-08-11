@@ -6,15 +6,12 @@ On-call doctor scheduling with Kanban board
 import logging
 from datetime import date, datetime, time, timedelta
 from typing import List, Optional
-from urllib.parse import urlparse
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from supabase import Client
 
-from core.config import settings
-from utils.csrf import validate_csrf_token
 from core.database import get_db
 from models.schedule import (
     NextShiftResponse,
@@ -27,12 +24,14 @@ from models.schedule import (
 from services.team_service import INACTIVE_TEAM_OPERATION_MESSAGE
 from services.shift_swap_service import _SHIFT_HOURS
 from utils.session import get_current_user
+from utils.csrf import validate_mutation_source as _validate_shared_mutation_source
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/schedule", tags=["schedule"])
 
 _SCHEDULE_WITH_SLOTS_SELECT = (
-    "*, " "schedule_slots(id, schedule_id, doctor_id, team_id, slot_date, shift, notes, created_at)"
+    "*, "
+    "schedule_slots(id, schedule_id, doctor_id, team_id, slot_date, shift, notes, created_at)"
 )
 
 
@@ -114,7 +113,9 @@ def _validate_doctor_credentials(db: Client, doctor_id: str, track_id: str) -> N
         score = best_scores.get(lid)
         if score is None or score < float(required_score):
             status_str = f"{score:.1f}%" if score is not None else "not attempted"
-            failed.append(f"  • {lesson_titles[lid]}: {status_str} (required: {required_score}%)")
+            failed.append(
+                f"  • {lesson_titles[lid]}: {status_str} (required: {required_score}%)"
+            )
 
     if failed:
         failed_list = "\n".join(failed)
@@ -145,20 +146,8 @@ def get_week_start(date_obj: date) -> date:
 
 
 def _validate_mutation_source(request: Request) -> None:
-    """Reject browser writes from origins outside the configured CORS allowlist."""
-    source = request.headers.get("origin") or request.headers.get("referer")
-    if not source:
-        raise HTTPException(status_code=403, detail="Request origin is required")
-
-    parsed = urlparse(source)
-    source_origin = f"{parsed.scheme}://{parsed.netloc}" if parsed.scheme else source.rstrip("/")
-    if source_origin not in settings.cors_origins_list:
-        raise HTTPException(status_code=403, detail="Request origin is not allowed")
-    if request.cookies.get("sl_academy_session"):
-        session = getattr(request.state, "session", None)
-        if not session:
-            raise HTTPException(status_code=401, detail="AUTH_SESSION_INVALID")
-        validate_csrf_token(session, request.headers.get("X-CSRF-Token"))
+    """Apply the shared origin and cookie-session CSRF contract."""
+    _validate_shared_mutation_source(request, getattr(request.state, "session", None))
 
 
 def _normalize_slot_for_response(slot: dict) -> dict:
@@ -283,7 +272,10 @@ def _get_next_shift_slot(db: Client, current_user: dict) -> Optional[dict]:
                 )
                 sector_rows = sector_response.data or []
                 if sector_rows:
-                    sector = {"id": sector_rows[0]["id"], "name": sector_rows[0].get("name")}
+                    sector = {
+                        "id": sector_rows[0]["id"],
+                        "name": sector_rows[0].get("name"),
+                    }
 
     return {
         "id": slot["id"],
@@ -335,7 +327,9 @@ def _enrich_slots(db: Client, slots: list[dict]) -> list[dict]:
         doctors_response = (
             db.table("profiles").select("id, full_name").in_("id", doctor_ids).execute()
         )
-        doctor_map = {doc["id"]: doc.get("full_name", "") for doc in (doctors_response.data or [])}
+        doctor_map = {
+            doc["id"]: doc.get("full_name", "") for doc in (doctors_response.data or [])
+        }
 
     team_ids = sorted({slot["team_id"] for slot in slots if slot.get("team_id")})
     team_map: dict[str, dict] = {}
@@ -350,7 +344,9 @@ def _enrich_slots(db: Client, slots: list[dict]) -> list[dict]:
         )
         teams = teams_response.data or []
         team_map = {team["id"]: team for team in teams}
-        sector_ids = sorted({team["sector_id"] for team in teams if team.get("sector_id")})
+        sector_ids = sorted(
+            {team["sector_id"] for team in teams if team.get("sector_id")}
+        )
         sector_map = _get_sector_map(db, sector_ids)
 
     enriched = []
@@ -390,7 +386,9 @@ def _get_schedule_or_404(db: Client, schedule_id: UUID, hospital_id: str) -> dic
 def _get_slot_with_schedule_or_404(db: Client, slot_id: UUID, hospital_id: str) -> dict:
     slot_response = (
         db.table("schedule_slots")
-        .select("id, schedule_id, doctor_id, team_id, slot_date, shift, notes, created_at")
+        .select(
+            "id, schedule_id, doctor_id, team_id, slot_date, shift, notes, created_at"
+        )
         .eq("id", str(slot_id))
         .limit(1)
         .execute()
@@ -404,7 +402,9 @@ def _get_slot_with_schedule_or_404(db: Client, slot_id: UUID, hospital_id: str) 
     return slot
 
 
-def _get_or_create_schedule_for_date(db: Client, slot_date: date, current_user: dict) -> dict:
+def _get_or_create_schedule_for_date(
+    db: Client, slot_date: date, current_user: dict
+) -> dict:
     week_monday = get_week_start(slot_date)
     response = (
         db.table("schedules")
@@ -446,7 +446,10 @@ def _ensure_no_blocking_swap(db: Client, slot_id: UUID, hospital_id: str) -> Non
         .select("id, status")
         .eq("slot_id", str(slot_id))
         .eq("hospital_id", hospital_id)
-        .in_("status", ["PENDING_PEER", "PENDING_MANAGER", "APPROVED_MANUAL", "APPROVED_AUTO"])
+        .in_(
+            "status",
+            ["PENDING_PEER", "PENDING_MANAGER", "APPROVED_MANUAL", "APPROVED_AUTO"],
+        )
         .limit(1)
         .execute()
     )
@@ -495,7 +498,9 @@ def _create_schedule_slot(
             # Idempotent: slot already exists, so return the existing record.
             existing = (
                 db.table("schedule_slots")
-                .select("id, schedule_id, doctor_id, team_id, slot_date, shift, notes, created_at")
+                .select(
+                    "id, schedule_id, doctor_id, team_id, slot_date, shift, notes, created_at"
+                )
                 .eq("schedule_id", str(schedule_id))
                 .eq("doctor_id", str(slot.doctor_id))
                 .eq("slot_date", slot.slot_date.isoformat())
@@ -633,14 +638,18 @@ async def get_schedule(
 
             created = fetch_resp.data or []
             if not created:
-                raise ValueError("Schedule INSERT succeeded but SELECT returned nothing")
+                raise ValueError(
+                    "Schedule INSERT succeeded but SELECT returned nothing"
+                )
             schedule = created[0]
 
         # Enrich slots with doctor names
         if schedule.get("schedule_slots"):
             slots = schedule["schedule_slots"]
             if allowed_team_ids is not None:
-                slots = [slot for slot in slots if slot.get("team_id") in allowed_team_ids]
+                slots = [
+                    slot for slot in slots if slot.get("team_id") in allowed_team_ids
+                ]
             schedule["schedule_slots"] = _enrich_slots(db, slots)
 
         logger.info(
@@ -669,7 +678,9 @@ async def create_schedule_slot(
     _validate_mutation_source(request)
 
     if current_user.get("role") != "manager":
-        raise HTTPException(status_code=403, detail="Only managers can schedule doctors")
+        raise HTTPException(
+            status_code=403, detail="Only managers can schedule doctors"
+        )
 
     schedule_data = _get_or_create_schedule_for_date(db, slot.slot_date, current_user)
     schedule_id = UUID(str(schedule_data["id"]))
@@ -683,7 +694,9 @@ async def create_schedule_slot(
             track_id=required_track_id,
         )
 
-    slot_data = _create_schedule_slot(db, schedule_id, slot, current_user["hospital_id"])
+    slot_data = _create_schedule_slot(
+        db, schedule_id, slot, current_user["hospital_id"]
+    )
     logger.info(
         f"Added doctor {slot.doctor_id} to schedule {schedule_id} "
         f"for {slot.slot_date} ({slot.shift_type})"
@@ -711,7 +724,9 @@ async def add_schedule_slot(
 
     # Verify user is manager
     if current_user.get("role") != "manager":
-        raise HTTPException(status_code=403, detail="Only managers can schedule doctors")
+        raise HTTPException(
+            status_code=403, detail="Only managers can schedule doctors"
+        )
 
     # Verify schedule belongs to user's hospital and fetch credentialing config
     schedule_data = _get_schedule_or_404(db, schedule_id, current_user["hospital_id"])
@@ -731,7 +746,9 @@ async def add_schedule_slot(
         )
     # ──────────────────────────────────────────────────────────────────────────
 
-    slot_data = _create_schedule_slot(db, schedule_id, slot, current_user["hospital_id"])
+    slot_data = _create_schedule_slot(
+        db, schedule_id, slot, current_user["hospital_id"]
+    )
     logger.info(
         f"Added doctor {slot.doctor_id} to schedule {schedule_id} "
         f"for {slot.slot_date} ({slot.shift_type})"
@@ -751,9 +768,13 @@ async def update_schedule_slot(
     _validate_mutation_source(request)
 
     if current_user.get("role") != "manager":
-        raise HTTPException(status_code=403, detail="Only managers can modify schedules")
+        raise HTTPException(
+            status_code=403, detail="Only managers can modify schedules"
+        )
 
-    existing_slot = _get_slot_with_schedule_or_404(db, slot_id, current_user["hospital_id"])
+    existing_slot = _get_slot_with_schedule_or_404(
+        db, slot_id, current_user["hospital_id"]
+    )
     _validate_active_team(db, slot.team_id, current_user["hospital_id"])
 
     required_track_id = existing_slot["schedule"].get("required_track_id")
@@ -783,14 +804,18 @@ async def update_schedule_slot(
         if not rows:
             fetch_response = (
                 db.table("schedule_slots")
-                .select("id, schedule_id, doctor_id, team_id, slot_date, shift, notes, created_at")
+                .select(
+                    "id, schedule_id, doctor_id, team_id, slot_date, shift, notes, created_at"
+                )
                 .eq("id", str(slot_id))
                 .limit(1)
                 .execute()
             )
             rows = fetch_response.data or []
         if not rows:
-            raise HTTPException(status_code=404, detail="Schedule slot not found after update")
+            raise HTTPException(
+                status_code=404, detail="Schedule slot not found after update"
+            )
         return _enrich_slots(db, rows)[0]
     except HTTPException:
         raise
@@ -814,7 +839,9 @@ async def classify_schedule_slot_team(
     _validate_mutation_source(request)
 
     if current_user.get("role") != "manager":
-        raise HTTPException(status_code=403, detail="Only managers can modify schedules")
+        raise HTTPException(
+            status_code=403, detail="Only managers can modify schedules"
+        )
 
     _get_slot_with_schedule_or_404(db, slot_id, current_user["hospital_id"])
     _ensure_no_blocking_swap(db, slot_id, current_user["hospital_id"])
@@ -831,14 +858,18 @@ async def classify_schedule_slot_team(
         if not rows:
             fetch_response = (
                 db.table("schedule_slots")
-                .select("id, schedule_id, doctor_id, team_id, slot_date, shift, notes, created_at")
+                .select(
+                    "id, schedule_id, doctor_id, team_id, slot_date, shift, notes, created_at"
+                )
                 .eq("id", str(slot_id))
                 .limit(1)
                 .execute()
             )
             rows = fetch_response.data or []
         if not rows:
-            raise HTTPException(status_code=404, detail="Schedule slot not found after update")
+            raise HTTPException(
+                status_code=404, detail="Schedule slot not found after update"
+            )
         return _enrich_slots(db, rows)[0]
     except HTTPException:
         raise
@@ -866,11 +897,17 @@ async def remove_schedule_slot(
 
     # Verify user is manager
     if current_user.get("role") != "manager":
-        raise HTTPException(status_code=403, detail="Only managers can modify schedules")
+        raise HTTPException(
+            status_code=403, detail="Only managers can modify schedules"
+        )
 
     # Verify slot belongs to user's hospital
     slot_response = (
-        db.table("schedule_slots").select("schedule_id").eq("id", str(slot_id)).limit(1).execute()
+        db.table("schedule_slots")
+        .select("schedule_id")
+        .eq("id", str(slot_id))
+        .limit(1)
+        .execute()
     )
 
     rows = slot_response.data or []
@@ -880,7 +917,11 @@ async def remove_schedule_slot(
 
     schedule_id = rows[0]["schedule_id"]
     schedule_response = (
-        db.table("schedules").select("hospital_id").eq("id", schedule_id).limit(1).execute()
+        db.table("schedules")
+        .select("hospital_id")
+        .eq("id", schedule_id)
+        .limit(1)
+        .execute()
     )
 
     sched_rows = schedule_response.data or []
@@ -915,7 +956,9 @@ async def publish_schedule(
 
     # Verify user is manager — read role safely from session (never from request body)
     if current_user.get("role") != "manager":
-        raise HTTPException(status_code=403, detail="Only managers can publish schedules")
+        raise HTTPException(
+            status_code=403, detail="Only managers can publish schedules"
+        )
 
     try:
         # Use limit(1) instead of single() to avoid PostgrestAPIError on no-match
@@ -937,7 +980,9 @@ async def publish_schedule(
         if schedule_data["hospital_id"] != current_user["hospital_id"]:
             raise HTTPException(status_code=403, detail="Access denied")
 
-        db.table("schedules").update({"status": "published"}).eq("id", str(schedule_id)).execute()
+        db.table("schedules").update({"status": "published"}).eq(
+            "id", str(schedule_id)
+        ).execute()
 
         # Fetch updated schedule with slots (UPDATE + nested select not supported together)
         fetch_resp = (
@@ -950,7 +995,9 @@ async def publish_schedule(
 
         updated_rows = fetch_resp.data or []
         if not updated_rows:
-            raise HTTPException(status_code=404, detail="Schedule not found after update")
+            raise HTTPException(
+                status_code=404, detail="Schedule not found after update"
+            )
 
         schedule = updated_rows[0]
 
@@ -958,7 +1005,9 @@ async def publish_schedule(
         if schedule.get("schedule_slots"):
             schedule["schedule_slots"] = _enrich_slots(db, schedule["schedule_slots"])
 
-        logger.info(f"Published schedule {schedule_id} by manager {current_user['user_id']}")
+        logger.info(
+            f"Published schedule {schedule_id} by manager {current_user['user_id']}"
+        )
         return schedule
 
     except HTTPException:
@@ -990,10 +1039,16 @@ async def set_required_track(
     _validate_mutation_source(request)
 
     if current_user.get("role") != "manager":
-        raise HTTPException(status_code=403, detail="Only managers can configure credentialing")
+        raise HTTPException(
+            status_code=403, detail="Only managers can configure credentialing"
+        )
 
     schedule_resp = (
-        db.table("schedules").select("hospital_id").eq("id", str(schedule_id)).single().execute()
+        db.table("schedules")
+        .select("hospital_id")
+        .eq("id", str(schedule_id))
+        .single()
+        .execute()
     )
 
     if not schedule_resp.data:
@@ -1017,7 +1072,9 @@ async def set_required_track(
         )
 
         if not track_resp.data:
-            raise HTTPException(status_code=404, detail="Track not found in your hospital")
+            raise HTTPException(
+                status_code=404, detail="Track not found in your hospital"
+            )
 
     try:
         db.table("schedules").update(
@@ -1048,7 +1105,9 @@ async def get_my_shifts(
     """
     # Doctor only
     if current_user.get("role") != "doctor":
-        raise HTTPException(status_code=403, detail="Only doctors can view their shifts")
+        raise HTTPException(
+            status_code=403, detail="Only doctors can view their shifts"
+        )
 
     try:
         # Get this week's Monday
@@ -1093,7 +1152,9 @@ async def get_my_next_shift(
 ):
     """Return the next eligible published shift for the authenticated doctor."""
     if current_user.get("role") != "doctor":
-        raise HTTPException(status_code=403, detail="Only doctors can view their next shift")
+        raise HTTPException(
+            status_code=403, detail="Only doctors can view their next shift"
+        )
 
     try:
         return {"slot": _get_next_shift_slot(db=db, current_user=current_user)}

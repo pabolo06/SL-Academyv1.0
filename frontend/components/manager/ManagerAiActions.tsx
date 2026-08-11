@@ -7,6 +7,7 @@ import {
   isRetryableManagerAiError,
   useAiTask,
 } from '@/lib/hooks/useManagerData';
+import { useAuth } from '@/lib/hooks/useAuth';
 import type {
   ManagerAIInterventionSuggestionRequest,
   ManagerAIInterventionSuggestionResult,
@@ -18,12 +19,15 @@ interface ManagerAiActionsProps {
   suggestionRequest?: ManagerAIInterventionSuggestionRequest | null;
   summaryRequest?: ManagerAIPatternSummaryRequest | null;
   onSuggestionReady?: (result: ManagerAIInterventionSuggestionResult) => void;
+  idempotencyKey?: string;
+  suggestionIdempotencyKey?: string;
+  summaryIdempotencyKey?: string;
   disabled?: boolean;
 }
 
-function getErrorMessage(error: unknown): string {
+function getErrorMessage(error: unknown, subject: 'sugestão' | 'resumo' = 'sugestão'): string {
   if (isRetryableManagerAiError(error)) {
-    return 'Não foi possível obter o status da sugestão.';
+    return `Não foi possível obter o status da ${subject}.`;
   }
   return error instanceof Error ? error.message : 'Não foi possível acionar a IA gerencial.';
 }
@@ -61,8 +65,12 @@ export function ManagerAiActions({
   suggestionRequest,
   summaryRequest,
   onSuggestionReady,
+  idempotencyKey,
+  suggestionIdempotencyKey,
+  summaryIdempotencyKey,
   disabled = false,
 }: ManagerAiActionsProps) {
+  const { user } = useAuth();
   const [suggestionTaskId, setSuggestionTaskId] = useState<string | null>(null);
   const [summaryTaskId, setSummaryTaskId] = useState<string | null>(null);
   const [suggestionError, setSuggestionError] = useState<string | null>(null);
@@ -72,6 +80,7 @@ export function ManagerAiActions({
   const [suggestionResultEmpty, setSuggestionResultEmpty] = useState(false);
   const [summaryResultEmpty, setSummaryResultEmpty] = useState(false);
   const [deliveredSuggestionTask, setDeliveredSuggestionTask] = useState<string | null>(null);
+  const [deliveredSummaryTask, setDeliveredSummaryTask] = useState<string | null>(null);
   const suggestionPoll = useAiTask<ManagerAIInterventionSuggestionResult>(suggestionTaskId);
   const summaryPoll = useAiTask<ManagerAIPatternSummaryResult>(summaryTaskId);
   const suggestionTask = suggestionPoll.task;
@@ -90,17 +99,34 @@ export function ManagerAiActions({
     }
   }, [deliveredSuggestionTask, onSuggestionReady, suggestionTask]);
 
+  useEffect(() => {
+    if (summaryTask?.status !== 'SUCCESS' || summaryTask.task_id === deliveredSummaryTask) {
+      return;
+    }
+
+    setDeliveredSummaryTask(summaryTask.task_id);
+    if (!summaryTask.result || !hasSummaryContent(summaryTask.result)) {
+      setSummaryResultEmpty(true);
+    }
+  }, [deliveredSummaryTask, summaryTask]);
+
   async function requestSuggestion() {
     if (!suggestionRequest) return;
     setSuggestionError(null);
     setSuggestionResultEmpty(false);
     setDeliveredSuggestionTask(null);
+    setSuggestionTaskId(null);
     setRequestingSuggestion(true);
     try {
-      const queued = await aiApi.suggestManagerIntervention(suggestionRequest);
+      const requestKey = suggestionIdempotencyKey ?? idempotencyKey;
+      const queued = requestKey
+        ? await aiApi.suggestManagerIntervention(suggestionRequest, requestKey)
+        : await aiApi.suggestManagerIntervention(suggestionRequest);
       setSuggestionTaskId(queued.task_id);
     } catch (error: unknown) {
-      setSuggestionError(getErrorMessage(error));
+      setSuggestionError(
+        error instanceof Error ? error.message : 'Não foi possível solicitar a sugestão.',
+      );
     } finally {
       setRequestingSuggestion(false);
     }
@@ -110,12 +136,19 @@ export function ManagerAiActions({
     if (!summaryRequest) return;
     setSummaryError(null);
     setSummaryResultEmpty(false);
+    setDeliveredSummaryTask(null);
+    setSummaryTaskId(null);
     setRequestingSummary(true);
     try {
-      const queued = await aiApi.summarizeManagerPatterns(summaryRequest);
+      const requestKey = summaryIdempotencyKey ?? idempotencyKey;
+      const queued = requestKey
+        ? await aiApi.summarizeManagerPatterns(summaryRequest, requestKey)
+        : await aiApi.summarizeManagerPatterns(summaryRequest);
       setSummaryTaskId(queued.task_id);
     } catch (error: unknown) {
-      setSummaryError(getErrorMessage(error));
+      setSummaryError(
+        error instanceof Error ? error.message : 'Não foi possível solicitar o resumo.',
+      );
     } finally {
       setRequestingSummary(false);
     }
@@ -125,14 +158,22 @@ export function ManagerAiActions({
   const summaryStatus = summaryTask?.status ?? (summaryTaskId ? 'queued' : undefined);
   const isSuggestionBusy = requestingSuggestion || suggestionPoll.isLoading;
   const isSummaryBusy = requestingSummary || summaryPoll.isLoading;
-  const suggestionStatusError = suggestionPoll.isError ? getErrorMessage(suggestionPoll.isError) : null;
-  const summaryStatusError = summaryPoll.isError ? getErrorMessage(summaryPoll.isError) : null;
+  const suggestionStatusError = suggestionPoll.isError
+    ? getErrorMessage(suggestionPoll.isError, 'sugestão')
+    : null;
+  const summaryStatusError = summaryPoll.isError
+    ? getErrorMessage(summaryPoll.isError, 'resumo')
+    : null;
   const suggestionTimeout = suggestionPoll.isTimeout
     ? 'A consulta de status da sugestão excedeu o tempo limite.'
     : null;
   const summaryTimeout = summaryPoll.isTimeout
     ? 'A consulta de status do resumo excedeu o tempo limite.'
     : null;
+
+  if (user?.role !== 'manager') {
+    return null;
+  }
 
   return (
     <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-white/10 dark:bg-[#0d1c32]">

@@ -119,7 +119,9 @@ class ManagerCockpitItem(BaseModel):
     @model_validator(mode="after")
     def validate_partial_data_reason(self) -> "ManagerCockpitItem":
         if self.partial_data and not self.partial_data_reason:
-            raise ValueError("partial_data_reason is required when partial_data is true")
+            raise ValueError(
+                "partial_data_reason is required when partial_data is true"
+            )
         evidence_ids = {
             evidence.reference_id
             for factor in self.risk_factors

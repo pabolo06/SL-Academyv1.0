@@ -68,7 +68,9 @@ def _context_query(
             include_inactive=include_inactive,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail="Invalid PA context pagination") from exc
+        raise HTTPException(
+            status_code=422, detail="Invalid PA context pagination"
+        ) from exc
 
 
 def _audit_context(request: Request, current_user: dict) -> PAAuditContext:
@@ -130,7 +132,9 @@ def _history_query(
             limit=limit,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail="Invalid PA history filters") from exc
+        raise HTTPException(
+            status_code=422, detail="Invalid PA history filters"
+        ) from exc
 
 
 @router.get("/campaigns", response_model=PACampaignListResponse)
@@ -148,7 +152,9 @@ async def list_pa_campaigns(
             _context_query(cursor, limit, include_inactive),
         )
     except PACursorError as exc:
-        raise HTTPException(status_code=422, detail="Invalid PA context cursor") from exc
+        raise HTTPException(
+            status_code=422, detail="Invalid PA context cursor"
+        ) from exc
     return PACampaignListResponse.model_validate(result)
 
 
@@ -169,7 +175,9 @@ async def list_pa_sectors(
             _context_query(cursor, limit, include_inactive),
         )
     except PACursorError as exc:
-        raise HTTPException(status_code=422, detail="Invalid PA context cursor") from exc
+        raise HTTPException(
+            status_code=422, detail="Invalid PA context cursor"
+        ) from exc
     return PASectorListResponse.model_validate(result)
 
 
@@ -251,7 +259,9 @@ async def list_pa_operational_history(
             query_params,
         )
     except PACursorError as exc:
-        raise HTTPException(status_code=422, detail="Invalid PA history cursor") from exc
+        raise HTTPException(
+            status_code=422, detail="Invalid PA history cursor"
+        ) from exc
     return PAOperationalHistoryResponse.model_validate(result)
 
 
@@ -430,4 +440,6 @@ async def reopen_pa_operational_entry(
 def _require_json(content_type: str | None) -> None:
     """Reject mutating requests without an application/json content type."""
     if not content_type or not content_type.lower().startswith("application/json"):
-        raise HTTPException(status_code=415, detail="Content-Type must be application/json")
+        raise HTTPException(
+            status_code=415, detail="Content-Type must be application/json"
+        )

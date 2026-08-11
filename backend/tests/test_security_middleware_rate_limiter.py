@@ -271,7 +271,9 @@ async def test_rate_limiter_fails_closed_when_redis_unavailable(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_login_rate_limit_maps_redis_exception_to_503_with_retry_after(monkeypatch):
+async def test_login_rate_limit_maps_redis_exception_to_503_with_retry_after(
+    monkeypatch,
+):
     monkeypatch.setattr(rate_limit_settings, "rate_limit_enabled", True)
 
     async def broken_redis():
@@ -291,7 +293,9 @@ async def test_login_rate_limit_maps_redis_exception_to_503_with_retry_after(mon
 
 
 @pytest.mark.asyncio
-async def test_user_rate_limit_without_session_returns_401_without_touching_redis(monkeypatch):
+async def test_user_rate_limit_without_session_returns_401_without_touching_redis(
+    monkeypatch,
+):
     monkeypatch.setattr(rate_limit_settings, "rate_limit_enabled", True)
     monkeypatch.setattr(
         rate_limiter_module,
@@ -323,7 +327,9 @@ class FakeInitRedis:
 
 
 @pytest.mark.asyncio
-async def test_get_redis_uses_single_connection_pool_for_concurrent_lazy_init(monkeypatch):
+async def test_get_redis_uses_single_connection_pool_for_concurrent_lazy_init(
+    monkeypatch,
+):
     created_clients: list[FakeInitRedis] = []
 
     def fake_from_url(*args, **kwargs):
@@ -352,7 +358,7 @@ class FakeScanRedis:
     async def scan(self, cursor: int = 0, match: str | None = None, count: int = 10):
         self.scan_calls.append((cursor, match or "*", count))
         matched_keys = [key for key in self.keys if fnmatch.fnmatch(key, match or "*")]
-        batch = matched_keys[cursor: cursor + 2]
+        batch = matched_keys[cursor : cursor + 2]  # noqa: E203
         next_cursor = cursor + 2 if cursor + 2 < len(matched_keys) else 0
         return next_cursor, batch
 
