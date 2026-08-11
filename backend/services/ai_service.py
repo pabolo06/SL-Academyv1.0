@@ -181,9 +181,7 @@ class AIService:
             )
 
             safe_messages = [
-                message
-                for message in messages
-                if message.get("role") in {"user", "assistant"}
+                message for message in messages if message.get("role") in {"user", "assistant"}
             ]
 
             # Contexto hospitalar vai como mensagem 'user' separada com delimitadores,

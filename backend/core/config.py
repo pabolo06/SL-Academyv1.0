@@ -216,6 +216,23 @@ class Settings(BaseSettings):
                 )
         return self
 
+    @model_validator(mode="after")
+    def validate_invite_url_config(self) -> "Settings":
+        """Ensure at least one frontend URL is configured for invite link construction.
+
+        Raises:
+            ValueError: If neither ``FRONTEND_URL`` nor ``SITE_URL`` is set in the
+                environment.  The backend must not start without a valid base URL
+                for constructing invite and recovery links.
+        """
+        if not (self.frontend_url or self.site_url):
+            raise ValueError(
+                "At least one of FRONTEND_URL or SITE_URL must be configured. "
+                "These fields are required for constructing invite and recovery links. "
+                "Set FRONTEND_URL (e.g. https://sl-academy.vercel.app) in your environment."
+            )
+        return self
+
 
 # Global settings instance
 settings = Settings()
