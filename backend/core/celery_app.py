@@ -15,9 +15,10 @@ _backend_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _backend_dir not in sys.path:
     sys.path.insert(0, _backend_dir)
 
-from celery import Celery
+from celery import Celery  # noqa: E402
+from celery.schedules import crontab  # noqa: E402
 
-from core.config import settings
+from core.config import settings  # noqa: E402
 
 celery_app = Celery(
     "sl_academy",
@@ -46,9 +47,18 @@ celery_app.conf.update(
 )
 
 # ── Register tasks ───────────────────────────────────────────────────────────
-celery_app.conf.include = ["tasks.ai_tasks", "tasks.watcher_tasks"]
+celery_app.conf.include = [
+    "tasks.ai_tasks",
+    "tasks.watcher_tasks",
+    "tasks.invite_resend_tasks",
+]
 
 # ── Celery Beat: periodic task schedule ──────────────────────────────────────
-# Automatic Watcher/OH routines are intentionally disabled for the manager async sprint.
-# The task modules remain registered so trusted operators can still invoke them manually.
-celery_app.conf.beat_schedule = {}
+# Automatic Watcher/OH routines remain disabled. Invite resend maintenance is
+# operational cleanup only and never calls Supabase Auth or emits a new link.
+celery_app.conf.beat_schedule = {
+    "invite-resend-operational-cleanup": {
+        "task": "tasks.invite_resend_tasks.cleanup_invite_resend_operations",
+        "schedule": crontab(minute="*/15"),
+    },
+}

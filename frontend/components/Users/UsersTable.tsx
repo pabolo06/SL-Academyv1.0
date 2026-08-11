@@ -1,16 +1,25 @@
 'use client';
 
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Search, Edit2, Trash2, UserPlus, X, Check, Star,
   ChevronUp, ChevronDown, ChevronLeft, ChevronRight, Activity,
-  AlertCircle, Loader2, Copy, CheckCircle2, Link2, UsersRound,
+  AlertCircle, Loader2, UsersRound, RefreshCw, SearchCheck,
 } from 'lucide-react';
-import type { CreateUserRequest, HospitalTeamListItem, PrimaryTeamRef, User } from '@/types';
+import type {
+  CreateUserRequest,
+  HospitalTeamListItem,
+  PrimaryTeamRef,
+  ResendInviteStatus,
+  ResendInviteViewModel,
+  User,
+} from '@/types';
 import { ApiError, teamsApi, userApi } from '@/lib/api';
 import { API_URL } from '@/lib/config';
 import { UserRoleEditor } from '@/components/UserRoleEditor';
+import { useOptionalAuthContext } from '@/lib/contexts/AuthContext';
+import { InviteLinkModal } from './InviteLinkModal';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -35,8 +44,62 @@ const fmtDate = (iso: string) =>
 const getErrorMessage = (error: unknown, fallback: string) =>
   error instanceof Error && error.message ? error.message : fallback;
 
+const canResendInvite = (user: User) => user.activation_status === 'pending' && !user.deleted_at;
+
 const makeIdempotencyKey = (prefix: string) =>
   `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+
+const RESEND_COOLDOWN_STORAGE_VERSION = 'v1';
+
+type PersistedResendCooldown = {
+  retryUntil: number;
+  kind: 'quota' | 'manager_rate_limit';
+};
+
+function getResendCooldownStorageKey(hospitalId: string, userId: string): string {
+  return `sl-academy:invite-resend-cooldown:${RESEND_COOLDOWN_STORAGE_VERSION}:${hospitalId}:${userId}`;
+}
+
+function readResendCooldown(hospitalId: string, userId: string): PersistedResendCooldown | null {
+  if (typeof window === 'undefined' || !hospitalId) return null;
+  try {
+    const raw = window.sessionStorage.getItem(getResendCooldownStorageKey(hospitalId, userId));
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    const value = parsed as Partial<PersistedResendCooldown>;
+    const retryUntil = value.retryUntil;
+    if (typeof retryUntil !== 'number' || !Number.isSafeInteger(retryUntil) || retryUntil <= Date.now()) {
+      window.sessionStorage.removeItem(getResendCooldownStorageKey(hospitalId, userId));
+      return null;
+    }
+    if (value.kind !== 'quota' && value.kind !== 'manager_rate_limit') return null;
+    return { retryUntil, kind: value.kind };
+  } catch {
+    return null;
+  }
+}
+
+function persistResendCooldown(hospitalId: string, userId: string, cooldown: PersistedResendCooldown): void {
+  if (typeof window === 'undefined' || !hospitalId) return;
+  try {
+    window.sessionStorage.setItem(
+      getResendCooldownStorageKey(hospitalId, userId),
+      JSON.stringify(cooldown),
+    );
+  } catch {
+    // Cooldowns remain best-effort when sessionStorage is unavailable.
+  }
+}
+
+function removeResendCooldown(hospitalId: string, userId: string): void {
+  if (typeof window === 'undefined' || !hospitalId) return;
+  try {
+    window.sessionStorage.removeItem(getResendCooldownStorageKey(hospitalId, userId));
+  } catch {
+    // Ignore storage failures; the in-memory deadline is still authoritative for this view.
+  }
+}
 
 // ─── Invite Modal ─────────────────────────────────────────────────────────────
 
@@ -44,9 +107,7 @@ function InviteModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (
   const [form, setForm] = useState<CreateUserRequest>({ email: '', full_name: '', role: 'doctor' });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [inviteLink, setInviteLink] = useState<string>('');
-  const [inviteEmail, setInviteEmail] = useState<string>('');
-  const [copied, setCopied] = useState(false);
+  const [inviteResult, setInviteResult] = useState<ResendInviteViewModel | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -57,8 +118,12 @@ function InviteModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (
       const result = await userApi.invite(form);
       onSuccess();
       if (result.invite_link) {
-        setInviteLink(result.invite_link);
-        setInviteEmail(result.email);
+        setInviteResult({
+          userId: result.user_id,
+          email: result.email,
+          status: 'resent',
+          inviteLink: result.invite_link,
+        });
       } else {
         onClose();
       }
@@ -69,21 +134,27 @@ function InviteModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (
     }
   };
 
-  const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(inviteLink);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // Fallback if clipboard API blocked (insecure context, iframe, etc.)
-      const ta = document.createElement('textarea');
-      ta.value = inviteLink;
-      document.body.appendChild(ta);
-      ta.select();
-      try { document.execCommand('copy'); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch { /* noop */ }
-      document.body.removeChild(ta);
-    }
-  };
+  if (inviteResult) {
+    const invitedUser: User = {
+      id: inviteResult.userId,
+      email: inviteResult.email,
+      full_name: form.full_name,
+      role: form.role,
+      is_focal_point: false,
+      created_at: new Date().toISOString(),
+      activation_status: 'pending',
+    };
+    return (
+      <InviteLinkModal
+        user={invitedUser}
+        operationKey={makeIdempotencyKey('initial-invite')}
+        initialResult={inviteResult}
+        mode="initial"
+        onClose={onClose}
+        onReleased={() => undefined}
+      />
+    );
+  }
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
@@ -95,65 +166,13 @@ function InviteModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (
       >
         <div className="flex items-center justify-between mb-6">
           <h3 className="text-xl font-black text-[#041329] dark:text-white">
-            {inviteLink ? 'Convite Gerado' : 'Convidar Utilizador'}
+            Convidar Utilizador
           </h3>
           <button onClick={onClose} className="text-[#76849f] hover:text-[#041329] dark:hover:text-white transition-colors">
             <X size={20} />
           </button>
         </div>
 
-        {inviteLink ? (
-          <div className="space-y-5">
-            <div className="flex items-start gap-3 p-4 bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800 rounded-xl">
-              <CheckCircle2 size={18} className="text-emerald-500 flex-shrink-0 mt-0.5" />
-              <div>
-                <p className="text-sm font-bold text-emerald-700 dark:text-emerald-300">Convite criado para {inviteEmail}</p>
-                <p className="text-xs text-emerald-700/80 dark:text-emerald-400 mt-1">
-                  Copie o link abaixo e envie ao usuário. Ao acessar, ele poderá definir uma senha e entrar na plataforma.
-                </p>
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide mb-2">
-                <Link2 size={12} className="inline mr-1" />
-                Link de Convite
-              </label>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={inviteLink}
-                  readOnly
-                  onFocus={(e) => e.target.select()}
-                  className="flex-1 px-3 py-2.5 rounded-xl border border-gray-200 dark:border-[#1a3a4f] bg-[#f7f9fb] dark:bg-[#041329] text-[#041329] dark:text-white text-xs font-mono focus:outline-none focus:ring-2 focus:ring-[#00dce5] truncate"
-                />
-                <button
-                  type="button"
-                  onClick={handleCopy}
-                  className={`px-4 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${
-                    copied
-                      ? 'bg-emerald-500 text-white'
-                      : 'bg-[#00dce5] text-[#041329] hover:bg-[#00c4cc]'
-                  }`}
-                >
-                  {copied ? <CheckCircle2 size={14} /> : <Copy size={14} />}
-                  {copied ? 'Copiado' : 'Copiar'}
-                </button>
-              </div>
-              <p className="text-[10px] text-[#76849f] dark:text-[#b9c7e4] mt-2 leading-relaxed">
-                Este link expira em 24h. Compartilhe via WhatsApp, email pessoal ou outro canal.
-              </p>
-            </div>
-
-            <button
-              type="button"
-              onClick={onClose}
-              className="w-full py-3 rounded-xl bg-[#00dce5] text-[#041329] text-sm font-bold hover:bg-[#00c4cc] transition-colors"
-            >
-              Concluir
-            </button>
-          </div>
-        ) : (
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
             <label className="block text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide mb-1.5">
@@ -232,7 +251,6 @@ function InviteModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (
             </button>
           </div>
         </form>
-        )}
       </motion.div>
     </div>
   );
@@ -602,7 +620,22 @@ function DoctorTeamAssignmentControl({
 // ─── Main Table ───────────────────────────────────────────────────────────────
 
 type SortField = 'full_name' | 'role' | 'created_at';
-type Modal = { type: 'invite' } | { type: 'edit'; user: User } | { type: 'activity'; user: User } | { type: 'delete'; user: User };
+type ResendRowState = {
+  operationKey?: string;
+  loading?: boolean;
+  blocked?: boolean;
+  retryUntil?: number;
+  retryAfterSeconds?: number;
+  cooldownKind?: PersistedResendCooldown['kind'];
+  error?: string;
+  status?: ResendInviteStatus;
+};
+type Modal =
+  | { type: 'invite' }
+  | { type: 'edit'; user: User }
+  | { type: 'activity'; user: User }
+  | { type: 'delete'; user: User }
+  | { type: 'resend'; user: User; operationKey: string; result?: ResendInviteViewModel; initialStatus?: ResendInviteStatus };
 
 interface UsersTableProps {
   refreshKey?: number;
@@ -623,6 +656,8 @@ export function UsersTable({
   onSelectedTeamIdChange,
   onTeamAssignmentChanged,
 }: UsersTableProps) {
+  const auth = useOptionalAuthContext();
+  const authoritativeHospitalId = auth?.user?.hospital_id ?? '';
   const [users, setUsers] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -632,7 +667,14 @@ export function UsersTable({
   const [sortAsc, setSortAsc] = useState(false);
   const [page, setPage] = useState(1);
   const [modal, setModal] = useState<Modal | null>(null);
+  const [resendRows, setResendRows] = useState<Record<string, ResendRowState>>({});
+  const resendOperations = useRef(new Map<string, { key: string; loading: boolean }>());
+  const resendCooldownTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const PER_PAGE = 10;
+
+  useEffect(() => () => {
+    resendCooldownTimers.current.forEach(timer => clearTimeout(timer));
+  }, []);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -650,6 +692,56 @@ export function UsersTable({
   }, [selectedTeamId]);
 
   useEffect(() => { load(); }, [load, refreshKey]);
+
+  const releaseResendCooldown = useCallback((userId: string) => {
+    removeResendCooldown(authoritativeHospitalId, userId);
+    const timer = resendCooldownTimers.current.get(userId);
+    if (timer) clearTimeout(timer);
+    resendCooldownTimers.current.delete(userId);
+    resendOperations.current.delete(userId);
+    setResendRows(current => ({
+      ...current,
+      [userId]: {
+        ...current[userId],
+        operationKey: undefined,
+        blocked: false,
+        retryUntil: undefined,
+        retryAfterSeconds: undefined,
+        cooldownKind: undefined,
+        error: undefined,
+      },
+    }));
+  }, [authoritativeHospitalId]);
+
+  useEffect(() => {
+    if (!authoritativeHospitalId || users.length === 0) return;
+    const restoredCooldowns = users.flatMap(user => {
+      if (!canResendInvite(user)) return [];
+      const cooldown = readResendCooldown(authoritativeHospitalId, user.id);
+      return cooldown ? [{ userId: user.id, cooldown }] : [];
+    });
+    setResendRows(current => {
+      const next = { ...current };
+      restoredCooldowns.forEach(({ userId, cooldown }) => {
+        if (next[userId]?.loading) return;
+        next[userId] = {
+          ...next[userId],
+          blocked: true,
+          retryUntil: cooldown.retryUntil,
+          retryAfterSeconds: Math.max(1, Math.ceil((cooldown.retryUntil - Date.now()) / 1000)),
+          cooldownKind: cooldown.kind,
+        };
+      });
+      return next;
+    });
+    restoredCooldowns.forEach(({ userId, cooldown }) => {
+      const timer = setTimeout(
+        () => releaseResendCooldown(userId),
+        Math.max(0, cooldown.retryUntil - Date.now()),
+      );
+      resendCooldownTimers.current.set(userId, timer);
+    });
+  }, [authoritativeHospitalId, releaseResendCooldown, users]);
 
   const filtered = useMemo(() => {
     let list = [...users];
@@ -683,6 +775,155 @@ export function UsersTable({
   const handleMutationSuccess = () => {
     load();
     onRefresh?.();
+  };
+
+  const resendErrorMessage = (resendError: unknown): string => {
+    if (resendError instanceof ApiError) {
+      if (resendError.code === 'user_already_active') {
+        return 'Este convite não é mais aplicável porque o usuário já foi ativado.';
+      }
+      if (resendError.code === 'quota_exceeded' || resendError.code === 'resend_rate_limit_exceeded') {
+        const retryAfter = resendError.retryAfterSeconds;
+        const hasValidRetryAfter = Number.isSafeInteger(retryAfter) && (retryAfter ?? 0) >= 1;
+        return hasValidRetryAfter
+          ? `${resendError.code === 'quota_exceeded' ? 'Cota deste convite esgotada' : 'Limite de reenvios do gestor atingido'}. Tente novamente em ${retryAfter}s.`
+          : resendError.code === 'quota_exceeded'
+            ? 'Cota deste convite esgotada. Atualize a lista antes de tentar novamente.'
+            : 'Limite de reenvios do gestor atingido. Atualize a lista antes de tentar novamente.';
+      }
+      if (resendError.code === 'resend_reconciliation_required') {
+        return 'A emissão precisa ser reconciliada. Consulte o status antes de tentar novamente.';
+      }
+      if (resendError.status === 503 || resendError.status === 408) {
+        return 'Não foi possível confirmar a emissão. Consulte o status manualmente.';
+      }
+    }
+    return getErrorMessage(resendError, 'Não foi possível reenviar o convite.');
+  };
+
+  const resendCooldownMessage = (rowState: ResendRowState): string | undefined => {
+    if (!rowState.retryUntil || rowState.retryUntil <= Date.now()) return rowState.error;
+    const seconds = rowState.retryAfterSeconds ?? Math.max(1, Math.ceil((rowState.retryUntil - Date.now()) / 1000));
+    return `${rowState.cooldownKind === 'quota' ? 'Cota deste convite esgotada' : 'Limite de reenvios do gestor atingido'}. Tente novamente em ${seconds}s.`;
+  };
+
+  const clearResendRow = (userId: string) => {
+    const timer = resendCooldownTimers.current.get(userId);
+    if (timer) clearTimeout(timer);
+    resendCooldownTimers.current.delete(userId);
+    resendOperations.current.delete(userId);
+    removeResendCooldown(authoritativeHospitalId, userId);
+    setResendRows(current => {
+      const next = { ...current };
+      delete next[userId];
+      return next;
+    });
+  };
+
+  const openResendStatus = (user: User, rowState: ResendRowState) => {
+    if (!rowState.operationKey || !rowState.status) return;
+    setModal({
+      type: 'resend',
+      user,
+      operationKey: rowState.operationKey,
+      initialStatus: rowState.status,
+    });
+  };
+
+  const handleResend = async (user: User) => {
+    if (!canResendInvite(user)) return;
+    const existingOperation = resendOperations.current.get(user.id);
+    const currentRow = resendRows[user.id];
+    if (existingOperation?.loading || currentRow?.blocked) return;
+    if (currentRow?.status === 'processing' || currentRow?.status === 'ambiguous' || currentRow?.status === 'completed') {
+      openResendStatus(user, currentRow);
+      return;
+    }
+
+    const operationKey = currentRow?.operationKey ?? makeIdempotencyKey('resend-invite');
+    resendOperations.current.set(user.id, { key: operationKey, loading: true });
+    setResendRows(current => ({
+      ...current,
+      [user.id]: { ...current[user.id], operationKey, loading: true, error: undefined },
+    }));
+
+    try {
+      const result = await userApi.resendInvite(user.id, operationKey);
+      resendOperations.current.set(user.id, { key: operationKey, loading: false });
+      setResendRows(current => ({
+        ...current,
+        [user.id]: { ...current[user.id], operationKey, loading: false, status: 'completed' },
+      }));
+      setModal({ type: 'resend', user, operationKey, result });
+    } catch (resendError: unknown) {
+      resendOperations.current.set(user.id, { key: operationKey, loading: false });
+      if (resendError instanceof ApiError && resendError.code === 'user_already_active') {
+        clearResendRow(user.id);
+        await load();
+        setError('Este convite não é mais aplicável porque o usuário já foi ativado.');
+        return;
+      }
+
+      if (resendError instanceof ApiError && (resendError.code === 'quota_exceeded' || resendError.code === 'resend_rate_limit_exceeded')) {
+        const retryAfter = resendError.retryAfterSeconds;
+        const hasValidRetryAfter = Number.isSafeInteger(retryAfter) && (retryAfter ?? 0) >= 1;
+        const cooldownKind: PersistedResendCooldown['kind'] = resendError.code === 'quota_exceeded'
+          ? 'quota'
+          : 'manager_rate_limit';
+        const retryUntil = hasValidRetryAfter ? Date.now() + (retryAfter ?? 0) * 1000 : undefined;
+        setResendRows(current => ({
+          ...current,
+          [user.id]: {
+            ...current[user.id],
+            operationKey,
+            loading: false,
+            blocked: hasValidRetryAfter,
+            retryUntil,
+            retryAfterSeconds: hasValidRetryAfter ? retryAfter : undefined,
+            cooldownKind: hasValidRetryAfter ? cooldownKind : undefined,
+            error: resendErrorMessage(resendError),
+          },
+        }));
+        if (retryUntil) {
+          persistResendCooldown(authoritativeHospitalId, user.id, {
+            retryUntil,
+            kind: cooldownKind,
+          });
+          const timer = setTimeout(
+            () => releaseResendCooldown(user.id),
+            Math.max(0, retryUntil - Date.now()),
+          );
+          resendCooldownTimers.current.set(user.id, timer);
+        }
+        return;
+      }
+
+      const status = resendError instanceof ApiError && resendError.code === 'resend_reconciliation_required'
+        ? 'ambiguous'
+        : resendError instanceof ApiError && (resendError.code === 'idempotency_in_progress' || resendError.code === 'resend_in_progress' || resendError.status === 503 || resendError.status === 408)
+          ? 'processing'
+          : undefined;
+      setResendRows(current => ({
+        ...current,
+        [user.id]: { ...current[user.id], operationKey, loading: false, status, error: resendErrorMessage(resendError) },
+      }));
+      if (status) setModal({ type: 'resend', user, operationKey, initialStatus: status });
+      else setError(resendErrorMessage(resendError));
+    }
+  };
+
+  const handleResendModalClose = (userId: string, status: ResendInviteStatus) => {
+    setModal(null);
+    if (status === 'released') {
+      clearResendRow(userId);
+      return;
+    }
+    if (status === 'completed') {
+      setResendRows(current => ({
+        ...current,
+        [userId]: { ...current[userId], loading: false, status: 'completed' },
+      }));
+    }
   };
 
   const handleTeamAssignmentChanged = (userId: string, primaryTeam: PrimaryTeamRef | null) => {
@@ -892,6 +1133,30 @@ export function UsersTable({
                     {/* Actions */}
                     <td className="px-2 sm:px-5 py-3 sm:py-4">
                       <div className="flex items-center justify-end gap-1.5">
+                        {canResendInvite(u) && (() => {
+                          const rowState = resendRows[u.id];
+                          const cooldownActive = Boolean(rowState?.retryUntil && rowState.retryUntil > Date.now());
+                          const statusCheckOnly = rowState?.status === 'processing'
+                            || rowState?.status === 'ambiguous'
+                            || rowState?.status === 'completed';
+                          const disabled = Boolean(rowState?.loading || rowState?.blocked || cooldownActive);
+                          return (
+                            <div className="flex flex-col items-end gap-1">
+                               <button
+                                type="button"
+                                onClick={() => statusCheckOnly ? openResendStatus(u, rowState) : void handleResend(u)}
+                                disabled={disabled}
+                                title={statusCheckOnly ? 'Consultar resultado' : 'Reenviar convite'}
+                                aria-label={`${statusCheckOnly ? 'Consultar resultado' : 'Reenviar convite'} para ${u.full_name}`}
+                                className="p-2 rounded-lg text-[#76849f] hover:bg-[#f7f9fb] dark:hover:bg-[#041329] hover:text-[#00dce5] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                              >
+                                {rowState?.loading ? <Loader2 size={15} className="animate-spin" /> : statusCheckOnly ? <SearchCheck size={15} /> : <RefreshCw size={15} />}
+                              </button>
+                              {rowState?.loading && <span className="max-w-[180px] text-right text-[10px] leading-tight text-[#53627a] dark:text-[#b9c7e4]" aria-live="polite">Reenviando convite...</span>}
+                              {rowState && resendCooldownMessage(rowState) && <span className="max-w-[180px] text-right text-[10px] leading-tight text-red-600 dark:text-red-400">{resendCooldownMessage(rowState)}</span>}
+                            </div>
+                          );
+                        })()}
                         <button
                           onClick={() => setModal({ type: 'activity', user: u })}
                           title="Ver atividade"
@@ -959,6 +1224,19 @@ export function UsersTable({
         )}
         {modal?.type === 'delete' && (
           <DeleteConfirm user={modal.user} onClose={() => setModal(null)} onSuccess={handleMutationSuccess} />
+        )}
+        {modal?.type === 'resend' && (
+          <InviteLinkModal
+            user={modal.user}
+            operationKey={modal.operationKey}
+            initialResult={modal.result}
+            initialStatus={modal.initialStatus}
+            onClose={status => handleResendModalClose(modal.user.id, status)}
+            onReleased={() => {
+              clearResendRow(modal.user.id);
+              setModal(null);
+            }}
+          />
         )}
       </AnimatePresence>
     </>

@@ -78,10 +78,14 @@ class Settings(BaseSettings):
     def csrf_allowed_origins_list(self) -> List[str]:
         """Return the CSRF allowlist, falling back to the CORS allowlist."""
         raw = self.csrf_allowed_origins or self.cors_origins
-        return [origin.strip().rstrip("/") for origin in raw.split(",") if origin.strip()]
+        return [
+            origin.strip().rstrip("/") for origin in raw.split(",") if origin.strip()
+        ]
 
     # Session Configuration
-    session_secret_key: str = Field(default="temporary_secret_key_change_me_in_production_32_chars")
+    session_secret_key: str = Field(
+        default="temporary_secret_key_change_me_in_production_32_chars"
+    )
 
     # AI Configuration — OpenAI (embeddings/RAG) + Groq (LLM completions)
     openai_api_key: str = Field(default="")
@@ -116,6 +120,12 @@ class Settings(BaseSettings):
     # Rate Limiting
     rate_limit_enabled: bool = Field(default=True)
     rate_limit_unavailable_retry_after_seconds: int = Field(default=30, ge=1, le=3600)
+    invite_resend_quota: int = Field(default=3, ge=1)
+    invite_resend_quota_window_seconds: int = Field(default=86400, ge=60)
+    invite_resend_rate_limit: int = Field(default=30, ge=1)
+    invite_resend_rate_limit_window_seconds: int = Field(default=3600, ge=60)
+    invite_resend_idempotency_retention_hours: int = Field(default=72, ge=1, le=72)
+    redis_operation_timeout_seconds: float = Field(default=2.0, gt=0, le=2.0)
 
     # Environment
     environment: str = Field(default="development")
@@ -160,7 +170,9 @@ class Settings(BaseSettings):
     def build_redis_url_from_host_fields(self):
         if not self.redis_url and self.redis_host:
             auth = f":{quote(self.redis_password)}@" if self.redis_password else ""
-            self.redis_url = f"redis://{auth}{self.redis_host}:{self.redis_port}/{self.redis_db}"
+            self.redis_url = (
+                f"redis://{auth}{self.redis_host}:{self.redis_port}/{self.redis_db}"
+            )
         return self
 
     @model_validator(mode="after")
@@ -195,10 +207,13 @@ class Settings(BaseSettings):
             ]
             if missing:
                 raise ValueError(
-                    "Production requires explicit JWT configuration: " + ", ".join(missing)
+                    "Production requires explicit JWT configuration: "
+                    + ", ".join(missing)
                 )
             if self.allow_remote_jwt_fallback:
-                raise ValueError("ALLOW_REMOTE_JWT_FALLBACK must be false in production")
+                raise ValueError(
+                    "ALLOW_REMOTE_JWT_FALLBACK must be false in production"
+                )
         return self
 
 

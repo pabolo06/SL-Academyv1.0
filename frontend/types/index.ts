@@ -552,6 +552,8 @@ export interface CdssTaskStatus {
 }
 
 // User Management Types
+export type ActivationStatus = 'active' | 'pending';
+
 export interface User {
   id: string;
   email?: string;
@@ -560,9 +562,44 @@ export interface User {
   is_focal_point: boolean;
   hospital_id?: string;
   primary_team?: PrimaryTeamRef | null;
-  activation_status?: 'active' | 'pending';
+  activation_status?: ActivationStatus;
+  activated_at?: string | null;
   created_at: string;
   deleted_at?: string;
+}
+
+export interface AdminUser extends User {
+  email: string;
+  activation_status: ActivationStatus;
+  activated_at: string | null;
+}
+
+export interface ResendInviteResponse {
+  user_id: string;
+  email: string;
+  status: 'resent';
+  invite_link: string;
+}
+
+export interface ResendInviteViewModel {
+  userId: string;
+  email: string;
+  status: 'resent';
+  inviteLink: string;
+}
+
+export type ResendInviteStatus = 'released' | 'processing' | 'completed' | 'ambiguous';
+
+export interface ResendInviteStatusResponse {
+  user_id: string;
+  status: ResendInviteStatus;
+  invite_link: string | null;
+}
+
+export interface ResendInviteStatusViewModel {
+  userId: string;
+  status: ResendInviteStatus;
+  inviteLink: string | null;
 }
 
 export interface CreateUserRequest {
