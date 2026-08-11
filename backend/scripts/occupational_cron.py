@@ -61,7 +61,9 @@ async def main() -> None:
             ml_result = await micro_learning_service.generate_tasks(h_id)
             tasks_created = ml_result.get("tasks_created", 0)
             total_ml_tasks += tasks_created
-            logger.info(f"[{h_name}] Micro-learning scan: {tasks_created} tasks generated.")
+            logger.info(
+                f"[{h_name}] Micro-learning scan: {tasks_created} tasks generated."
+            )
         except Exception as exc:
             logger.error(f"[{h_name}] Micro-learning scan failed: {exc}", exc_info=True)
 

@@ -141,7 +141,11 @@ class AlertManager:
                     "title": f"🚨 {alert.title}",
                     "text": alert.message,
                     "fields": [
-                        {"title": "Severity", "value": alert.severity.value.upper(), "short": True}
+                        {
+                            "title": "Severity",
+                            "value": alert.severity.value.upper(),
+                            "short": True,
+                        }
                     ],
                     "footer": "SL Academy Platform",
                     "ts": int(time.time()),
@@ -152,13 +156,19 @@ class AlertManager:
         # Add tags as fields
         for key, value in alert.tags.items():
             payload["attachments"][0]["fields"].append(
-                {"title": key.replace("_", " ").title(), "value": str(value), "short": True}
+                {
+                    "title": key.replace("_", " ").title(),
+                    "value": str(value),
+                    "short": True,
+                }
             )
 
         # Send to Slack
         async with aiohttp.ClientSession() as session:
             async with session.post(
-                self.slack_webhook_url, json=payload, timeout=aiohttp.ClientTimeout(total=5)
+                self.slack_webhook_url,
+                json=payload,
+                timeout=aiohttp.ClientTimeout(total=5),
             ) as response:
                 if response.status != 200:
                     logger.error(f"Failed to send Slack alert: {response.status}")

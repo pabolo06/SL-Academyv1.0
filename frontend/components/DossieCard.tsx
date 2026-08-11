@@ -68,10 +68,10 @@ export function DossieCard() {
         <div className="flex items-center gap-2">
           <Trophy size={18} className={style.text} />
           <span className={`font-bold text-base ${style.text}`}>
-            Dossiê de Performance
+            Dossiê de desempenho
           </span>
         </div>
-        <span className="text-2xl" title={`Rank ${status.rank}`}>
+        <span className="text-2xl" title={`Classificação ${status.rank}`}>
           {style.icon}
         </span>
       </div>
@@ -83,7 +83,7 @@ export function DossieCard() {
         </span>
         {status.auto_approval_active && (
           <span className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-full bg-yellow-400 text-yellow-900">
-            <Zap size={11} /> AUTOAPROVAÇÃO ATIVADA
+            <Zap size={11} /> APROVAÇÃO AUTOMÁTICA ATIVADA
           </span>
         )}
       </div>

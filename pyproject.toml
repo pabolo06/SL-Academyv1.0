@@ -1,0 +1,22 @@
+[tool.black]
+workers = 4
+
+# The backend is the only Python source tree. Excluding non-backend trees and
+# local tooling artifacts keeps recursive checks deterministic on Windows.
+extend-exclude = '''
+/(?x:
+    frontend
+  | docs
+  | supabase
+  | scripts
+  | \.uv-python
+  | \.uv-cache
+  | \.vercel
+  | \.agents
+  | \.claude
+  | \.lionclaw
+  | \.codegraph
+  | backend/\.venv311
+  | backend/htmlcov
+)/
+'''

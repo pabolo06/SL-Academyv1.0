@@ -1,7 +1,10 @@
 import asyncio
+import base64
 import fnmatch
+import json
 import os
 import sys
+import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -20,7 +23,8 @@ from starlette.requests import Request  # noqa: E402
 
 from core import cache as cache_module  # noqa: E402
 from core.config import settings as core_settings  # noqa: E402
-from middleware.auth import SessionValidationMiddleware  # noqa: E402
+import middleware.auth as auth_middleware_module  # noqa: E402
+from middleware.auth import SessionValidationMiddleware, _jwt_expires_soon  # noqa: E402
 from middleware.auth import settings as auth_settings  # noqa: E402
 from utils.rate_limiter import (  # noqa: E402
     _get_client_ip,
@@ -98,6 +102,111 @@ def test_worker_health_route_is_public():
     assert middleware._is_public_route("/api/healthz/worker") is True
 
 
+def _unsigned_jwt(exp: int) -> str:
+    def encode(value: dict) -> str:
+        raw = json.dumps(value, separators=(",", ":")).encode()
+        return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+    return f"{encode({'alg': 'HS256'})}.{encode({'exp': exp})}.signature"
+
+
+def test_jwt_expiry_check_uses_safety_window():
+    assert _jwt_expires_soon(_unsigned_jwt(int(time.time()) + 120)) is False
+    assert _jwt_expires_soon(_unsigned_jwt(int(time.time()) + 30)) is True
+    assert _jwt_expires_soon("invalid-token") is True
+
+
+@pytest.mark.asyncio
+async def test_cookie_session_refresh_rotates_expired_supabase_tokens(monkeypatch):
+    expired_token = _unsigned_jwt(int(time.time()) - 60)
+    fresh_token = _unsigned_jwt(int(time.time()) + 3600)
+    session = {
+        "user_id": "user-test",
+        "access_token": expired_token,
+        "refresh_token": "old-refresh-token",
+    }
+    posted: dict = {}
+
+    class FakeRefreshResponse:
+        status_code = 200
+
+        @staticmethod
+        def json():
+            return {
+                "access_token": fresh_token,
+                "refresh_token": "new-refresh-token",
+            }
+
+    class FakeAsyncClient:
+        def __init__(self, **kwargs):
+            posted["client_kwargs"] = kwargs
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def post(self, url, **kwargs):
+            posted["url"] = url
+            posted["request_kwargs"] = kwargs
+            return FakeRefreshResponse()
+
+    monkeypatch.setattr(auth_middleware_module.httpx, "AsyncClient", FakeAsyncClient)
+    monkeypatch.setattr(
+        auth_middleware_module,
+        "get_session_access_token",
+        lambda current_session: current_session["access_token"],
+    )
+    monkeypatch.setattr(
+        auth_middleware_module,
+        "get_session_refresh_token",
+        lambda current_session: current_session["refresh_token"],
+    )
+
+    def update_auth_tokens(current_session, access_token, refresh_token):
+        current_session["access_token"] = access_token
+        current_session["refresh_token"] = refresh_token
+
+    monkeypatch.setattr(
+        auth_middleware_module.session_manager,
+        "update_auth_tokens",
+        update_auth_tokens,
+    )
+
+    middleware = SessionValidationMiddleware(app=lambda scope, receive, send: None)
+    refreshed_session, changed = await middleware._ensure_session_access_token(session)
+
+    assert changed is True
+    assert refreshed_session is session
+    assert session["access_token"] == fresh_token
+    assert session["refresh_token"] == "new-refresh-token"
+    assert posted["request_kwargs"]["json"] == {"refresh_token": "old-refresh-token"}
+    assert "grant_type=refresh_token" in posted["url"]
+
+
+@pytest.mark.asyncio
+async def test_expired_cookie_session_without_refresh_token_is_rejected(monkeypatch):
+    expired_token = _unsigned_jwt(int(time.time()) - 60)
+    session = {"user_id": "user-test", "access_token": expired_token}
+    monkeypatch.setattr(
+        auth_middleware_module,
+        "get_session_access_token",
+        lambda current_session: current_session["access_token"],
+    )
+    monkeypatch.setattr(
+        auth_middleware_module,
+        "get_session_refresh_token",
+        lambda current_session: "",
+    )
+
+    middleware = SessionValidationMiddleware(app=lambda scope, receive, send: None)
+    refreshed_session, changed = await middleware._ensure_session_access_token(session)
+
+    assert refreshed_session is None
+    assert changed is False
+
+
 def test_get_client_ip_uses_last_x_forwarded_for_hop():
     request = _make_request(
         {"X-Forwarded-For": "203.0.113.10, 198.51.100.20, 192.0.2.30"},
@@ -145,20 +254,63 @@ async def test_login_rate_limit_uses_real_proxy_ip_when_first_hop_changes(monkey
 
 
 @pytest.mark.asyncio
-async def test_rate_limiter_fails_open_when_redis_unavailable(monkeypatch):
+async def test_rate_limiter_fails_closed_when_redis_unavailable(monkeypatch):
     async def get_disabled_redis():
         return None
 
     monkeypatch.setattr(rate_limiter_module, "get_redis_client", get_disabled_redis)
 
-    is_allowed, retry_after = await rate_limiter.check_rate_limit(
-        identifier="login:192.0.2.30",
-        max_requests=5,
-        window_seconds=900,
+    from utils.rate_limiter import RateLimiterUnavailable
+
+    with pytest.raises(RateLimiterUnavailable):
+        await rate_limiter.check_rate_limit(
+            identifier="login:192.0.2.30",
+            max_requests=5,
+            window_seconds=900,
+        )
+
+
+@pytest.mark.asyncio
+async def test_login_rate_limit_maps_redis_exception_to_503_with_retry_after(
+    monkeypatch,
+):
+    monkeypatch.setattr(rate_limit_settings, "rate_limit_enabled", True)
+
+    async def broken_redis():
+        raise RuntimeError("redis connection failed")
+
+    monkeypatch.setattr(rate_limiter_module, "get_redis_client", broken_redis)
+    request = _make_request({"X-Forwarded-For": "192.0.2.30"})
+
+    with pytest.raises(HTTPException) as error:
+        await check_login_rate_limit(request)
+
+    assert error.value.status_code == 503
+    assert error.value.detail == "LOGIN_RATE_LIMIT_UNAVAILABLE"
+    assert error.value.headers["Retry-After"] == str(
+        rate_limit_settings.rate_limit_unavailable_retry_after_seconds
     )
 
-    assert is_allowed is True
-    assert retry_after == 0
+
+@pytest.mark.asyncio
+async def test_user_rate_limit_without_session_returns_401_without_touching_redis(
+    monkeypatch,
+):
+    monkeypatch.setattr(rate_limit_settings, "rate_limit_enabled", True)
+    monkeypatch.setattr(
+        rate_limiter_module,
+        "get_redis_client",
+        lambda: pytest.fail("Redis must not be consulted without a session"),
+    )
+    dependency = rate_limiter_module.rate_limit(
+        max_requests=1,
+        window_seconds=60,
+        prefix="protected",
+    )
+    with pytest.raises(HTTPException) as error:
+        await dependency(_make_request())
+
+    assert error.value.status_code == 401
 
 
 class FakeInitRedis:
@@ -175,7 +327,9 @@ class FakeInitRedis:
 
 
 @pytest.mark.asyncio
-async def test_get_redis_uses_single_connection_pool_for_concurrent_lazy_init(monkeypatch):
+async def test_get_redis_uses_single_connection_pool_for_concurrent_lazy_init(
+    monkeypatch,
+):
     created_clients: list[FakeInitRedis] = []
 
     def fake_from_url(*args, **kwargs):
@@ -204,7 +358,7 @@ class FakeScanRedis:
     async def scan(self, cursor: int = 0, match: str | None = None, count: int = 10):
         self.scan_calls.append((cursor, match or "*", count))
         matched_keys = [key for key in self.keys if fnmatch.fnmatch(key, match or "*")]
-        batch = matched_keys[cursor : cursor + 2]
+        batch = matched_keys[cursor : cursor + 2]  # noqa: E203
         next_cursor = cursor + 2 if cursor + 2 < len(matched_keys) else 0
         return next_cursor, batch
 

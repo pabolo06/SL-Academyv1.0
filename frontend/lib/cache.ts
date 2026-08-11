@@ -27,6 +27,11 @@ export function cacheInvalidatePrefix(prefix: string): void {
   }
 }
 
+/** Remove every in-memory response cache during logout or user switching. */
+export function cacheClear(): void {
+  _store.clear();
+}
+
 /** TTL presets (ms) */
 export const TTL = {
   DOCTORS:       5 * 60_000, // 5 min  — list rarely changes
@@ -37,4 +42,5 @@ export const TTL = {
   COCKPIT:          60_000,  // 60 s max — managerial cockpit (SPEC requirement)
   DOUBTS_SLA:       60_000,  // 60 s max — pending/SLA doubts (SPEC requirement)
   INTERVENTIONS:    60_000,  // 60 s max — open interventions (SPEC requirement)
+  PA_RESULTS:       60_000,  // 60 s — PA context, entries and analysis
 } as const;

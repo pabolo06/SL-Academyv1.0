@@ -6,10 +6,10 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-import httpx
-import pytest
+import httpx  # noqa: E402
+import pytest  # noqa: E402
 
-from tasks.ai_tasks import _handle_task_error
+from tasks.ai_tasks import _handle_task_error  # noqa: E402
 
 
 class FakeTask:

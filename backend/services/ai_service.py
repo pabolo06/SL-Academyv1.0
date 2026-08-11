@@ -38,7 +38,9 @@ class AIService:
             self._client = AsyncGroq(api_key=settings.groq_api_key)
         return self._client
 
-    def _fallback_recommendations(self, available_lessons: List[Dict]) -> List[Dict[str, str]]:
+    def _fallback_recommendations(
+        self, available_lessons: List[Dict]
+    ) -> List[Dict[str, str]]:
         return [
             {"lesson_id": lesson["id"], "reason": _FALLBACK_RECOMMENDATION_REASON}
             for lesson in available_lessons[:3]

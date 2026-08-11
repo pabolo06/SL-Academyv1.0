@@ -23,20 +23,48 @@ export default function AIAssistant({ onClose, context }: AIAssistantProps) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const pollControllerRef = useRef<AbortController | null>(null);
+  const sessionExpiredRef = useRef(false);
+
+  useEffect(() => {
+    const handleSessionExpired = () => {
+      sessionExpiredRef.current = true;
+      pollControllerRef.current?.abort();
+      setLoading(false);
+    };
+    window.addEventListener('sl-academy:session-expired', handleSessionExpired);
+    return () => {
+      window.removeEventListener('sl-academy:session-expired', handleSessionExpired);
+      pollControllerRef.current?.abort();
+    };
+  }, []);
 
   // Auto-scroll to latest message
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
-  const waitForAssistantResponse = async (taskId: string) => {
+  const waitForAssistantResponse = async (taskId: string, signal: AbortSignal) => {
     for (let attempt = 0; attempt < 30; attempt += 1) {
-      const task = await aiApi.getTask(taskId);
+      if (signal.aborted) return null;
+      const task = await aiApi.getTask(taskId, signal);
       if (task.status === 'SUCCESS' && task.result?.response) return task.result.response;
       if (task.status === 'FAILURE') {
         throw new Error(task.error || ASSISTANT_FAILURE_MESSAGE);
       }
-      await new Promise((resolve) => setTimeout(resolve, 1500));
+      await new Promise<void>((resolve, reject) => {
+        // The listener must be detached on the happy path too, otherwise every
+        // poll leaves one more closure attached to the signal for the whole run.
+        const onAbort = () => {
+          clearTimeout(timer);
+          reject(new DOMException('Polling cancelled', 'AbortError'));
+        };
+        const timer = setTimeout(() => {
+          signal.removeEventListener('abort', onAbort);
+          resolve();
+        }, 1500);
+        signal.addEventListener('abort', onAbort, { once: true });
+      });
     }
     throw new Error(ASSISTANT_TIMEOUT_MESSAGE);
   };
@@ -56,6 +84,9 @@ export default function AIAssistant({ onClose, context }: AIAssistantProps) {
     setInput('');
     setError('');
     setLoading(true);
+    sessionExpiredRef.current = false;
+    const pollController = new AbortController();
+    pollControllerRef.current = pollController;
 
     try {
       const queued = await aiApi.sendMessage({
@@ -67,7 +98,8 @@ export default function AIAssistant({ onClose, context }: AIAssistantProps) {
         throw new Error('A solicitação não retornou uma tarefa de IA');
       }
 
-      const response = await waitForAssistantResponse(queued.task_id);
+      const response = await waitForAssistantResponse(queued.task_id, pollController.signal);
+      if (!response || sessionExpiredRef.current) return;
 
       const assistantMessage: Message = {
         role: 'assistant',
@@ -76,6 +108,7 @@ export default function AIAssistant({ onClose, context }: AIAssistantProps) {
 
       setMessages((prev) => [...prev, assistantMessage]);
     } catch (err) {
+      if (sessionExpiredRef.current || (err instanceof Error && err.name === 'AbortError')) return;
       setError(
         err instanceof Error
           ? err.message
@@ -85,6 +118,7 @@ export default function AIAssistant({ onClose, context }: AIAssistantProps) {
       setMessages((prev) => prev.slice(0, -1));
       setInput(userMessage.content); // Restore input
     } finally {
+      if (pollControllerRef.current === pollController) pollControllerRef.current = null;
       setLoading(false);
     }
   };

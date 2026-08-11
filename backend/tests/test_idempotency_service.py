@@ -12,10 +12,10 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, patch  # noqa: E402
 
 # Import the service class once; patching DB happens per-test via context manager
-from services.idempotency_service import IdempotencyService
+from services.idempotency_service import IdempotencyService  # noqa: E402
 
 
 def _mk_exec(data):
@@ -56,8 +56,8 @@ def test_cache_hit_returns_cached():
     mock_db = MagicMock()
     table = mock_db.table.return_value
     mock_db.rpc.return_value.execute.return_value = _mk_exec([])
-    table.select.return_value.eq.return_value.eq.return_value.execute.return_value = _mk_exec(
-        [{"response": cached_response}]
+    table.select.return_value.eq.return_value.eq.return_value.execute.return_value = (
+        _mk_exec([{"response": cached_response}])
     )
 
     svc = IdempotencyService()
@@ -82,8 +82,8 @@ def test_cache_miss_executes_and_stores():
     mock_db = MagicMock()
     table = mock_db.table.return_value
     mock_db.rpc.return_value.execute.return_value = _mk_exec([{"id": "idem-1"}])
-    table.update.return_value.eq.return_value.eq.return_value.execute.return_value = _mk_exec(
-        [{"id": "idem-1"}]
+    table.update.return_value.eq.return_value.eq.return_value.execute.return_value = (
+        _mk_exec([{"id": "idem-1"}])
     )
 
     svc = IdempotencyService()
@@ -119,8 +119,8 @@ def test_different_endpoints_same_key_are_separate():
         _mk_exec([{"id": "idem-a"}]),
         _mk_exec([{"id": "idem-b"}]),
     ]
-    table.update.return_value.eq.return_value.eq.return_value.execute.return_value = _mk_exec(
-        [{"id": "idem-x"}]
+    table.update.return_value.eq.return_value.eq.return_value.execute.return_value = (
+        _mk_exec([{"id": "idem-x"}])
     )
 
     svc = IdempotencyService()

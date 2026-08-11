@@ -1,26 +1,39 @@
-﻿'use client';
+'use client';
 
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Search, Edit2, Trash2, UserPlus, X, Check, Star,
   ChevronUp, ChevronDown, ChevronLeft, ChevronRight, Activity,
-  AlertCircle, Loader2, Copy, CheckCircle2, Link2, UsersRound,
+  AlertCircle, Loader2, UsersRound, RefreshCw, SearchCheck,
 } from 'lucide-react';
-import type { CreateUserRequest, HospitalTeamListItem, PrimaryTeamRef, User } from '@/types';
+import type {
+  CreateUserRequest,
+  HospitalTeamListItem,
+  PrimaryTeamRef,
+  ResendInviteStatus,
+  ResendInviteViewModel,
+  User,
+} from '@/types';
 import { ApiError, teamsApi, userApi } from '@/lib/api';
 import { API_URL } from '@/lib/config';
+import { UserRoleEditor } from '@/components/UserRoleEditor';
+import { useOptionalAuthContext } from '@/lib/contexts/AuthContext';
+import { InviteLinkModal } from './InviteLinkModal';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
-const roleLabel = (role: string) =>
-  role === 'admin' ? 'Admin' : role === 'manager' ? 'Gestor' : 'Médico';
+const roleLabel = (role: string) => (role === 'manager' ? 'Gestor' : 'Médico');
 const roleBadge = (role: string) =>
-  role === 'admin'
-    ? 'bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300'
-    : role === 'manager'
+  role === 'manager'
     ? 'bg-violet-100 dark:bg-violet-900/30 text-violet-700 dark:text-violet-300'
     : 'bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300';
+const activationLabel = (status?: User['activation_status']) =>
+  status === 'active' ? 'Ativado' : 'Convite pendente';
+const activationBadge = (status?: User['activation_status']) =>
+  status === 'active'
+    ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'
+    : 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300';
 
 const initials = (name: string) =>
   name.split(' ').slice(0, 2).map(w => w[0]).join('').toUpperCase();
@@ -31,8 +44,62 @@ const fmtDate = (iso: string) =>
 const getErrorMessage = (error: unknown, fallback: string) =>
   error instanceof Error && error.message ? error.message : fallback;
 
+const canResendInvite = (user: User) => user.activation_status === 'pending' && !user.deleted_at;
+
 const makeIdempotencyKey = (prefix: string) =>
   `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+
+const RESEND_COOLDOWN_STORAGE_VERSION = 'v1';
+
+type PersistedResendCooldown = {
+  retryUntil: number;
+  kind: 'quota' | 'manager_rate_limit';
+};
+
+function getResendCooldownStorageKey(hospitalId: string, userId: string): string {
+  return `sl-academy:invite-resend-cooldown:${RESEND_COOLDOWN_STORAGE_VERSION}:${hospitalId}:${userId}`;
+}
+
+function readResendCooldown(hospitalId: string, userId: string): PersistedResendCooldown | null {
+  if (typeof window === 'undefined' || !hospitalId) return null;
+  try {
+    const raw = window.sessionStorage.getItem(getResendCooldownStorageKey(hospitalId, userId));
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    const value = parsed as Partial<PersistedResendCooldown>;
+    const retryUntil = value.retryUntil;
+    if (typeof retryUntil !== 'number' || !Number.isSafeInteger(retryUntil) || retryUntil <= Date.now()) {
+      window.sessionStorage.removeItem(getResendCooldownStorageKey(hospitalId, userId));
+      return null;
+    }
+    if (value.kind !== 'quota' && value.kind !== 'manager_rate_limit') return null;
+    return { retryUntil, kind: value.kind };
+  } catch {
+    return null;
+  }
+}
+
+function persistResendCooldown(hospitalId: string, userId: string, cooldown: PersistedResendCooldown): void {
+  if (typeof window === 'undefined' || !hospitalId) return;
+  try {
+    window.sessionStorage.setItem(
+      getResendCooldownStorageKey(hospitalId, userId),
+      JSON.stringify(cooldown),
+    );
+  } catch {
+    // Cooldowns remain best-effort when sessionStorage is unavailable.
+  }
+}
+
+function removeResendCooldown(hospitalId: string, userId: string): void {
+  if (typeof window === 'undefined' || !hospitalId) return;
+  try {
+    window.sessionStorage.removeItem(getResendCooldownStorageKey(hospitalId, userId));
+  } catch {
+    // Ignore storage failures; the in-memory deadline is still authoritative for this view.
+  }
+}
 
 // ─── Invite Modal ─────────────────────────────────────────────────────────────
 
@@ -40,9 +107,7 @@ function InviteModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (
   const [form, setForm] = useState<CreateUserRequest>({ email: '', full_name: '', role: 'doctor' });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [inviteLink, setInviteLink] = useState<string>('');
-  const [inviteEmail, setInviteEmail] = useState<string>('');
-  const [copied, setCopied] = useState(false);
+  const [inviteResult, setInviteResult] = useState<ResendInviteViewModel | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -53,8 +118,12 @@ function InviteModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (
       const result = await userApi.invite(form);
       onSuccess();
       if (result.invite_link) {
-        setInviteLink(result.invite_link);
-        setInviteEmail(result.email);
+        setInviteResult({
+          userId: result.user_id,
+          email: result.email,
+          status: 'resent',
+          inviteLink: result.invite_link,
+        });
       } else {
         onClose();
       }
@@ -65,21 +134,27 @@ function InviteModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (
     }
   };
 
-  const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(inviteLink);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // Fallback if clipboard API blocked (insecure context, iframe, etc.)
-      const ta = document.createElement('textarea');
-      ta.value = inviteLink;
-      document.body.appendChild(ta);
-      ta.select();
-      try { document.execCommand('copy'); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch { /* noop */ }
-      document.body.removeChild(ta);
-    }
-  };
+  if (inviteResult) {
+    const invitedUser: User = {
+      id: inviteResult.userId,
+      email: inviteResult.email,
+      full_name: form.full_name,
+      role: form.role,
+      is_focal_point: false,
+      created_at: new Date().toISOString(),
+      activation_status: 'pending',
+    };
+    return (
+      <InviteLinkModal
+        user={invitedUser}
+        operationKey={makeIdempotencyKey('initial-invite')}
+        initialResult={inviteResult}
+        mode="initial"
+        onClose={onClose}
+        onReleased={() => undefined}
+      />
+    );
+  }
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
@@ -91,65 +166,13 @@ function InviteModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (
       >
         <div className="flex items-center justify-between mb-6">
           <h3 className="text-xl font-black text-[#041329] dark:text-white">
-            {inviteLink ? 'Convite Gerado' : 'Convidar profissional'}
+            Convidar Utilizador
           </h3>
           <button onClick={onClose} className="text-[#76849f] hover:text-[#041329] dark:hover:text-white transition-colors">
             <X size={20} />
           </button>
         </div>
 
-        {inviteLink ? (
-          <div className="space-y-5">
-            <div className="flex items-start gap-3 p-4 bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800 rounded-xl">
-              <CheckCircle2 size={18} className="text-emerald-500 flex-shrink-0 mt-0.5" />
-              <div>
-                <p className="text-sm font-bold text-emerald-700 dark:text-emerald-300">Convite criado para {inviteEmail}</p>
-                <p className="text-xs text-emerald-700/80 dark:text-emerald-400 mt-1">
-                  Copie o link abaixo e envie ao profissional. Ao acessar, ele poderá definir uma senha e entrar na plataforma.
-                </p>
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide mb-2">
-                <Link2 size={12} className="inline mr-1" />
-                Link de Convite
-              </label>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={inviteLink}
-                  readOnly
-                  onFocus={(e) => e.target.select()}
-                  className="flex-1 px-3 py-2.5 rounded-xl border border-gray-200 dark:border-[#1a3a4f] bg-[#f7f9fb] dark:bg-[#041329] text-[#041329] dark:text-white text-xs font-mono focus:outline-none focus:ring-2 focus:ring-[#00dce5] truncate"
-                />
-                <button
-                  type="button"
-                  onClick={handleCopy}
-                  className={`px-4 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${
-                    copied
-                      ? 'bg-emerald-500 text-white'
-                      : 'bg-[#00dce5] text-[#041329] hover:bg-[#00c4cc]'
-                  }`}
-                >
-                  {copied ? <CheckCircle2 size={14} /> : <Copy size={14} />}
-                  {copied ? 'Copiado' : 'Copiar'}
-                </button>
-              </div>
-              <p className="text-[10px] text-[#76849f] dark:text-[#b9c7e4] mt-2 leading-relaxed">
-                Este link expira em 24h. Compartilhe via WhatsApp, email pessoal ou outro canal.
-              </p>
-            </div>
-
-            <button
-              type="button"
-              onClick={onClose}
-              className="w-full py-3 rounded-xl bg-[#00dce5] text-[#041329] text-sm font-bold hover:bg-[#00c4cc] transition-colors"
-            >
-              Concluir
-            </button>
-          </div>
-        ) : (
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
             <label className="block text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide mb-1.5">
@@ -207,7 +230,7 @@ function InviteModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (
           )}
 
           <p className="text-xs text-[#76849f] dark:text-[#b9c7e4] leading-relaxed">
-            Será gerado um link de convite para você copiar e enviar ao profissional (WhatsApp, e-mail pessoal, etc).
+            Será gerado um link de convite para você copiar e enviar ao usuário (WhatsApp, e-mail pessoal, etc).
           </p>
 
           <div className="flex gap-3 pt-2">
@@ -224,11 +247,10 @@ function InviteModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (
               className="flex-1 py-3 rounded-xl bg-[#00dce5] text-[#041329] text-sm font-bold hover:bg-[#00c4cc] transition-colors disabled:opacity-60 flex items-center justify-center gap-2"
             >
               {loading ? <Loader2 size={16} className="animate-spin" /> : <UserPlus size={16} />}
-              {loading ? 'Convidando...' : 'Gerar link de convite'}
+              {loading ? 'Convidando...' : 'Gerar Link de Convite'}
             </button>
           </div>
         </form>
-        )}
       </motion.div>
     </div>
   );
@@ -237,16 +259,17 @@ function InviteModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (
 // ─── Edit Modal ───────────────────────────────────────────────────────────────
 
 function EditModal({ user, onClose, onSuccess }: { user: User; onClose: () => void; onSuccess: () => void }) {
-  const [role, setRole] = useState<User['role']>(user.role);
   const [isFocal, setIsFocal] = useState(user.is_focal_point);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
   const handleSave = async () => {
+    if (isFocal === user.is_focal_point) return;
     setLoading(true);
     setError('');
     try {
-      await userApi.update(user.id, { role, is_focal_point: isFocal });
+      const response = await userApi.update(user.id, { is_focal_point: isFocal });
+      if (response.status !== 'updated') throw new Error('Unexpected user update response');
       onSuccess();
       onClose();
     } catch (err: unknown) {
@@ -265,7 +288,7 @@ function EditModal({ user, onClose, onSuccess }: { user: User; onClose: () => vo
         className="bg-white dark:bg-[#0d1c32] rounded-3xl p-8 w-full max-w-md border border-transparent dark:border-[#00dce5]/20 shadow-2xl"
       >
         <div className="flex items-center justify-between mb-6">
-          <h3 className="text-xl font-black text-[#041329] dark:text-white">Editar profissional</h3>
+          <h3 className="text-xl font-black text-[#041329] dark:text-white">Editar Utilizador</h3>
           <button onClick={onClose} className="text-[#76849f] hover:text-[#041329] dark:hover:text-white transition-colors">
             <X size={20} />
           </button>
@@ -279,30 +302,16 @@ function EditModal({ user, onClose, onSuccess }: { user: User; onClose: () => vo
             </div>
             <div>
               <p className="font-semibold text-[#041329] dark:text-white text-sm">{user.full_name}</p>
-              <p className="text-xs text-[#76849f] dark:text-[#b9c7e4]">{user.email ?? 'Email não informado'}</p>
+              <p className="text-xs text-[#76849f] dark:text-[#b9c7e4]">{user.email}</p>
             </div>
           </div>
 
           {/* Role */}
           <div>
-            <label className="block text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide mb-2">
-              Papel
+            <label className="mb-2 block text-xs font-bold uppercase tracking-wide text-[#76849f] dark:text-[#b9c7e4]">
+              Papel administrativo
             </label>
-            <div className="grid grid-cols-3 gap-3">
-              {(['doctor', 'manager', 'admin'] as const).map(r => (
-                <button
-                  key={r}
-                  onClick={() => setRole(r)}
-                  className={`py-3 rounded-xl text-sm font-semibold border transition-all ${
-                    role === r
-                      ? 'border-[#00dce5] bg-[#00dce5]/10 text-[#00dce5]'
-                      : 'border-gray-200 dark:border-[#1a3a4f] text-[#76849f] dark:text-[#b9c7e4] hover:border-[#00dce5]/50'
-                  }`}
-                >
-                  {roleLabel(r)}
-                </button>
-              ))}
-            </div>
+            <UserRoleEditor user={user} onUpdated={onSuccess} />
           </div>
 
           {/* Focal point toggle */}
@@ -336,8 +345,8 @@ function EditModal({ user, onClose, onSuccess }: { user: User; onClose: () => vo
               Cancelar
             </button>
             <button
-              onClick={handleSave}
-              disabled={loading}
+              onClick={() => void handleSave()}
+              disabled={loading || isFocal === user.is_focal_point}
               className="flex-1 py-3 rounded-xl bg-[#00dce5] text-[#041329] text-sm font-bold hover:bg-[#00c4cc] transition-colors disabled:opacity-60 flex items-center justify-center gap-2"
             >
               {loading ? <Loader2 size={16} className="animate-spin" /> : <Check size={16} />}
@@ -464,7 +473,7 @@ function DeleteConfirm({ user, onClose, onSuccess }: { user: User; onClose: () =
         <div className="w-12 h-12 rounded-full bg-red-100 dark:bg-red-900/30 flex items-center justify-center mx-auto mb-4">
           <Trash2 size={22} className="text-red-500" />
         </div>
-        <h3 className="text-lg font-black text-[#041329] dark:text-white text-center mb-2">Remover profissional?</h3>
+        <h3 className="text-lg font-black text-[#041329] dark:text-white text-center mb-2">Remover utilizador?</h3>
         <p className="text-sm text-[#76849f] dark:text-[#b9c7e4] text-center mb-6">
           <span className="font-semibold text-[#041329] dark:text-white">{user.full_name}</span> perderá acesso à plataforma. Esta ação pode ser revertida pelo suporte.
         </p>
@@ -527,11 +536,11 @@ function DoctorTeamAssignmentControl({
     setSelectedTeamId(user.primary_team?.id ?? '');
   }, [user.primary_team?.id]);
 
-  const activeTeams = useMemo(() => teams.filter(team => team.is_active), [teams]);
+  const activeTeams = useMemo(() => teams.filter(team => team.isActive), [teams]);
   const currentInactiveTeam = useMemo(
     () =>
       user.primary_team
-        ? teams.find(team => team.id === user.primary_team?.id && !team.is_active)
+        ? teams.find(team => team.id === user.primary_team?.id && !team.isActive)
         : undefined,
     [teams, user.primary_team]
   );
@@ -546,13 +555,13 @@ function DoctorTeamAssignmentControl({
       if (nextTeamId) {
         await teamsApi.assignDoctor(
           nextTeamId,
-          user.id,
+          { doctorId: user.id, role: 'member', isPrimary: true },
           makeIdempotencyKey('doctor-team-assignment')
         );
         const nextTeam = teams.find(team => team.id === nextTeamId);
         onChanged(user.id, nextTeam ? { id: nextTeam.id, name: nextTeam.name } : null);
       } else if (previousTeamId) {
-        await teamsApi.removeDoctor(
+          await teamsApi.removePrimaryDoctor(
           previousTeamId,
           user.id,
           makeIdempotencyKey('doctor-team-assignment-remove')
@@ -611,7 +620,22 @@ function DoctorTeamAssignmentControl({
 // ─── Main Table ───────────────────────────────────────────────────────────────
 
 type SortField = 'full_name' | 'role' | 'created_at';
-type Modal = { type: 'invite' } | { type: 'edit'; user: User } | { type: 'activity'; user: User } | { type: 'delete'; user: User };
+type ResendRowState = {
+  operationKey?: string;
+  loading?: boolean;
+  blocked?: boolean;
+  retryUntil?: number;
+  retryAfterSeconds?: number;
+  cooldownKind?: PersistedResendCooldown['kind'];
+  error?: string;
+  status?: ResendInviteStatus;
+};
+type Modal =
+  | { type: 'invite' }
+  | { type: 'edit'; user: User }
+  | { type: 'activity'; user: User }
+  | { type: 'delete'; user: User }
+  | { type: 'resend'; user: User; operationKey: string; result?: ResendInviteViewModel; initialStatus?: ResendInviteStatus };
 
 interface UsersTableProps {
   refreshKey?: number;
@@ -632,6 +656,8 @@ export function UsersTable({
   onSelectedTeamIdChange,
   onTeamAssignmentChanged,
 }: UsersTableProps) {
+  const auth = useOptionalAuthContext();
+  const authoritativeHospitalId = auth?.user?.hospital_id ?? '';
   const [users, setUsers] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -641,7 +667,14 @@ export function UsersTable({
   const [sortAsc, setSortAsc] = useState(false);
   const [page, setPage] = useState(1);
   const [modal, setModal] = useState<Modal | null>(null);
+  const [resendRows, setResendRows] = useState<Record<string, ResendRowState>>({});
+  const resendOperations = useRef(new Map<string, { key: string; loading: boolean }>());
+  const resendCooldownTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const PER_PAGE = 10;
+
+  useEffect(() => () => {
+    resendCooldownTimers.current.forEach(timer => clearTimeout(timer));
+  }, []);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -660,6 +693,56 @@ export function UsersTable({
 
   useEffect(() => { load(); }, [load, refreshKey]);
 
+  const releaseResendCooldown = useCallback((userId: string) => {
+    removeResendCooldown(authoritativeHospitalId, userId);
+    const timer = resendCooldownTimers.current.get(userId);
+    if (timer) clearTimeout(timer);
+    resendCooldownTimers.current.delete(userId);
+    resendOperations.current.delete(userId);
+    setResendRows(current => ({
+      ...current,
+      [userId]: {
+        ...current[userId],
+        operationKey: undefined,
+        blocked: false,
+        retryUntil: undefined,
+        retryAfterSeconds: undefined,
+        cooldownKind: undefined,
+        error: undefined,
+      },
+    }));
+  }, [authoritativeHospitalId]);
+
+  useEffect(() => {
+    if (!authoritativeHospitalId || users.length === 0) return;
+    const restoredCooldowns = users.flatMap(user => {
+      if (!canResendInvite(user)) return [];
+      const cooldown = readResendCooldown(authoritativeHospitalId, user.id);
+      return cooldown ? [{ userId: user.id, cooldown }] : [];
+    });
+    setResendRows(current => {
+      const next = { ...current };
+      restoredCooldowns.forEach(({ userId, cooldown }) => {
+        if (next[userId]?.loading) return;
+        next[userId] = {
+          ...next[userId],
+          blocked: true,
+          retryUntil: cooldown.retryUntil,
+          retryAfterSeconds: Math.max(1, Math.ceil((cooldown.retryUntil - Date.now()) / 1000)),
+          cooldownKind: cooldown.kind,
+        };
+      });
+      return next;
+    });
+    restoredCooldowns.forEach(({ userId, cooldown }) => {
+      const timer = setTimeout(
+        () => releaseResendCooldown(userId),
+        Math.max(0, cooldown.retryUntil - Date.now()),
+      );
+      resendCooldownTimers.current.set(userId, timer);
+    });
+  }, [authoritativeHospitalId, releaseResendCooldown, users]);
+
   const filtered = useMemo(() => {
     let list = [...users];
     if (roleFilter !== 'all') list = list.filter(u => u.role === roleFilter);
@@ -674,8 +757,6 @@ export function UsersTable({
     });
     return list;
   }, [users, roleFilter, search, sortField, sortAsc]);
-  const hasActiveFilters =
-    search.trim().length > 0 || roleFilter !== 'all' || selectedTeamId !== 'all';
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PER_PAGE));
   const paginated = filtered.slice((page - 1) * PER_PAGE, page * PER_PAGE);
@@ -694,6 +775,155 @@ export function UsersTable({
   const handleMutationSuccess = () => {
     load();
     onRefresh?.();
+  };
+
+  const resendErrorMessage = (resendError: unknown): string => {
+    if (resendError instanceof ApiError) {
+      if (resendError.code === 'user_already_active') {
+        return 'Este convite não é mais aplicável porque o usuário já foi ativado.';
+      }
+      if (resendError.code === 'quota_exceeded' || resendError.code === 'resend_rate_limit_exceeded') {
+        const retryAfter = resendError.retryAfterSeconds;
+        const hasValidRetryAfter = Number.isSafeInteger(retryAfter) && (retryAfter ?? 0) >= 1;
+        return hasValidRetryAfter
+          ? `${resendError.code === 'quota_exceeded' ? 'Cota deste convite esgotada' : 'Limite de reenvios do gestor atingido'}. Tente novamente em ${retryAfter}s.`
+          : resendError.code === 'quota_exceeded'
+            ? 'Cota deste convite esgotada. Atualize a lista antes de tentar novamente.'
+            : 'Limite de reenvios do gestor atingido. Atualize a lista antes de tentar novamente.';
+      }
+      if (resendError.code === 'resend_reconciliation_required') {
+        return 'A emissão precisa ser reconciliada. Consulte o status antes de tentar novamente.';
+      }
+      if (resendError.status === 503 || resendError.status === 408) {
+        return 'Não foi possível confirmar a emissão. Consulte o status manualmente.';
+      }
+    }
+    return getErrorMessage(resendError, 'Não foi possível reenviar o convite.');
+  };
+
+  const resendCooldownMessage = (rowState: ResendRowState): string | undefined => {
+    if (!rowState.retryUntil || rowState.retryUntil <= Date.now()) return rowState.error;
+    const seconds = rowState.retryAfterSeconds ?? Math.max(1, Math.ceil((rowState.retryUntil - Date.now()) / 1000));
+    return `${rowState.cooldownKind === 'quota' ? 'Cota deste convite esgotada' : 'Limite de reenvios do gestor atingido'}. Tente novamente em ${seconds}s.`;
+  };
+
+  const clearResendRow = (userId: string) => {
+    const timer = resendCooldownTimers.current.get(userId);
+    if (timer) clearTimeout(timer);
+    resendCooldownTimers.current.delete(userId);
+    resendOperations.current.delete(userId);
+    removeResendCooldown(authoritativeHospitalId, userId);
+    setResendRows(current => {
+      const next = { ...current };
+      delete next[userId];
+      return next;
+    });
+  };
+
+  const openResendStatus = (user: User, rowState: ResendRowState) => {
+    if (!rowState.operationKey || !rowState.status) return;
+    setModal({
+      type: 'resend',
+      user,
+      operationKey: rowState.operationKey,
+      initialStatus: rowState.status,
+    });
+  };
+
+  const handleResend = async (user: User) => {
+    if (!canResendInvite(user)) return;
+    const existingOperation = resendOperations.current.get(user.id);
+    const currentRow = resendRows[user.id];
+    if (existingOperation?.loading || currentRow?.blocked) return;
+    if (currentRow?.status === 'processing' || currentRow?.status === 'ambiguous' || currentRow?.status === 'completed') {
+      openResendStatus(user, currentRow);
+      return;
+    }
+
+    const operationKey = currentRow?.operationKey ?? makeIdempotencyKey('resend-invite');
+    resendOperations.current.set(user.id, { key: operationKey, loading: true });
+    setResendRows(current => ({
+      ...current,
+      [user.id]: { ...current[user.id], operationKey, loading: true, error: undefined },
+    }));
+
+    try {
+      const result = await userApi.resendInvite(user.id, operationKey);
+      resendOperations.current.set(user.id, { key: operationKey, loading: false });
+      setResendRows(current => ({
+        ...current,
+        [user.id]: { ...current[user.id], operationKey, loading: false, status: 'completed' },
+      }));
+      setModal({ type: 'resend', user, operationKey, result });
+    } catch (resendError: unknown) {
+      resendOperations.current.set(user.id, { key: operationKey, loading: false });
+      if (resendError instanceof ApiError && resendError.code === 'user_already_active') {
+        clearResendRow(user.id);
+        await load();
+        setError('Este convite não é mais aplicável porque o usuário já foi ativado.');
+        return;
+      }
+
+      if (resendError instanceof ApiError && (resendError.code === 'quota_exceeded' || resendError.code === 'resend_rate_limit_exceeded')) {
+        const retryAfter = resendError.retryAfterSeconds;
+        const hasValidRetryAfter = Number.isSafeInteger(retryAfter) && (retryAfter ?? 0) >= 1;
+        const cooldownKind: PersistedResendCooldown['kind'] = resendError.code === 'quota_exceeded'
+          ? 'quota'
+          : 'manager_rate_limit';
+        const retryUntil = hasValidRetryAfter ? Date.now() + (retryAfter ?? 0) * 1000 : undefined;
+        setResendRows(current => ({
+          ...current,
+          [user.id]: {
+            ...current[user.id],
+            operationKey,
+            loading: false,
+            blocked: hasValidRetryAfter,
+            retryUntil,
+            retryAfterSeconds: hasValidRetryAfter ? retryAfter : undefined,
+            cooldownKind: hasValidRetryAfter ? cooldownKind : undefined,
+            error: resendErrorMessage(resendError),
+          },
+        }));
+        if (retryUntil) {
+          persistResendCooldown(authoritativeHospitalId, user.id, {
+            retryUntil,
+            kind: cooldownKind,
+          });
+          const timer = setTimeout(
+            () => releaseResendCooldown(user.id),
+            Math.max(0, retryUntil - Date.now()),
+          );
+          resendCooldownTimers.current.set(user.id, timer);
+        }
+        return;
+      }
+
+      const status = resendError instanceof ApiError && resendError.code === 'resend_reconciliation_required'
+        ? 'ambiguous'
+        : resendError instanceof ApiError && (resendError.code === 'idempotency_in_progress' || resendError.code === 'resend_in_progress' || resendError.status === 503 || resendError.status === 408)
+          ? 'processing'
+          : undefined;
+      setResendRows(current => ({
+        ...current,
+        [user.id]: { ...current[user.id], operationKey, loading: false, status, error: resendErrorMessage(resendError) },
+      }));
+      if (status) setModal({ type: 'resend', user, operationKey, initialStatus: status });
+      else setError(resendErrorMessage(resendError));
+    }
+  };
+
+  const handleResendModalClose = (userId: string, status: ResendInviteStatus) => {
+    setModal(null);
+    if (status === 'released') {
+      clearResendRow(userId);
+      return;
+    }
+    if (status === 'completed') {
+      setResendRows(current => ({
+        ...current,
+        [userId]: { ...current[userId], loading: false, status: 'completed' },
+      }));
+    }
   };
 
   const handleTeamAssignmentChanged = (userId: string, primaryTeam: PrimaryTeamRef | null) => {
@@ -720,13 +950,13 @@ export function UsersTable({
       >
         {/* Header */}
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-7">
-          <h3 className="text-2xl font-black text-[#041329] dark:text-white tracking-tight">Equipe Hospitalar</h3>
+          <h3 className="text-2xl font-black text-[#041329] dark:text-white tracking-tight">Lista de Utilizadores</h3>
           <button
             onClick={() => setModal({ type: 'invite' })}
             className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#00dce5] text-[#041329] text-sm font-bold rounded-xl hover:bg-[#00c4cc] transition-colors"
           >
             <UserPlus size={16} />
-            Convidar profissional
+            Convidar Utilizador
           </button>
         </div>
 
@@ -765,31 +995,21 @@ export function UsersTable({
             {teams.map(team => (
               <option key={team.id} value={team.id}>
                 {team.name}
-                {team.is_active ? '' : ' (inativa)'}
+                {team.isActive ? '' : ' (inativa)'}
               </option>
             ))}
           </select>
         </div>
 
         <p className="text-xs text-[#76849f] dark:text-[#b9c7e4] mb-5">
-          {filtered.length} profissional{filtered.length !== 1 ? 'is' : ''} encontrado{filtered.length !== 1 ? 's' : ''}
+          {filtered.length} utilizador{filtered.length !== 1 ? 'es' : ''} encontrado{filtered.length !== 1 ? 's' : ''}
         </p>
 
         {/* Error */}
         {error && (
-          <div className="flex flex-col sm:flex-row sm:items-center gap-3 p-4 mb-5 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-xl">
-            <div className="flex items-center gap-2 flex-1">
-              <AlertCircle size={16} className="text-red-500 flex-shrink-0" />
-              <p className="text-sm text-red-700 dark:text-red-400">{error}</p>
-            </div>
-            <button
-              type="button"
-              onClick={load}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-white dark:bg-[#041329] border border-red-200 dark:border-red-800 text-xs font-bold text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-900/30 transition-colors"
-            >
-              <Loader2 size={14} className={loading ? 'animate-spin' : ''} />
-              Tentar novamente
-            </button>
+          <div className="flex items-center gap-2 p-4 mb-5 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-xl">
+            <AlertCircle size={16} className="text-red-500 flex-shrink-0" />
+            <p className="text-sm text-red-700 dark:text-red-400">{error}</p>
           </div>
         )}
 
@@ -803,29 +1023,10 @@ export function UsersTable({
         ) : paginated.length === 0 ? (
           <div className="py-20 text-center">
             <div className="w-14 h-14 rounded-full bg-[#f7f9fb] dark:bg-[#041329] flex items-center justify-center mx-auto mb-4">
-              {hasActiveFilters ? (
-                <Search size={26} className="text-[#76849f]" />
-              ) : (
-                <UserPlus size={26} className="text-[#76849f]" />
-              )}
+              <Search size={26} className="text-[#76849f]" />
             </div>
-            <p className="font-semibold text-[#041329] dark:text-white">
-              {hasActiveFilters ? 'Nenhum profissional encontrado' : 'Nenhum profissional cadastrado'}
-            </p>
-            <p className="text-sm text-[#76849f] dark:text-[#b9c7e4] mt-1">
-              {hasActiveFilters
-                ? 'Ajuste os filtros para revisar a equipe hospitalar'
-                : 'Convide o primeiro profissional para iniciar a equipe'}
-            </p>
-            {!hasActiveFilters && (
-              <button
-                onClick={() => setModal({ type: 'invite' })}
-                className="mt-5 inline-flex items-center gap-2 px-5 py-2.5 bg-[#00dce5] text-[#041329] text-sm font-bold rounded-xl hover:bg-[#00c4cc] transition-colors"
-              >
-                <UserPlus size={16} />
-                Convidar profissional
-              </button>
-            )}
+            <p className="font-semibold text-[#041329] dark:text-white">Nenhum utilizador encontrado</p>
+            <p className="text-sm text-[#76849f] dark:text-[#b9c7e4] mt-1">Ajuste os filtros ou convide um novo utilizador</p>
           </div>
         ) : (
           <div className="overflow-x-auto rounded-2xl border border-gray-100 dark:border-[#1a3a4f]">
@@ -836,7 +1037,7 @@ export function UsersTable({
                     onClick={() => handleSort('full_name')}
                     className="px-3 sm:px-5 py-3.5 text-left text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide cursor-pointer hover:text-[#00dce5] transition-colors"
                   >
-                    Profissional <SortIcon field="full_name" />
+                    Utilizador <SortIcon field="full_name" />
                   </th>
                   <th className="hidden sm:table-cell px-5 py-3.5 text-left text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide">
                     Email
@@ -846,6 +1047,9 @@ export function UsersTable({
                     className="px-3 sm:px-5 py-3.5 text-left text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide cursor-pointer hover:text-[#00dce5] transition-colors"
                   >
                     Papel <SortIcon field="role" />
+                  </th>
+                  <th className="hidden md:table-cell px-5 py-3.5 text-left text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide">
+                    Acesso
                   </th>
                   <th className="hidden md:table-cell px-5 py-3.5 text-left text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide">
                     Ponto Focal
@@ -881,15 +1085,24 @@ export function UsersTable({
                         </div>
                         <div className="min-w-0">
                           <span className="block truncate font-semibold text-sm text-[#041329] dark:text-white">{u.full_name}</span>
+                          <span className={`mt-1 inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold md:hidden ${activationBadge(u.activation_status)}`}>
+                            {activationLabel(u.activation_status)}
+                          </span>
                         </div>
                       </div>
                     </td>
                     {/* Email */}
-                    <td className="hidden sm:table-cell px-5 py-4 text-sm text-[#76849f] dark:text-[#b9c7e4]">{u.email ?? '-'}</td>
+                    <td className="hidden sm:table-cell px-5 py-4 text-sm text-[#76849f] dark:text-[#b9c7e4]">{u.email}</td>
                     {/* Role */}
                     <td className="px-3 sm:px-5 py-4">
                       <span className={`inline-block px-2.5 py-1 rounded-full text-xs font-semibold ${roleBadge(u.role)}`}>
                         {roleLabel(u.role)}
+                      </span>
+                    </td>
+                    {/* Activation */}
+                    <td className="hidden md:table-cell px-5 py-4">
+                      <span className={`inline-block rounded-full px-2.5 py-1 text-xs font-semibold ${activationBadge(u.activation_status)}`}>
+                        {activationLabel(u.activation_status)}
                       </span>
                     </td>
                     {/* Focal */}
@@ -920,6 +1133,30 @@ export function UsersTable({
                     {/* Actions */}
                     <td className="px-2 sm:px-5 py-3 sm:py-4">
                       <div className="flex items-center justify-end gap-1.5">
+                        {canResendInvite(u) && (() => {
+                          const rowState = resendRows[u.id];
+                          const cooldownActive = Boolean(rowState?.retryUntil && rowState.retryUntil > Date.now());
+                          const statusCheckOnly = rowState?.status === 'processing'
+                            || rowState?.status === 'ambiguous'
+                            || rowState?.status === 'completed';
+                          const disabled = Boolean(rowState?.loading || rowState?.blocked || cooldownActive);
+                          return (
+                            <div className="flex flex-col items-end gap-1">
+                               <button
+                                type="button"
+                                onClick={() => statusCheckOnly ? openResendStatus(u, rowState) : void handleResend(u)}
+                                disabled={disabled}
+                                title={statusCheckOnly ? 'Consultar resultado' : 'Reenviar convite'}
+                                aria-label={`${statusCheckOnly ? 'Consultar resultado' : 'Reenviar convite'} para ${u.full_name}`}
+                                className="p-2 rounded-lg text-[#76849f] hover:bg-[#f7f9fb] dark:hover:bg-[#041329] hover:text-[#00dce5] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                              >
+                                {rowState?.loading ? <Loader2 size={15} className="animate-spin" /> : statusCheckOnly ? <SearchCheck size={15} /> : <RefreshCw size={15} />}
+                              </button>
+                              {rowState?.loading && <span className="max-w-[180px] text-right text-[10px] leading-tight text-[#53627a] dark:text-[#b9c7e4]" aria-live="polite">Reenviando convite...</span>}
+                              {rowState && resendCooldownMessage(rowState) && <span className="max-w-[180px] text-right text-[10px] leading-tight text-red-600 dark:text-red-400">{resendCooldownMessage(rowState)}</span>}
+                            </div>
+                          );
+                        })()}
                         <button
                           onClick={() => setModal({ type: 'activity', user: u })}
                           title="Ver atividade"
@@ -987,6 +1224,19 @@ export function UsersTable({
         )}
         {modal?.type === 'delete' && (
           <DeleteConfirm user={modal.user} onClose={() => setModal(null)} onSuccess={handleMutationSuccess} />
+        )}
+        {modal?.type === 'resend' && (
+          <InviteLinkModal
+            user={modal.user}
+            operationKey={modal.operationKey}
+            initialResult={modal.result}
+            initialStatus={modal.initialStatus}
+            onClose={status => handleResendModalClose(modal.user.id, status)}
+            onReleased={() => {
+              clearResendRow(modal.user.id);
+              setModal(null);
+            }}
+          />
         )}
       </AnimatePresence>
     </>

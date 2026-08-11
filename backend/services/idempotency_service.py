@@ -72,7 +72,9 @@ class IdempotencyService:
 
         return result
 
-    def _wait_for_cached_response(self, db: Any, idempotency_key: str, endpoint: str) -> Any:
+    def _wait_for_cached_response(
+        self, db: Any, idempotency_key: str, endpoint: str
+    ) -> Any:
         for _attempt in range(self._CACHE_WAIT_ATTEMPTS):
             cached = (
                 db.table("idempotency_logs")

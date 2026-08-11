@@ -1,12 +1,13 @@
-﻿'use client';
+'use client';
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
-import { Bell, Settings, LogOut, MessageSquare, Check, X, Edit2, Loader2 } from 'lucide-react';
+import { Bell, Settings, LogOut, MessageSquare, Check, X, Edit2, Loader2, HelpCircle, Sparkles, Database, Trash2 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
+import Link from 'next/link';
 import { useAuth } from '@/lib/hooks/useAuth';
 import { useTheme } from '@/lib/hooks/useTheme';
-import { fetchApi } from '@/lib/api/client';
+import { DeleteAccountDialog } from '@/components/DeleteAccountDialog';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -31,16 +32,19 @@ interface DoubtApiItem {
 type Notif = DoubtNotif;
 
 async function fetchPendingDoubts(): Promise<DoubtApiItem[]> {
-  // Use the shared fetchApi client so the Supabase Bearer token is attached and
-  // the request hits the backend directly (API_URL). A raw same-origin fetch with
-  // only cookies is rejected with 401 by the backend's get_current_user.
-  const data = await fetchApi<DoubtApiItem[]>('/api/doubts?status=pending');
+  const response = await fetch('/api/doubts?status=pending', { credentials: 'include' });
+
+  if (!response.ok) {
+    throw new Error('Failed to load pending doubts');
+  }
+
+  const data: unknown = await response.json();
 
   if (!Array.isArray(data)) {
     throw new Error('Invalid pending doubts response');
   }
 
-  return data;
+  return data as DoubtApiItem[];
 }
 
 function timeAgo(iso: string): string {
@@ -191,10 +195,15 @@ function NotificationsDropdown({ onClose }: { onClose: () => void }) {
 
 // ─── Settings Dropdown ────────────────────────────────────────────────────────
 
-function SettingsDropdown({ onClose }: { onClose: () => void }) {
+function SettingsDropdown({ onClose, isManager, onDeleteAccount }: { onClose: () => void; isManager: boolean; onDeleteAccount: () => void }) {
   const { theme, toggle } = useTheme();
   const ref = useRef<HTMLDivElement>(null);
   useClickOutside(ref, onClose);
+
+  const openGuidance = (eventName: 'sl-academy:open-release-notes' | 'sl-academy:open-tutorial') => {
+    window.dispatchEvent(new Event(eventName));
+    onClose();
+  };
 
   return (
     <motion.div
@@ -219,6 +228,40 @@ function SettingsDropdown({ onClose }: { onClose: () => void }) {
           <div className={`w-10 h-5 rounded-full transition-colors relative ${theme === 'dark' ? 'bg-[#00dce5]' : 'bg-gray-300'}`}>
             <span className={`absolute top-0.5 w-4 h-4 bg-white rounded-full shadow transition-all ${theme === 'dark' ? 'left-5' : 'left-0.5'}`} />
           </div>
+        </button>
+        <button
+          type="button"
+          onClick={() => openGuidance('sl-academy:open-tutorial')}
+          className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-[#f7f9fb] dark:hover:bg-[#041329] transition-colors"
+        >
+          <HelpCircle size={16} className="text-[#00dce5]" />
+          <span className="text-sm font-semibold text-[#041329] dark:text-white">Como usar</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => openGuidance('sl-academy:open-release-notes')}
+          className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-[#f7f9fb] dark:hover:bg-[#041329] transition-colors"
+        >
+          <Sparkles size={16} className="text-[#E9C349]" />
+          <span className="text-sm font-semibold text-[#041329] dark:text-white">Novidades do sistema</span>
+        </button>
+        {isManager && (
+          <Link
+            href="/admin/purge"
+            onClick={onClose}
+            className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 transition-colors hover:bg-[#f7f9fb] dark:hover:bg-[#041329]"
+          >
+            <Database size={16} className="text-red-500" />
+            <span className="text-sm font-semibold text-[#041329] dark:text-white">Limpeza administrativa</span>
+          </Link>
+        )}
+        <button
+          type="button"
+          onClick={() => { onDeleteAccount(); onClose(); }}
+          className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-red-50 dark:hover:bg-red-500/10"
+        >
+          <Trash2 size={16} className="text-red-500" />
+          <span className="text-sm font-semibold text-red-700 dark:text-red-300">Excluir conta</span>
         </button>
       </div>
     </motion.div>
@@ -262,6 +305,7 @@ export function Header({ onMenuOpen }: HeaderProps) {
   const [showNotif, setShowNotif] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [editingName, setEditingName] = useState(false);
+  const [showDeleteAccount, setShowDeleteAccount] = useState(false);
   const [notifCount, setNotifCount] = useState(0);
   const [notifCountError, setNotifCountError] = useState(false);
 
@@ -285,10 +329,12 @@ export function Header({ onMenuOpen }: HeaderProps) {
   }, [user?.role, user?.hospital_id]);
 
   const getPageTitle = () => {
-    if (pathname === '/dashboard') return 'Área Clínica';
-    if (pathname === '/manager/dashboard') return 'Centro de Controle';
+    if (pathname === '/dashboard') return 'Dashboard operacional';
+    if (pathname === '/my-team') return 'Minha equipe';
+    if (pathname === '/manager/dashboard') return 'Cockpit Gerencial';
     if (pathname.includes('/manager/cockpit')) return 'Cockpit Gerencial';
     if (pathname.includes('/manager/interventions')) return 'Intervenções Educacionais';
+    if (pathname === '/manager/teams') return 'Equipes e Setores';
     if (pathname.includes('/manager/teams/')) return 'Dossiê de Equipe';
     if (pathname.includes('/manager/doctors/')) return 'Dossiê Individual';
     if (pathname.includes('/manager/rostering')) return 'Painel de Escala IA';
@@ -297,8 +343,9 @@ export function Header({ onMenuOpen }: HeaderProps) {
     if (pathname.includes('/manager/tracks')) return 'Trilhas de Treinamento';
     if (pathname.includes('/manager/users')) return 'Equipe Hospitalar';
     if (pathname.includes('/manager/doubts')) return 'Central de Dúvidas';
-    if (pathname.includes('/tracks')) return 'Aprimoramento Cognitivo';
-    if (pathname.includes('/doubts')) return 'Resolução de Casos';
+    if (pathname.includes('/admin/purge')) return 'Limpeza administrativa';
+    if (pathname.includes('/tracks')) return 'Trilhas';
+    if (pathname.includes('/doubts')) return 'Dúvidas';
     if (pathname.includes('/shifts')) return 'Escala';
     return 'Visão Geral';
   };
@@ -312,7 +359,8 @@ export function Header({ onMenuOpen }: HeaderProps) {
   };
 
   return (
-    <header className="sticky top-0 z-40 bg-white/80 dark:bg-[#0d1c32]/80 backdrop-blur-xl border-b border-[#eceef0] dark:border-white/5 h-24 flex items-center shadow-[0_4px_20px_-10px_rgba(4,19,41,0.05)] dark:shadow-none transition-colors duration-300">
+    <>
+      <header className="sticky top-0 z-40 bg-white/80 dark:bg-[#0d1c32]/80 backdrop-blur-xl border-b border-[#eceef0] dark:border-white/5 h-24 flex items-center shadow-[0_4px_20px_-10px_rgba(4,19,41,0.05)] dark:shadow-none transition-colors duration-300">
       <div className="flex-1 px-8 flex justify-between items-center w-full">
 
         {/* Left: Mobile menu + Page title */}
@@ -371,13 +419,17 @@ export function Header({ onMenuOpen }: HeaderProps) {
           <div className="relative">
             <button
               onClick={() => { setShowSettings(v => !v); setShowNotif(false); }}
-              className="w-11 h-11 rounded-full flex items-center justify-center text-[#041329] dark:text-white hover:bg-[#f2f4f6] dark:hover:bg-white/5 transition-colors hidden sm:flex"
+              className="flex h-11 w-11 items-center justify-center rounded-full text-[#041329] transition-colors hover:bg-[#f2f4f6] dark:text-white dark:hover:bg-white/5"
             >
               <Settings size={19} />
             </button>
             <AnimatePresence>
               {showSettings && (
-                <SettingsDropdown onClose={() => setShowSettings(false)} />
+                <SettingsDropdown
+                  onClose={() => setShowSettings(false)}
+                  isManager={user?.role === 'manager'}
+                  onDeleteAccount={() => setShowDeleteAccount(true)}
+                />
               )}
             </AnimatePresence>
           </div>
@@ -425,6 +477,8 @@ export function Header({ onMenuOpen }: HeaderProps) {
         </div>
 
       </div>
-    </header>
+      </header>
+      <DeleteAccountDialog open={showDeleteAccount} onClose={() => setShowDeleteAccount(false)} />
+    </>
   );
 }

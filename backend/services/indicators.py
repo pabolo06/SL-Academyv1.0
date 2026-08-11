@@ -37,7 +37,9 @@ class IndicatorImportService:
             try:
                 # Validate date
                 try:
-                    reference_date = datetime.strptime(row.reference_date, "%Y-%m-%d").date()
+                    reference_date = datetime.strptime(
+                        row.reference_date, "%Y-%m-%d"
+                    ).date()
                 except ValueError:
                     raise ValueError(
                         f"Invalid date format: {row.reference_date}. Expected YYYY-MM-DD"
@@ -61,7 +63,9 @@ class IndicatorImportService:
                     }
                 )
             except Exception as e:
-                errors.append(IndicatorImportError(row=idx, error=str(e), data=row.dict()))
+                errors.append(
+                    IndicatorImportError(row=idx, error=str(e), data=row.dict())
+                )
 
         # 2. Batch Upsert into Database
         if valid_indicators_data:
@@ -70,7 +74,10 @@ class IndicatorImportService:
                 # Note: This is most efficient with a unique constraint in the DB
                 response = (
                     db.table("indicators")
-                    .upsert(valid_indicators_data, on_conflict="hospital_id, name, reference_date")
+                    .upsert(
+                        valid_indicators_data,
+                        on_conflict="hospital_id, name, reference_date",
+                    )
                     .execute()
                 )
 
@@ -78,7 +85,9 @@ class IndicatorImportService:
             except Exception as e:
                 logger.error(f"Error during batch upsert: {str(e)}")
                 errors.append(
-                    IndicatorImportError(row=0, error=f"Batch operation failed: {str(e)}", data={})
+                    IndicatorImportError(
+                        row=0, error=f"Batch operation failed: {str(e)}", data={}
+                    )
                 )
 
         return IndicatorImportResult(

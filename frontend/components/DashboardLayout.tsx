@@ -1,4 +1,4 @@
-﻿/**
+/**
  * SL Academy Platform - Dashboard Layout
  * Main layout with sidebar and header
  */
@@ -16,7 +16,7 @@ import { useAuth } from '@/lib/hooks/useAuth';
 import {
   LayoutDashboard, BookOpen, Calendar, HelpCircle,
   Settings, MessageSquare, ArrowLeftRight,
-  Users, LogOut, Gauge, ClipboardList,
+  Users, LogOut, Gauge, ClipboardList, UserRoundCheck, BarChart3,
 } from 'lucide-react';
 
 interface DashboardLayoutProps {
@@ -29,19 +29,20 @@ export function DashboardLayout({ children, requiredRole }: DashboardLayoutProps
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const doctorItems = [
-    { icon: <LayoutDashboard size={18} />, label: 'Dashboard', href: '/dashboard' },
+    { icon: <LayoutDashboard size={18} />, label: 'Dashboard operacional', href: '/dashboard' },
+    { icon: <UserRoundCheck size={18} />, label: 'Minha equipe', href: '/my-team' },
     { icon: <BookOpen size={18} />, label: 'Trilhas', href: '/tracks' },
-    { icon: <Calendar size={18} />, label: 'Meus Plantões', href: '/shifts' },
+    { icon: <Calendar size={18} />, label: 'Escala', href: '/shifts' },
     { icon: <ArrowLeftRight size={18} />, label: 'Troca de Plantão', href: '/shifts/swap' },
-    { icon: <HelpCircle size={18} />, label: 'Minhas Dúvidas', href: '/doubts' },
+    { icon: <HelpCircle size={18} />, label: 'Dúvidas', href: '/doubts' },
     { divider: true },
     { icon: <LogOut size={18} />, label: 'Sair', onClick: logout },
   ];
 
   const managerItems = [
-    { icon: <LayoutDashboard size={18} />, label: 'Dashboard', href: '/manager/dashboard' },
     { icon: <Gauge size={18} />, label: 'Cockpit Gerencial', href: '/manager/cockpit' },
     { icon: <ClipboardList size={18} />, label: 'Intervenções Educacionais', href: '/manager/interventions' },
+    { icon: <BarChart3 size={18} />, label: 'Resultados do PA', href: '/manager/pa-results' },
     { icon: <ArrowLeftRight size={18} />, label: 'Painel de Escala IA', href: '/manager/rostering' },
     { icon: <Calendar size={18} />, label: 'Escala Operacional', href: '/manager/schedule' },
     { icon: <ArrowLeftRight size={18} />, label: 'Trocas de Plantão', href: '/manager/shift-swaps' },

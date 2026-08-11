@@ -3,7 +3,16 @@
  * Re-exports all API modules so existing imports from '@/lib/api' keep working.
  */
 
-export { fetchApi, getAuthHeaders, API_URL, ApiError } from './client';
+export {
+  fetchApi,
+  getAuthHeaders,
+  getCsrfToken,
+  clearClientSessionState,
+  clearCsrfToken,
+  getApiErrorCode,
+  API_URL,
+  ApiError,
+} from './client';
 export { scheduleApi } from './schedule';
 export { doubtApi } from './doubt';
 export { userApi } from './hospital';
@@ -16,3 +25,5 @@ export { cockpitApi } from './cockpit';
 export { managerApi } from './manager';
 export { teamsApi } from './teams';
 export { interventionsApi } from './interventions';
+export { mandatoryCampaignsApi } from './mandatory_campaigns';
+export { paResultsApi } from './pa-results';

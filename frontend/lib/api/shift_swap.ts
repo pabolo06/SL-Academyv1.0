@@ -2,19 +2,47 @@ import { fetchApi } from './client';
 import {
   BatchSwapConstraintsResultApi,
   BatchSwapConstraintsResult,
-  Doctor,
-  DoctorApi,
   ShiftSwapRequestApi,
   ShiftSwapRequest,
+  SwapCandidate,
+  SwapCandidateApi,
+  SwapCandidatesResponse,
+  SwapCandidatesResponseApi,
   SwapConstraintsResultApi,
   SwapConstraintsResult,
 } from '@/types';
 
-function normalizeDoctor(doctor: DoctorApi): Doctor {
+function normalizeSwapCandidate(candidate: SwapCandidateApi): SwapCandidate {
   return {
-    id: doctor.id,
-    fullName: doctor.full_name,
-    email: doctor.email,
+    doctorId: candidate.doctor_id,
+    doctorName: candidate.doctor_name,
+    role: candidate.role ?? '',
+    eligible: candidate.eligible,
+    isAvailable: candidate.is_available,
+    blockedReason: candidate.blocked_reason ?? undefined,
+  };
+}
+
+function normalizeSwapCandidatesResponse(
+  response: SwapCandidatesResponseApi | SwapCandidateApi[],
+  slotId: string
+): SwapCandidatesResponse {
+  if (Array.isArray(response)) {
+    return {
+      slotId,
+      teamId: '',
+      teamName: '',
+      sectorName: '',
+      candidates: response.map(normalizeSwapCandidate),
+    };
+  }
+
+  return {
+    slotId: response.slot_id,
+    teamId: response.team_id,
+    teamName: response.team_name,
+    sectorName: response.sector_name,
+    candidates: response.candidates.map(normalizeSwapCandidate),
   };
 }
 
@@ -45,23 +73,35 @@ export function normalizeShiftSwapRequest(request: ShiftSwapRequestApi): ShiftSw
     slotId: request.slot_id,
     reason: request.reason ?? undefined,
     status: request.status,
-    reviewedBy: request.reviewed_by ?? undefined,
-    reviewedAt: request.reviewed_at ?? undefined,
+    decidedBy: request.decided_by ?? request.reviewed_by ?? undefined,
+    decidedAt: request.decided_at ?? request.reviewed_at ?? undefined,
     autoApprovedReason: request.auto_approved_reason ?? undefined,
     createdAt: request.created_at,
+    updatedAt: request.updated_at ?? undefined,
     requesterName: request.requester_name ?? undefined,
     targetName: request.target_name ?? undefined,
     slotDate: request.slot_date ?? undefined,
     slotShift: request.slot_shift ?? undefined,
+    shiftType: request.shift_type ?? request.slot_shift ?? undefined,
+    teamId: request.team_id ?? undefined,
+    teamName: request.team_name ?? undefined,
+    sectorId: request.sector_id ?? undefined,
+    sectorName: request.sector_name ?? undefined,
+    isUnclassified: request.is_unclassified ?? request.team_id == null,
+    newDoctorId: request.new_doctor_id ?? undefined,
   };
 }
 
 export const shiftSwapApi = {
   // Doctor: create a swap request
-  createRequest: async (data: { slot_id: string; target_id: string; reason?: string }) => {
+  createRequest: async (data: { slotId: string; targetId: string; reason?: string }) => {
     const request = await fetchApi<ShiftSwapRequestApi>('/api/shift-swap/request', {
       method: 'POST',
-      body: JSON.stringify(data),
+      body: JSON.stringify({
+        slot_id: data.slotId,
+        target_id: data.targetId,
+        reason: data.reason,
+      }),
     });
     return normalizeShiftSwapRequest(request);
   },
@@ -85,31 +125,49 @@ export const shiftSwapApi = {
   },
 
   // Available doctors for a slot
-  getAvailableDoctors: async (slotId: string) => {
-    const doctors = await fetchApi<DoctorApi[]>(`/api/shift-swap/available-doctors/${slotId}`);
-    return doctors.map(normalizeDoctor);
+  getAvailableDoctors: async (slotId: string, options?: { includeBlocked?: boolean }) => {
+    const params = new URLSearchParams();
+    if (options?.includeBlocked) {
+      params.set('include_blocked', 'true');
+    }
+    const query = params.toString();
+    const response = await fetchApi<SwapCandidatesResponseApi | SwapCandidateApi[]>(
+      `/api/shift-swap/available-doctors/${slotId}${query ? `?${query}` : ''}`
+    );
+    return normalizeSwapCandidatesResponse(response, slotId);
   },
 
   // Manager: approve — Idempotency-Key prevents double-approval on retry
-  approve: async (requestId: string) => {
+  approve: async (requestId: string, decisionReason?: string) => {
     const request = await fetchApi<ShiftSwapRequestApi>(`/api/shift-swap/approve/${requestId}`, {
       method: 'POST',
+      body: decisionReason ? JSON.stringify({ decision_reason: decisionReason }) : undefined,
       headers: { 'Idempotency-Key': crypto.randomUUID() },
     });
     return normalizeShiftSwapRequest(request);
   },
 
   // Manager: reject with reason — Idempotency-Key prevents double-rejection on retry
-  reject: async (requestId: string, reason: string) => {
+  reject: async (requestId: string, decisionReason: string) => {
     const request = await fetchApi<ShiftSwapRequestApi>(`/api/shift-swap/reject/${requestId}`, {
       method: 'POST',
-      body: JSON.stringify({ reason }),
+      body: JSON.stringify({ decision_reason: decisionReason }),
       headers: { 'Idempotency-Key': crypto.randomUUID() },
     });
     return normalizeShiftSwapRequest(request);
   },
 
-  // Doctor: withdraw pending request (cancels it)
+  // Doctor: cancel own pending request — Idempotency-Key prevents duplicate cancellation on retry
+  cancel: async (requestId: string, reason?: string) => {
+    const request = await fetchApi<ShiftSwapRequestApi>(`/api/shift-swap/cancel/${requestId}`, {
+      method: 'POST',
+      body: reason ? JSON.stringify({ reason }) : undefined,
+      headers: { 'Idempotency-Key': crypto.randomUUID() },
+    });
+    return normalizeShiftSwapRequest(request);
+  },
+
+  // Doctor: withdraw pending request (legacy-compatible alias)
   withdraw: (requestId: string) =>
     fetchApi<undefined>(`/api/shift-swap/request/${requestId}`, { method: 'DELETE' }),
 

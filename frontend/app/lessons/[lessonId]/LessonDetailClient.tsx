@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { DashboardLayout } from '@/components/DashboardLayout';
 import { VideoPlayer } from '@/components/VideoPlayer';
@@ -9,13 +9,25 @@ import { DoubtForm } from '@/components/DoubtForm';
 import { DoubtCard } from '@/components/DoubtCard';
 import { lessonApi, questionApi, testAttemptApi, doubtApi, feedbackApi } from '@/lib/api';
 import { LessonDetail, Question, TestAttemptAnswer, Doubt, Lesson } from '@/types';
-import { useAuth } from '@/lib/hooks/useAuth';
 import { useRouter } from 'next/navigation';
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
-import { ArrowLeft, Clock, ChevronRight, CheckCircle2, AlertCircle, HelpCircle, MessageSquare, Trophy, Star, RefreshCw } from 'lucide-react';
+import { ArrowLeft, Clock, ChevronRight, CheckCircle2, AlertCircle, HelpCircle, MessageSquare, Trophy, Star } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { mutate as mutateGlobal } from 'swr';
 
 type WorkflowStep = 'pre-test' | 'video' | 'post-test' | 'completed';
+
+const POST_TEST_PASS_THRESHOLD = 70;
+
+function revalidateDoctorHomeNextLesson(): void {
+    void Promise.resolve(
+        mutateGlobal(
+            (key) => Array.isArray(key) && key[0] === 'doctor-home' && key[2] === 'next-lesson',
+            undefined,
+            { revalidate: true }
+        )
+    ).catch(() => undefined);
+}
 
 function SkeletonLesson() {
     return (
@@ -36,7 +48,6 @@ export default function LessonDetailClient() {
     const params = useParams();
     const router = useRouter();
     const lessonId = params.lessonId as string;
-    const { user } = useAuth();
 
     const [lesson, setLesson] = useState<LessonDetail | null>(null);
     const [trackLessons, setTrackLessons] = useState<Lesson[]>([]);
@@ -54,6 +65,9 @@ export default function LessonDetailClient() {
     const [feedbackComment, setFeedbackComment] = useState('');
     const [feedbackHover, setFeedbackHover] = useState(0);
     const [feedbackSubmitting, setFeedbackSubmitting] = useState(false);
+    const [completionSubmitting, setCompletionSubmitting] = useState(false);
+    const [postTestError, setPostTestError] = useState('');
+    const completionInFlight = useRef(false);
 
     useEffect(() => {
         if (!lessonId) return;
@@ -85,11 +99,12 @@ export default function LessonDetailClient() {
             }
             if (preQuestions.length === 0) setCurrentStep('video');
             setLoading(false);
-        } catch (err: any) {
-            if (retryCount === 0 && err.message === 'Failed to fetch') {
+        } catch (err: unknown) {
+            const message = err instanceof Error ? err.message : '';
+            if (retryCount === 0 && message === 'Failed to fetch') {
                 setTimeout(() => loadLessonData(1), 2000);
             } else {
-                setError(err.message || 'Falha crítica na inicialização da aula');
+                setError(message || 'Falha crítica na inicialização da aula');
                 setLoading(false);
             }
         }
@@ -125,21 +140,49 @@ export default function LessonDetailClient() {
     };
 
     const handleVideoComplete = async () => {
-        if (postTestQuestions.length === 0) {
-            // No post-test — submit a completion marker so the track progress is tracked
-            try {
-                await testAttemptApi.submit({ lesson_id: lessonId, type: 'post', answers: [] });
-            } catch { /* non-blocking */ }
-            setCurrentStep('completed');
-        } else {
+        if (postTestQuestions.length > 0) {
             setCurrentStep('post-test');
+            return;
+        }
+
+        if (completionInFlight.current) return;
+        completionInFlight.current = true;
+        setCompletionSubmitting(true);
+        setError('');
+        try {
+            await lessonApi.complete(lessonId, { completionMethod: 'lesson_marker' });
+            revalidateDoctorHomeNextLesson();
+            setCurrentStep('completed');
+        } catch {
+            setError('Não foi possível registrar a conclusão desta aula. Tente novamente.');
+        } finally {
+            completionInFlight.current = false;
+            setCompletionSubmitting(false);
         }
     };
 
     const handlePostTestSubmit = async (answers: TestAttemptAnswer[]) => {
+        setPostTestError('');
         const result = await testAttemptApi.submit({ lesson_id: lessonId, type: 'post', answers });
         setPostTestScore(result.score);
-        setCurrentStep('completed');
+        if (result.score < POST_TEST_PASS_THRESHOLD) {
+            setPostTestError(
+                `Você precisa atingir ${POST_TEST_PASS_THRESHOLD}% para concluir. Revise a aula e tente novamente.`
+            );
+            setCurrentStep('post-test');
+            return;
+        }
+
+        try {
+            await lessonApi.complete(lessonId, {
+                completionMethod: 'post_test',
+                testAttemptId: result.id,
+            });
+            revalidateDoctorHomeNextLesson();
+            setCurrentStep('completed');
+        } catch {
+            setPostTestError('Não foi possível confirmar a conclusão. Tente novamente.');
+        }
     };
 
     const currentLessonIndex = trackLessons.findIndex(l => l.id === lessonId);
@@ -293,9 +336,10 @@ export default function LessonDetailClient() {
 
                                                 <button
                                                     onClick={handleVideoComplete}
-                                                    className="flex items-center gap-3 px-6 py-3 bg-[#00dce5] text-[#041329] rounded-xl text-[11px] font-black uppercase tracking-widest shadow-[0_8px_20px_-8px_rgba(0,220,229,0.5)] hover:bg-[#0cc2c9] hover:shadow-none transition-all active:scale-95 whitespace-nowrap"
+                                                    disabled={completionSubmitting}
+                                                    className="flex items-center gap-3 px-6 py-3 bg-[#00dce5] text-[#041329] rounded-xl text-[11px] font-black uppercase tracking-widest shadow-[0_8px_20px_-8px_rgba(0,220,229,0.5)] hover:bg-[#0cc2c9] hover:shadow-none transition-all active:scale-95 whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-60"
                                                 >
-                                                    {nextLesson ? 'Próxima Aula' : 'Concluir Aula'}
+                                                    {completionSubmitting ? 'Registrando...' : nextLesson ? 'Próxima Aula' : 'Concluir Aula'}
                                                     <ChevronRight size={15} strokeWidth={2.5} />
                                                 </button>
                                             </div>
@@ -317,6 +361,12 @@ export default function LessonDetailClient() {
                                                 </div>
                                                 <h2 className="text-xl font-black text-[#041329] dark:text-white tracking-tighter">Verificação de Competência Final</h2>
                                             </div>
+                                            {postTestError && (
+                                                <div className="flex items-start gap-3 rounded-2xl border border-[#ba1a1a]/20 bg-[#ba1a1a]/5 p-4 text-sm font-semibold text-[#ba1a1a] dark:bg-[#ba1a1a]/10 dark:text-red-200">
+                                                    <AlertCircle size={18} className="mt-0.5 flex-shrink-0" />
+                                                    <p>{postTestError}</p>
+                                                </div>
+                                            )}
                                             <TestForm questions={postTestQuestions} onSubmit={handlePostTestSubmit} testType="post" />
                                         </motion.div>
                                     )}

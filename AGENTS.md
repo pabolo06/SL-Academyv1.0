@@ -31,7 +31,7 @@ frontend/
 
 ## Padrões
 
-- **Auth:** sessão via Iron Session (cookie `oslo_session`); middleware valida em todas as rotas protegidas
+- **Auth:** sessão via cookie criptografado `sl_academy_session`; middleware valida em todas as rotas protegidas
 - **Multi-tenant:** toda query ao Supabase deve respeitar `hospital_id` do usuário logado
 - **RLS:** as políticas de Row Level Security são a última linha de defesa — nunca confiar só no backend
 - **Pydantic v2:** usar `model_validate`, `model_dump` (não `parse_obj`/`dict`)

@@ -43,7 +43,7 @@ export function getUncoveredShiftsCount(weekStart: string, slots: ScheduleSlot[]
   const coveredCells = new Set<string>();
 
   for (const slot of slots) {
-    const key = `${slot.slotDate}:${slot.shift}`;
+    const key = `${slot.slotDate}:${slot.shiftType}`;
     if (validCells.has(key)) {
       coveredCells.add(key);
     }

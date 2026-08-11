@@ -72,14 +72,16 @@ async def health_check():
     return HealthResponse(
         status=status,
         timestamp=time.time(),
-        version=os.getenv("APP_VERSION", "1.0.0"),
+        version=os.getenv("APP_VERSION", "2.0.0"),
         environment=os.getenv("ENVIRONMENT", "development"),
         checks=checks,
     )
 
 
 @router.get(
-    "/metrics", response_model=MetricsResponse, dependencies=[Depends(require_role("manager"))]
+    "/metrics",
+    response_model=MetricsResponse,
+    dependencies=[Depends(require_role("manager"))],
 )
 async def get_metrics():
     """
@@ -93,7 +95,9 @@ async def get_metrics():
 
 
 @router.get(
-    "/system", response_model=SystemMetricsResponse, dependencies=[Depends(require_role("manager"))]
+    "/system",
+    response_model=SystemMetricsResponse,
+    dependencies=[Depends(require_role("manager"))],
 )
 async def get_system_metrics():
     """

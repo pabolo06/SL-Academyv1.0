@@ -3,9 +3,8 @@
 import { createContext, useContext, useState, useEffect, useCallback, useRef, ReactNode } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { UserProfile } from '@/types';
-import { logout as logoutUser } from '@/lib/auth';
-import { supabase, isSupabaseConfigured } from '@/lib/supabase';
-import { API_URL } from '@/lib/config';
+import { getCurrentUser, logout as logoutUser } from '@/lib/auth';
+import { ApiError, fetchApi } from '@/lib/api/client';
 
 interface AuthContextValue {
   user: UserProfile | null;
@@ -16,14 +15,14 @@ interface AuthContextValue {
   isManager: boolean;
   isDoctor: boolean;
   isAuthenticated: boolean;
+  sessionUnavailable?: boolean;
+  markSessionUnavailable?: () => void;
   updateDisplayName: (name: string) => Promise<void>;
-  refresh: () => Promise<void>;
+  refresh: () => Promise<UserProfile | null>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-/** Retry delays: 500 ms, 1 s, 2 s */
-const RETRY_DELAYS = [500, 1000, 2000];
 const SESSION_PRESENCE_COOKIE = 'sl_session_presence';
 const AUTH_OPTIONAL_ROUTES = [
   '/',
@@ -46,39 +45,23 @@ function hasSessionPresenceCookie(): boolean {
     .some((cookie) => cookie.trim().startsWith(`${SESSION_PRESENCE_COOKIE}=`));
 }
 
-/**
- * Fetch user profile from the backend /api/me endpoint.
- * Uses the session cookie — no Supabase client calls, no IndexedDB lock contention.
- */
-async function fetchMeFromBackend(retries = 3): Promise<UserProfile | null> {
-  let lastError: unknown;
-  for (let attempt = 0; attempt < retries; attempt++) {
-    try {
-      const res = await fetch(`${API_URL}/api/auth/me`, {
-        credentials: 'include',
-        signal: AbortSignal.timeout(10000),
-      });
-      if (res.status === 401) return null;
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const json = await res.json();
-      const u = json.user;
-      return {
-        id: u.id,
-        email: u.email,
-        role: u.role,
-        hospital_id: u.hospital_id,
-        hospital_name: u.hospital_name,
-        display_name: u.display_name ?? undefined,
-        is_focal_point: u.is_focal_point ?? undefined,
-      } as UserProfile;
-    } catch (err) {
-      lastError = err;
-      if (attempt < retries - 1) {
-        await new Promise((r) => setTimeout(r, RETRY_DELAYS[attempt] ?? 2000));
-      }
-    }
-  }
-  throw lastError;
+const SESSION_UNAVAILABLE_MESSAGE = 'O serviço de autenticação está indisponível. Tente novamente.';
+
+function isServiceUnavailable(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 503;
+}
+
+function isInvalidSession(error: unknown): boolean {
+  return (
+    error instanceof ApiError
+    && error.status === 401
+    && (error.code === 'AUTH_SESSION_INVALID' || error.code === 'AUTH_SESSION_REVOKED')
+  );
+}
+
+function clearSessionPresence(): void {
+  if (typeof document === 'undefined') return;
+  document.cookie = `${SESSION_PRESENCE_COOKIE}=; path=/; max-age=0; samesite=lax`;
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -88,7 +71,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [initializing, setInitializing] = useState(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [sessionUnavailable, setSessionUnavailable] = useState(false);
   const initializedRef = useRef(false);
+
+  const markSessionUnavailable = useCallback(() => {
+    setSessionUnavailable(true);
+    setError(SESSION_UNAVAILABLE_MESSAGE);
+  }, []);
 
   const markInitialized = useCallback(() => {
     if (!initializedRef.current) {
@@ -97,25 +86,50 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  useEffect(() => {
+    const handleSessionExpired = () => {
+      setUser(null);
+      setLoading(false);
+      setSessionUnavailable(false);
+      setError(null);
+      clearSessionPresence();
+      if (pathname === '/login' || pathname === '/login-gestor') return;
+      const loginPath = pathname?.startsWith('/manager') ? '/login-gestor' : '/login';
+      const next = pathname?.startsWith('/') ? `&next=${encodeURIComponent(pathname)}` : '';
+      router.replace(`${loginPath}?reason=session_expired${next}`);
+    };
+
+    window.addEventListener('sl-academy:session-expired', handleSessionExpired);
+    return () => window.removeEventListener('sl-academy:session-expired', handleSessionExpired);
+  }, [pathname, router]);
+
   /** Re-fetch user from backend and sync state. */
   const refresh = useCallback(async () => {
     try {
       setLoading(true);
-      const profile = await fetchMeFromBackend();
+      const profile = await getCurrentUser();
       setUser(profile);
+      setSessionUnavailable(false);
+      setError(null);
+      if (!profile) clearSessionPresence();
+      return profile;
     } catch (err) {
-      console.error('[AuthContext] refresh failed', err);
+      if (isServiceUnavailable(err)) {
+        markSessionUnavailable();
+      }
+      if (isInvalidSession(err)) {
+        setUser(null);
+        setSessionUnavailable(false);
+        setError(null);
+        clearSessionPresence();
+      }
+      throw err;
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [markSessionUnavailable]);
 
   useEffect(() => {
-    if (!isSupabaseConfigured()) {
-      setInitializing(false);
-      return;
-    }
-
     // Public pages should not emit a normal 401 just to discover that no one
     // is logged in. If the lightweight presence cookie exists, still hydrate
     // the session so logged-in users can navigate from public pages smoothly.
@@ -127,7 +141,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     // On mount, immediately try to load session from backend cookie.
     // This is the primary auth path — no Supabase IndexedDB involved.
-    fetchMeFromBackend()
+    getCurrentUser()
       .then((profile) => {
         if (!profile) {
           // No backend session — clear the presence cookie so the Next.js
@@ -135,42 +149,40 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           document.cookie = 'sl_session_presence=; path=/; max-age=0; samesite=lax';
         }
         setUser(profile);
+        setSessionUnavailable(false);
+        setError(null);
         markInitialized();
       })
-      .catch(() => {
+      .catch((err: unknown) => {
+        if (isServiceUnavailable(err)) {
+          markSessionUnavailable();
+        }
+        if (isInvalidSession(err)) {
+          setUser(null);
+          setSessionUnavailable(false);
+          setError(null);
+          clearSessionPresence();
+        }
         markInitialized();
       });
-
-    // Subscribe to Supabase auth events only for SIGNED_OUT (e.g. token expiry).
-    // We do NOT handle INITIAL_SESSION here — it races with the direct
-    // fetchMeFromBackend() call above and can cause a spurious redirect when it
-    // resolves null before the direct call returns the valid profile.
-    // Auth state at page load is determined entirely by the backend cookie via
-    // the fetchMeFromBackend() call above.
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event) => {
-      if (event === 'SIGNED_OUT') {
-        setUser(null);
-        setLoading(false);
-        markInitialized();
-      }
-    });
-
-    return () => subscription.unsubscribe();
-  }, [markInitialized, pathname]);
+  }, [markInitialized, markSessionUnavailable, pathname]);
 
   const logout = async () => {
     const wasManager = user?.role === 'manager';
-    const secure = window.location.protocol === 'https:' ? '; secure' : '';
-    setUser(null);
     setLoading(true);
-    document.cookie = `sl_session_presence=; path=/; max-age=0; samesite=lax${secure}`;
 
     try {
       await logoutUser();
       setUser(null);
+      setSessionUnavailable(false);
+      setError(null);
       router.push(wasManager ? '/login-gestor' : '/login');
-    } catch {
-      setError('Failed to logout');
+    } catch (err) {
+      setError(
+        isServiceUnavailable(err)
+          ? SESSION_UNAVAILABLE_MESSAGE
+          : 'Não foi possível sair agora. Tente novamente.',
+      );
     } finally {
       setLoading(false);
     }
@@ -178,10 +190,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const updateDisplayName = async (name: string) => {
     if (!user) return;
-    await fetch(`${API_URL}/api/auth/profile`, {
+    await fetchApi('/api/auth/profile', {
       method: 'PATCH',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ display_name: name || null }),
     });
     setUser(prev => prev ? { ...prev, display_name: name || undefined } : null);
@@ -197,6 +207,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isManager: user?.role === 'manager',
       isDoctor: user?.role === 'doctor',
       isAuthenticated: user !== null,
+      sessionUnavailable,
+      markSessionUnavailable,
       updateDisplayName,
       refresh,
     }}>
@@ -209,4 +221,8 @@ export function useAuthContext(): AuthContextValue {
   const ctx = useContext(AuthContext);
   if (!ctx) throw new Error('useAuthContext must be used inside AuthProvider');
   return ctx;
+}
+
+export function useOptionalAuthContext(): AuthContextValue | null {
+  return useContext(AuthContext);
 }

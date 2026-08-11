@@ -56,7 +56,9 @@ def _parse_datetime(value: str | datetime) -> datetime:
     return parsed.astimezone(timezone.utc)
 
 
-def _calculate_sla_due_at(created_at: str | datetime, criticality: Optional[str]) -> datetime:
+def _calculate_sla_due_at(
+    created_at: str | datetime, criticality: Optional[str]
+) -> datetime:
     effective_criticality = criticality or Criticality.MEDIA.value
     return _parse_datetime(created_at) + SLA_BY_CRITICALITY[effective_criticality]
 
@@ -87,12 +89,15 @@ def _build_groups(items: List[ManagerialDoubtItem]) -> ManagerialDoubtGroups:
                     critical_count=sum(
                         1
                         for item in group_items
-                        if (item.criticality or Criticality.MEDIA) in {
+                        if (item.criticality or Criticality.MEDIA)
+                        in {
                             Criticality.CRITICA,
                             Criticality.ALTA,
                         }
                     ),
-                    sla_breached_count=sum(1 for item in group_items if item.is_sla_breached),
+                    sla_breached_count=sum(
+                        1 for item in group_items if item.is_sla_breached
+                    ),
                 )
             )
         return sorted(result, key=lambda group: group.count, reverse=True)
@@ -153,7 +158,9 @@ async def create_doubt(
         )
 
         if not (lesson_response.data or []):
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lesson not found")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Lesson not found"
+            )
 
         # Validate image URL if provided
         if doubt.image_url:
@@ -206,10 +213,13 @@ async def create_doubt(
 
         if not response.data:
             raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to create doubt"
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to create doubt",
             )
 
-        logger.info(f"Doubt created: {response.data[0]['id']} by {current_user['email']}")
+        logger.info(
+            f"Doubt created: {response.data[0]['id']} by {current_user['email']}"
+        )
 
         return Doubt(**response.data[0])
 
@@ -285,12 +295,18 @@ async def get_manager_doubts(
     track_id: Optional[UUID] = Query(None, description="Filter by track ID"),
     lesson_id: Optional[UUID] = Query(None, description="Filter by lesson ID"),
     team_id: Optional[UUID] = Query(None, description="Filter by primary team ID"),
-    criticality: Optional[Criticality] = Query(None, description="Filter by criticality"),
+    criticality: Optional[Criticality] = Query(
+        None, description="Filter by criticality"
+    ),
     operational_status: Optional[OperationalStatus] = Query(
         None, description="Filter by derived operational status"
     ),
-    theme: Optional[str] = Query(None, min_length=1, max_length=160, description="Filter by theme"),
-    search: Optional[str] = Query(None, min_length=1, max_length=120, description="Search text"),
+    theme: Optional[str] = Query(
+        None, min_length=1, max_length=160, description="Filter by theme"
+    ),
+    search: Optional[str] = Query(
+        None, min_length=1, max_length=120, description="Search text"
+    ),
     current_user: dict = Depends(require_role("manager")),
     db: Client = Depends(get_db),
 ):
@@ -324,7 +340,9 @@ async def get_manager_doubts(
         response = query.order("created_at", desc=True).execute()
         rows = response.data or []
 
-        profile_ids = sorted({str(row["profile_id"]) for row in rows if row.get("profile_id")})
+        profile_ids = sorted(
+            {str(row["profile_id"]) for row in rows if row.get("profile_id")}
+        )
         teams_by_doctor: Dict[str, ManagerialReference] = {}
         if profile_ids:
             assignments_response = (
@@ -359,8 +377,12 @@ async def get_manager_doubts(
             track = lesson.get("tracks") or {}
             doctor = row.get("profiles") or {}
             primary_team = teams_by_doctor.get(str(row["profile_id"]))
-            sla_due_at = _calculate_sla_due_at(row["created_at"], row.get("criticality"))
-            is_sla_breached = row.get("status") == DoubtStatus.PENDING.value and sla_due_at < now
+            sla_due_at = _calculate_sla_due_at(
+                row["created_at"], row.get("criticality")
+            )
+            is_sla_breached = (
+                row.get("status") == DoubtStatus.PENDING.value and sla_due_at < now
+            )
             recurrence_key = (
                 str(row["profile_id"]),
                 (row.get("theme") or str(row.get("lesson_id"))).strip().casefold(),
@@ -383,8 +405,12 @@ async def get_manager_doubts(
                     name=doctor.get("full_name") or "Sem nome",
                 ),
                 primary_team=primary_team,
-                lesson=ManagerialReference(id=lesson["id"], name=lesson.get("title") or ""),
-                track=ManagerialReference(id=track["id"], name=track.get("title") or ""),
+                lesson=ManagerialReference(
+                    id=lesson["id"], name=lesson.get("title") or ""
+                ),
+                track=ManagerialReference(
+                    id=track["id"], name=track.get("title") or ""
+                ),
                 sla_due_at=sla_due_at,
                 is_sla_breached=is_sla_breached,
                 is_recurring=is_recurring,
@@ -405,14 +431,17 @@ async def get_manager_doubts(
                 if item.criticality is None or item.criticality == Criticality.MEDIA
             ]
         if operational_status:
-            items = [item for item in items if item.operational_status == operational_status]
+            items = [
+                item for item in items if item.operational_status == operational_status
+            ]
         if search:
             items = [item for item in items if _matches_search(item, search.strip())]
 
         critical_count = sum(
             1
             for item in items
-            if (item.criticality or Criticality.MEDIA) in {Criticality.CRITICA, Criticality.ALTA}
+            if (item.criticality or Criticality.MEDIA)
+            in {Criticality.CRITICA, Criticality.ALTA}
         )
         sla_breached_count = sum(1 for item in items if item.is_sla_breached)
 
@@ -457,7 +486,9 @@ async def review_doubt_criticality(
             .execute()
         )
         if not (doubt_response.data or []):
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Doubt not found")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Doubt not found"
+            )
 
         reviewed_at = datetime.utcnow().isoformat()
         updates = {
@@ -483,7 +514,9 @@ async def review_doubt_criticality(
             .execute()
         )
         if not update_response.data:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Doubt not found")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Doubt not found"
+            )
         return update_response.data[0]
 
     try:
@@ -508,13 +541,17 @@ async def review_doubt_criticality(
         await invalidate_cache("doubts:manager:*")
         await invalidate_cache("manager:doubts:*")
 
-        logger.info(f"Doubt criticality reviewed: {doubt_id} by {current_user['email']}")
+        logger.info(
+            f"Doubt criticality reviewed: {doubt_id} by {current_user['email']}"
+        )
         return Doubt(**updated)
 
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error reviewing doubt criticality {doubt_id}: {e}", exc_info=True)
+        logger.error(
+            f"Error reviewing doubt criticality {doubt_id}: {e}", exc_info=True
+        )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=INTERNAL_ERROR_MESSAGE,
@@ -549,7 +586,9 @@ async def answer_doubt(
         )
 
         if not (doubt_response.data or []):
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Doubt not found")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Doubt not found"
+            )
 
         # Fetch manager's full name
         profile_resp = (
@@ -583,7 +622,9 @@ async def answer_doubt(
         )
 
         if not response.data:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Doubt not found")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Doubt not found"
+            )
 
         logger.info(f"Doubt answered: {doubt_id} by {current_user['email']}")
 
@@ -625,7 +666,9 @@ async def delete_doubt(
             .execute()
         )
         if not check.data:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Doubt not found")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Doubt not found"
+            )
 
         svc.table("doubts").update({"deleted_at": datetime.utcnow().isoformat()}).eq(
             "id", str(doubt_id)

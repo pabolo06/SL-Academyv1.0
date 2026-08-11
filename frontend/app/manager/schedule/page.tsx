@@ -5,8 +5,8 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { CheckCircle2, AlertCircle, Send, RefreshCw } from 'lucide-react';
 import { DashboardLayout } from '@/components/DashboardLayout';
 import KanbanBoard from '@/components/KanbanBoard';
-import { Doctor, Schedule, ScheduleSlot } from '@/types';
-import { scheduleApi } from '@/lib/api';
+import { Doctor, HospitalTeamListItem, Schedule, ScheduleSlot } from '@/types';
+import { scheduleApi, teamsApi } from '@/lib/api';
 import { cacheGet, cacheSet, TTL } from '@/lib/cache';
 
 const DOCTORS_TTL  = TTL.DOCTORS;
@@ -35,7 +35,10 @@ function toWeekStr(d: Date): string {
 export default function SchedulePage() {
   const [schedule, setSchedule] = useState<Schedule | null>(null);
   const [doctors, setDoctors] = useState<Doctor[]>([]);
+  const [teams, setTeams] = useState<HospitalTeamListItem[]>([]);
   const [weekStart, setWeekStart] = useState<Date>(() => getMonday(new Date()));
+  const [selectedTeamId, setSelectedTeamId] = useState('');
+  const [selectedSectorId, setSelectedSectorId] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [isPublishing, setIsPublishing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -43,19 +46,40 @@ export default function SchedulePage() {
   const [isDirty, setIsDirty] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
 
+  const weekStartStr = toWeekStr(weekStart);
+  const weekEnd = new Date(weekStart);
+  weekEnd.setDate(weekEnd.getDate() + 6);
+  const weekEndStr = toWeekStr(weekEnd);
+
+  const sectors = Array.from(
+    new Map(
+      teams
+        .filter((team) => team.sectorId && team.sectorName)
+        .map((team) => [team.sectorId as string, team.sectorName as string])
+    ).entries()
+  ).map(([id, name]) => ({ id, name }));
+  const visibleTeams = teams.filter((team) => {
+    if (selectedTeamId) return team.id === selectedTeamId;
+    if (selectedSectorId) return team.sectorId === selectedSectorId;
+    return true;
+  });
+
   const loadSchedule = useCallback(async (forceRefresh = false) => {
-    const weekKey = `schedule:${toWeekStr(weekStart)}`;
+    const weekKey = `schedule:${weekStartStr}:${selectedTeamId || 'all'}:${selectedSectorId || 'all'}`;
     const doctorsKey = 'doctors';
+    const teamsKey = 'teams:active-and-inactive';
 
     // Show stale data instantly while fresh data loads (SWR pattern)
     const cachedSchedule = cacheGet<Schedule>(weekKey, SCHEDULE_TTL);
     const cachedDoctors = cacheGet<Doctor[]>(doctorsKey, DOCTORS_TTL);
+    const cachedTeams = cacheGet<HospitalTeamListItem[]>(teamsKey, SCHEDULE_TTL);
 
     if (!forceRefresh && cachedSchedule) setSchedule(cachedSchedule);
     if (!forceRefresh && cachedDoctors) setDoctors(cachedDoctors);
+    if (!forceRefresh && cachedTeams) setTeams(cachedTeams);
 
     // Skip network if both caches are fresh and not a forced refresh
-    if (!forceRefresh && cachedSchedule && cachedDoctors) return;
+    if (!forceRefresh && cachedSchedule && cachedDoctors && cachedTeams) return;
 
     // Cancel any in-flight request for the previous week
     abortRef.current?.abort();
@@ -69,10 +93,20 @@ export default function SchedulePage() {
       // Fetch schedule + doctors in parallel — eliminates waterfall
       const needsSchedule = forceRefresh || !cachedSchedule;
       const needsDoctors  = forceRefresh || !cachedDoctors;
+      const needsTeams = forceRefresh || !cachedTeams;
 
-      const [scheduleResult, doctorsResult] = await Promise.allSettled([
-        needsSchedule ? scheduleApi.getSchedule(toWeekStr(weekStart)) : Promise.resolve(cachedSchedule!),
+      const [scheduleResult, doctorsResult, teamsResult] = await Promise.allSettled([
+        needsSchedule
+          ? scheduleApi.getSchedule({
+              weekStart: weekStartStr,
+              startDate: weekStartStr,
+              endDate: weekEndStr,
+              teamId: selectedTeamId || null,
+              sectorId: selectedSectorId || null,
+            })
+          : Promise.resolve(cachedSchedule!),
         needsDoctors  ? scheduleApi.getDoctors()                       : Promise.resolve(cachedDoctors!),
+        needsTeams ? teamsApi.listTeams({ includeInactive: true }) : Promise.resolve(cachedTeams!),
       ]);
 
       if (scheduleResult.status === 'fulfilled') {
@@ -86,10 +120,15 @@ export default function SchedulePage() {
         cacheSet(doctorsKey, doctorsResult.value);
         setDoctors(doctorsResult.value);
       }
+
+      if (teamsResult.status === 'fulfilled') {
+        cacheSet(teamsKey, teamsResult.value);
+        setTeams(teamsResult.value);
+      }
     } finally {
       setIsLoading(false);
     }
-  }, [weekStart]);
+  }, [selectedSectorId, selectedTeamId, weekEndStr, weekStartStr]);
 
   // Pre-warm doctors cache on mount so it's ready before any week is loaded
   useEffect(() => {
@@ -97,6 +136,12 @@ export default function SchedulePage() {
     if (!cached) {
       scheduleApi.getDoctors().then((d) => { cacheSet('doctors', d); setDoctors(d); }).catch(() => {});
     }
+    teamsApi.listTeams({ includeInactive: true })
+      .then((items) => {
+        cacheSet('teams:active-and-inactive', items);
+        setTeams(items);
+      })
+      .catch(() => {});
   }, []);
 
   useEffect(() => { loadSchedule(); }, [loadSchedule]);
@@ -107,7 +152,7 @@ export default function SchedulePage() {
     setError(null);
     try {
       const updated = await scheduleApi.publishSchedule(schedule.id);
-      cacheSet(`schedule:${toWeekStr(weekStart)}`, updated);
+      cacheSet(`schedule:${weekStartStr}:${selectedTeamId || 'all'}:${selectedSectorId || 'all'}`, updated);
       setSchedule(updated);
       setIsDirty(false);
       setSuccessMsg('Escala publicada. Médicos já podem visualizar os plantões.');
@@ -137,6 +182,7 @@ export default function SchedulePage() {
 
   const handleSlotsChanged = (slots: ScheduleSlot[]) => {
     setSchedule((prev) => (prev ? { ...prev, slots } : prev));
+    setIsDirty(true);
   };
 
   const handlePreviousWeek = () =>
@@ -224,6 +270,66 @@ export default function SchedulePage() {
           )}
         </AnimatePresence>
 
+        <section className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
+          <label className="space-y-2">
+            <span className="text-[9px] font-black uppercase tracking-[0.3em] text-white/30">
+              Setor
+            </span>
+            <select
+              value={selectedSectorId}
+              onChange={(event) => {
+                setSelectedSectorId(event.target.value);
+                setSelectedTeamId('');
+              }}
+              className="w-full rounded-xl border border-white/10 bg-[#0d1c32] px-4 py-3 text-sm font-bold text-white outline-none transition focus:border-[#E9C349]/50"
+            >
+              <option value="">Todos os setores</option>
+              {sectors.map((sector) => (
+                <option key={sector.id} value={sector.id}>
+                  {sector.name}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="space-y-2">
+            <span className="text-[9px] font-black uppercase tracking-[0.3em] text-white/30">
+              Equipe
+            </span>
+            <select
+              value={selectedTeamId}
+              onChange={(event) => setSelectedTeamId(event.target.value)}
+              className="w-full rounded-xl border border-white/10 bg-[#0d1c32] px-4 py-3 text-sm font-bold text-white outline-none transition focus:border-[#E9C349]/50"
+            >
+              <option value="">Todas as equipes</option>
+              {teams
+                .filter((team) => !selectedSectorId || team.sectorId === selectedSectorId)
+                .map((team) => (
+                  <option key={team.id} value={team.id}>
+                    {team.name}
+                    {team.sectorName ? ` · ${team.sectorName}` : ''}
+                  </option>
+                ))}
+            </select>
+          </label>
+
+          <div className="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3">
+            <p className="text-[9px] font-black uppercase tracking-[0.3em] text-white/30">
+              Plantões filtrados
+            </p>
+            <p className="mt-1 text-2xl font-black text-white">{schedule?.slots.length ?? 0}</p>
+          </div>
+
+          <div className="rounded-xl border border-[#E9C349]/20 bg-[#E9C349]/10 px-4 py-3">
+            <p className="text-[9px] font-black uppercase tracking-[0.3em] text-[#E9C349]">
+              Pendentes
+            </p>
+            <p className="mt-1 text-2xl font-black text-[#E9C349]">
+              {schedule?.slots.filter((slot) => slot.isUnclassified).length ?? 0}
+            </p>
+          </div>
+        </section>
+
         {/* Kanban Board */}
         {schedule ? (
           <div className="space-y-5">
@@ -235,8 +341,9 @@ export default function SchedulePage() {
                     Escala operacional sem plantões
                   </p>
                   <p className="text-sm font-semibold text-[#D6E3FF]/55">
-                    Arraste médicos para os dias e turnos abaixo para montar a escala desta semana.
-                    Depois de revisar a cobertura, publique a escala operacional.
+                    No desktop, arraste os médicos para o dia e turno desejados. No celular, use o
+                    botão de novo plantão. Depois de revisar a cobertura, publique a escala
+                    operacional.
                   </p>
                 </div>
               </div>
@@ -244,6 +351,7 @@ export default function SchedulePage() {
             <KanbanBoard
               schedule={schedule}
               initialDoctors={doctors}
+              teams={visibleTeams}
               onSlotAdded={handleSlotAdded}
               onSlotRemoved={handleSlotRemoved}
               onSlotsChanged={handleSlotsChanged}

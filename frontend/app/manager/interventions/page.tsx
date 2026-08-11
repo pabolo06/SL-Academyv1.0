@@ -2,7 +2,7 @@
 
 import { FormEvent, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { AlertTriangle, Edit3, Filter, Loader2, Plus, RefreshCw } from 'lucide-react';
+import { AlertTriangle, Ban, Edit3, Filter, Loader2, Plus, RefreshCw } from 'lucide-react';
 import { DashboardLayout } from '@/components/DashboardLayout';
 import { InterventionDrawer } from '@/components/manager/InterventionDrawer';
 import { useInterventions, useTeams } from '@/lib/hooks/useManagerData';
@@ -54,28 +54,42 @@ function getOriginLabel(value?: string | null): string {
   return value ? labels[value] ?? value : 'Manual';
 }
 
-function getErrorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : 'Não foi possível carregar intervenções.';
+function getErrorMessage(
+  error: unknown,
+  fallback = 'Não foi possível carregar intervenções.'
+): string {
+  return error instanceof Error ? error.message : fallback;
 }
+
+const CANCELLABLE_STATUSES: InterventionStatus[] = ['open', 'in_progress'];
 
 function normalizeFilters(filters: InterventionFilters): InterventionFilters {
   return {
-    team_id: filters.team_id ?? null,
-    doctor_id: filters.doctor_id ?? null,
-    track_id: filters.track_id ?? null,
-    doubt_id: filters.doubt_id ?? null,
+    teamId: filters.teamId ?? null,
+    doctorId: filters.doctorId ?? null,
+    trackId: filters.trackId ?? null,
+    doubtId: filters.doubtId ?? null,
     status: filters.status ?? null,
-    is_overdue: filters.is_overdue ?? null,
+    isOverdue: filters.isOverdue ?? null,
   };
 }
 
 export default function ManagerInterventionsPage() {
   const [filters, setFilters] = useState<InterventionFilters>({ status: 'open' });
   const normalizedFilters = useMemo(() => normalizeFilters(filters), [filters]);
-  const { interventions = [], isLoading, isError, refresh } = useInterventions(normalizedFilters);
-  const { teams = [] } = useTeams({ include_inactive: true });
+  const {
+    interventions = [],
+    isLoading,
+    isError,
+    refresh,
+    updateIntervention,
+  } = useInterventions(normalizedFilters);
+  const { teams = [] } = useTeams({ includeInactive: true });
   const [draft, setDraft] = useState<InterventionCreate | null>(null);
   const [editing, setEditing] = useState<EducationalIntervention | null>(null);
+  const [cancelTarget, setCancelTarget] = useState<EducationalIntervention | null>(null);
+  const [cancelError, setCancelError] = useState<string | null>(null);
+  const [isCancelling, setIsCancelling] = useState(false);
   const [manualForm, setManualForm] = useState({
     teamId: '',
     title: '',
@@ -98,15 +112,29 @@ export default function ManagerInterventionsPage() {
     });
   }
 
+  async function confirmCancel() {
+    if (!cancelTarget) return;
+    setIsCancelling(true);
+    setCancelError(null);
+    try {
+      await updateIntervention(cancelTarget.id, { status: 'cancelled' });
+      setCancelTarget(null);
+    } catch (error: unknown) {
+      setCancelError(getErrorMessage(error, 'Não foi possível cancelar a intervenção.'));
+    } finally {
+      setIsCancelling(false);
+    }
+  }
+
   function handleManualSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!manualForm.teamId || !manualForm.title.trim()) return;
     setDraft({
-      team_id: manualForm.teamId,
+      teamId: manualForm.teamId,
       title: manualForm.title.trim(),
       description: manualForm.description.trim() || undefined,
-      due_date: manualForm.dueDate || undefined,
-      origin_type: 'manual',
+      dueDate: manualForm.dueDate || undefined,
+      originType: 'manual',
     });
   }
 
@@ -147,8 +175,8 @@ export default function ManagerInterventionsPage() {
           <div className="grid gap-3 md:grid-cols-6">
             <select
               aria-label="Equipe"
-              value={filters.team_id ?? ''}
-              onChange={(event) => updateFilter('team_id', event.target.value)}
+              value={filters.teamId ?? ''}
+              onChange={(event) => updateFilter('teamId', event.target.value)}
               className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm font-bold dark:border-white/10 dark:bg-[#041329] dark:text-white"
             >
               <option value="">Todas as equipes</option>
@@ -156,19 +184,19 @@ export default function ManagerInterventionsPage() {
                 <option key={team.id} value={team.id}>{team.name}</option>
               ))}
             </select>
-            <input aria-label="Médico" placeholder="ID médico" value={filters.doctor_id ?? ''} onChange={(event) => updateFilter('doctor_id', event.target.value)} className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm font-bold dark:border-white/10 dark:bg-[#041329] dark:text-white" />
-            <input aria-label="Trilha" placeholder="ID trilha" value={filters.track_id ?? ''} onChange={(event) => updateFilter('track_id', event.target.value)} className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm font-bold dark:border-white/10 dark:bg-[#041329] dark:text-white" />
-            <input aria-label="Dúvida" placeholder="ID dúvida" value={filters.doubt_id ?? ''} onChange={(event) => updateFilter('doubt_id', event.target.value)} className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm font-bold dark:border-white/10 dark:bg-[#041329] dark:text-white" />
+            <input aria-label="Médico" placeholder="ID médico" value={filters.doctorId ?? ''} onChange={(event) => updateFilter('doctorId', event.target.value)} className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm font-bold dark:border-white/10 dark:bg-[#041329] dark:text-white" />
+            <input aria-label="Trilha" placeholder="ID trilha" value={filters.trackId ?? ''} onChange={(event) => updateFilter('trackId', event.target.value)} className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm font-bold dark:border-white/10 dark:bg-[#041329] dark:text-white" />
+            <input aria-label="Dúvida" placeholder="ID dúvida" value={filters.doubtId ?? ''} onChange={(event) => updateFilter('doubtId', event.target.value)} className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm font-bold dark:border-white/10 dark:bg-[#041329] dark:text-white" />
             <select
               aria-label="Atraso"
               value={
-                filters.is_overdue === null || filters.is_overdue === undefined
+                filters.isOverdue === null || filters.isOverdue === undefined
                   ? ''
-                  : String(filters.is_overdue)
+                  : String(filters.isOverdue)
               }
               onChange={(event) => {
                 const value = event.target.value;
-                updateFilter('is_overdue', value === '' ? null : value === 'true');
+                updateFilter('isOverdue', value === '' ? null : value === 'true');
               }}
               className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm font-bold dark:border-white/10 dark:bg-[#041329] dark:text-white"
             >
@@ -199,7 +227,7 @@ export default function ManagerInterventionsPage() {
               className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm font-bold dark:border-white/10 dark:bg-[#041329] dark:text-white"
             >
               <option value="">Equipe</option>
-              {teams.filter((team) => team.is_active).map((team) => (
+              {teams.filter((team) => team.isActive).map((team) => (
                 <option key={team.id} value={team.id}>{team.name}</option>
               ))}
             </select>
@@ -292,23 +320,23 @@ export default function ManagerInterventionsPage() {
                   {interventions.map((intervention) => (
                     <tr key={intervention.id} className="align-top">
                       <td className="px-4 py-3 font-bold text-slate-900 dark:text-white">
-                        {intervention.team_name ?? intervention.team_id}
+                        {intervention.teamName ?? intervention.teamId}
                       </td>
                       <td className="px-4 py-3 text-slate-600 dark:text-slate-300">
-                        {intervention.doctor_name ?? intervention.doctor_id ?? 'Sem médico'}
+                        {intervention.doctorName ?? intervention.doctorId ?? 'Sem médico'}
                       </td>
                       <td className="px-4 py-3 text-slate-600 dark:text-slate-300">
-                        {intervention.track_id ? (
-                          <Link className="font-bold text-indigo-700 dark:text-[#E9C349]" href={`/manager/tracks?track_id=${intervention.track_id}`}>
-                            {intervention.track_id}
+                        {intervention.trackId ? (
+                          <Link className="font-bold text-indigo-700 dark:text-[#E9C349]" href={`/manager/tracks?track_id=${intervention.trackId}`}>
+                            {intervention.trackId}
                           </Link>
                         ) : 'Sem trilha'}
                       </td>
                       <td className="px-4 py-3 text-slate-600 dark:text-slate-300">
-                        {intervention.doubt_id ?? 'Sem dúvida'}
+                        {intervention.doubtId ?? 'Sem dúvida'}
                       </td>
                       <td className="px-4 py-3 text-slate-600 dark:text-slate-300">
-                        {getOriginLabel(intervention.origin_type)}
+                        {getOriginLabel(intervention.originType)}
                       </td>
                       <td className="px-4 py-3">
                         <p className="font-black text-slate-950 dark:text-white">{intervention.title}</p>
@@ -322,28 +350,43 @@ export default function ManagerInterventionsPage() {
                         </span>
                       </td>
                       <td className="px-4 py-3 text-slate-600 dark:text-slate-300">
-                        {intervention.responsible_id ?? 'Sem responsável'}
+                        {intervention.responsibleId ?? 'Sem responsável'}
                       </td>
                       <td className="px-4 py-3 text-slate-600 dark:text-slate-300">
-                        {formatDate(intervention.due_date)}
-                        {intervention.is_overdue && (
+                        {formatDate(intervention.dueDate)}
+                        {intervention.isOverdue && (
                           <span className="mt-1 block text-xs font-black uppercase text-red-600">Atrasada</span>
                         )}
                       </td>
                       <td className="px-4 py-3 text-xs text-slate-500">
-                        Criada {formatDateTime(intervention.created_at)}
+                        Criada {formatDateTime(intervention.createdAt)}
                         <br />
-                        Atualizada {formatDateTime(intervention.updated_at)}
+                        Atualizada {formatDateTime(intervention.updatedAt)}
                       </td>
                       <td className="px-4 py-3">
-                        <button
-                          type="button"
-                          onClick={() => setEditing(intervention)}
-                          className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs font-black uppercase tracking-widest text-slate-700 hover:bg-slate-50 dark:border-white/10 dark:text-white dark:hover:bg-white/5"
-                        >
-                          <Edit3 size={13} />
-                          Editar
-                        </button>
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setEditing(intervention)}
+                            className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs font-black uppercase tracking-widest text-slate-700 hover:bg-slate-50 dark:border-white/10 dark:text-white dark:hover:bg-white/5"
+                          >
+                            <Edit3 size={13} />
+                            Editar
+                          </button>
+                          {CANCELLABLE_STATUSES.includes(intervention.status) && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCancelTarget(intervention);
+                                setCancelError(null);
+                              }}
+                              className="inline-flex items-center gap-2 rounded-lg border border-red-200 px-3 py-2 text-xs font-black uppercase tracking-widest text-red-700 hover:bg-red-50 dark:border-red-900/50 dark:text-red-300 dark:hover:bg-red-950/30"
+                            >
+                              <Ban size={13} />
+                              Cancelar
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -353,6 +396,60 @@ export default function ManagerInterventionsPage() {
           </section>
         )}
       </div>
+
+      {cancelTarget && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/60 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="cancel-intervention-title"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-white/10 dark:bg-[#0d1c32]">
+            <div className="flex items-start gap-3">
+              <AlertTriangle size={20} className="mt-0.5 shrink-0 text-red-600" />
+              <div>
+                <h2 id="cancel-intervention-title" className="text-lg font-black text-slate-950 dark:text-white">
+                  Cancelar intervenção?
+                </h2>
+                <p className="mt-2 text-sm font-semibold leading-6 text-slate-600 dark:text-slate-300">
+                  &ldquo;{cancelTarget.title}&rdquo; sai da operação corrente e passa para
+                  {' '}<strong>Canceladas</strong>. O histórico é preservado e a intervenção
+                  continua consultável pela aba correspondente.
+                </p>
+              </div>
+            </div>
+
+            {cancelError && (
+              <div
+                role="alert"
+                className="mt-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm font-bold text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200"
+              >
+                {cancelError}
+              </div>
+            )}
+
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setCancelTarget(null)}
+                disabled={isCancelling}
+                className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-black uppercase tracking-widest text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-white/10 dark:text-slate-200 dark:hover:bg-white/5"
+              >
+                Manter intervenção
+              </button>
+              <button
+                type="button"
+                onClick={() => void confirmCancel()}
+                disabled={isCancelling}
+                className="inline-flex items-center gap-2 rounded-lg bg-red-600 px-4 py-2 text-xs font-black uppercase tracking-widest text-white hover:bg-red-700 disabled:opacity-50"
+              >
+                {isCancelling ? <Loader2 size={14} className="animate-spin" /> : <Ban size={14} />}
+                Cancelar intervenção
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <InterventionDrawer
         isOpen={Boolean(draft)}
@@ -369,12 +466,12 @@ export default function ManagerInterventionsPage() {
           editing
             ? {
                 id: editing.id,
-                team_id: editing.team_id,
+                teamId: editing.teamId,
                 title: editing.title,
                 description: editing.description ?? undefined,
-                due_date: editing.due_date ?? undefined,
+                dueDate: editing.dueDate ?? undefined,
                 status: editing.status,
-                result_note: editing.result_note,
+                resultNote: editing.resultNote,
               }
             : null
         }

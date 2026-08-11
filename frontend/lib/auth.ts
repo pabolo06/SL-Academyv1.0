@@ -5,6 +5,109 @@
 
 import { UserProfile } from '@/types';
 import { API_URL } from './config';
+import {
+  ApiError,
+  clearClientSessionState,
+  clearCsrfToken,
+  fetchApi,
+  getApiErrorCode,
+} from './api/client';
+
+export type LoginMode = 'doctor' | 'manager';
+export type LoginStatus =
+  | 'idle'
+  | 'submitting'
+  | 'invalid_credentials'
+  | 'rate_limited'
+  | 'service_unavailable'
+  | 'access_denied';
+
+interface AuthEndpointResponse {
+  user?: Record<string, unknown>;
+  redirect_url?: string;
+}
+
+function toUserProfile(value: unknown): UserProfile {
+  if (!value || typeof value !== 'object') {
+    throw new ApiError(503, 'Invalid authentication response');
+  }
+  const user = value as Record<string, unknown>;
+  return {
+    id: String(user.id ?? ''),
+    email: String(user.email ?? ''),
+    role: user.role as UserProfile['role'],
+    hospital_id: String(user.hospital_id ?? ''),
+    hospital_name: typeof user.hospital_name === 'string' ? user.hospital_name : undefined,
+    display_name: typeof user.display_name === 'string' ? user.display_name : undefined,
+    is_focal_point: typeof user.is_focal_point === 'boolean' ? user.is_focal_point : undefined,
+  };
+}
+
+function setSessionPresence(): void {
+  if (typeof document === 'undefined') return;
+  const secure = window.location.protocol === 'https:' ? '; secure' : '';
+  document.cookie = `sl_session_presence=1; path=/; max-age=14400; samesite=lax${secure}`;
+}
+
+async function parseResponseBody(response: Response): Promise<unknown> {
+  try {
+    return await response.json();
+  } catch {
+    return undefined;
+  }
+}
+
+function errorMessage(body: unknown): string {
+  if (!body || typeof body !== 'object') return 'Authentication failed';
+  const detail = (body as { detail?: unknown }).detail;
+  if (detail && typeof detail === 'object') {
+    const message = (detail as { message?: unknown }).message;
+    if (typeof message === 'string') return message;
+  }
+  return 'Authentication failed';
+}
+
+function isAbortError(error: unknown): boolean {
+  return (
+    (typeof DOMException !== 'undefined' && error instanceof DOMException && error.name === 'AbortError')
+    || (error instanceof Error && error.name === 'AbortError')
+  );
+}
+
+export async function loginUser(
+  mode: LoginMode,
+  credentials: { email: string; password: string },
+): Promise<UserProfile> {
+  // Login replaces the server session and therefore any token cached for a
+  // previous session must not be reused for the next authenticated mutation.
+  clearCsrfToken();
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 15000);
+
+  try {
+    const response = await fetch(`${API_URL}/api/auth/login/${mode === 'manager' ? 'gestor' : 'medico'}`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ ...credentials, accept_terms: true }),
+      signal: controller.signal,
+    });
+    const body = await parseResponseBody(response);
+    if (!response.ok) {
+      throw new ApiError(response.status, errorMessage(body), body, getApiErrorCode(body));
+    }
+    const payload = body as AuthEndpointResponse | undefined;
+    return toUserProfile(payload?.user);
+  } catch (error: unknown) {
+    if (error instanceof ApiError) throw error;
+    if (isAbortError(error)) {
+      throw new ApiError(503, 'Authentication service unavailable');
+    }
+    throw new ApiError(503, 'Authentication service unavailable');
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
 
 /**
  * Get current user session (client-side) via backend session cookie.
@@ -12,30 +115,28 @@ import { API_URL } from './config';
  */
 export async function getCurrentUser(): Promise<UserProfile | null> {
   try {
-    const res = await fetch(`${API_URL}/api/auth/me`, {
-      credentials: 'include',
-      signal: AbortSignal.timeout(10000),
+    const json = await fetchApi<{ user: Record<string, unknown> }>('/api/auth/me', {
+      method: 'GET',
+      timeoutMs: 10000,
     });
-    if (res.status === 401) return null;
-    if (!res.ok) return null;
-    const json = await res.json();
-    const u = json.user;
-    return {
-      id: u.id,
-      email: u.email,
-      role: u.role,
-      hospital_id: u.hospital_id,
-      hospital_name: u.hospital_name,
-      display_name: u.display_name ?? undefined,
-      is_focal_point: u.is_focal_point ?? undefined,
-    } as UserProfile;
-  } catch (error: any) {
-    // AbortError happens in React Strict Mode — not a real error
-    if (error?.name !== 'AbortError' && process.env.NODE_ENV !== 'production') {
-      console.error('Error fetching current user:', error);
+    return toUserProfile(json.user);
+  } catch (error: unknown) {
+    if (
+      error instanceof ApiError
+      && error.status === 401
+      && (error.code === 'AUTH_SESSION_INVALID' || error.code === 'AUTH_SESSION_REVOKED')
+    ) {
+      return null;
     }
-    return null;
+    throw error;
   }
+}
+
+export async function refreshSession(): Promise<void> {
+  await fetchApi<{ ok: boolean }>('/api/auth/refresh', {
+    method: 'POST',
+    skipIdempotencyKey: true,
+  });
 }
 
 /**
@@ -43,19 +144,26 @@ export async function getCurrentUser(): Promise<UserProfile | null> {
  */
 export async function logout(): Promise<void> {
   try {
-    await fetch(`${API_URL}/api/auth/logout`, {
+    await fetchApi<{ success: boolean }>('/api/auth/logout', {
       method: 'POST',
-      credentials: 'include',
+      skipIdempotencyKey: true,
     });
+    await clearClientSessionState();
   } catch (error) {
-    if (process.env.NODE_ENV !== 'production') {
-      console.error('Error logging out:', error);
+    if (
+      error instanceof ApiError
+      && error.status === 401
+      && (error.code === 'AUTH_SESSION_INVALID' || error.code === 'AUTH_SESSION_REVOKED')
+    ) {
+      await clearClientSessionState();
+      return;
     }
-  } finally {
-    // Clear the Vercel-domain presence cookie regardless of backend response
-    const secure = window.location.protocol === 'https:' ? '; secure' : '';
-    document.cookie = `sl_session_presence=; path=/; max-age=0; samesite=lax${secure}`;
+    throw error;
   }
+}
+
+export function markSessionAuthenticated(): void {
+  setSessionPresence();
 }
 
 /**

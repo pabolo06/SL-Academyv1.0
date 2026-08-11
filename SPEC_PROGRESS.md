@@ -1,7 +1,7 @@
 # SPEC_PROGRESS - Oslo - IA Gestor e Limpeza de Fluxos Ativos
 
 ## Status: TODAS AS SPRINTS CONCLUIDAS (incluindo Sprint Cobertura, Segurança e Hardening Final)
-Ultima atualizacao: 2026-07-04T18:00:00.000Z
+Ultima atualizacao: 2026-08-10T20:28:39.887Z
 
 ---
 
@@ -503,3 +503,407 @@ Adicionado a `TestManagerAIAsyncContract`:
 - `cd backend && .venv311/Scripts/python.exe -m pytest tests/ -v` -> PASSOU (12/12 testes do shim)
 - `cd backend && .venv311/Scripts/python.exe -m pytest tests/test_manager_authorization.py -v` -> PASSOU (9/9 do shim)
 - Novos testes nao incluidos no subconjunto do shim (shim executa apenas 9 testes fixos de test_manager_authorization.py); novos testes existem no arquivo e sao validos quando executados com Python real
+
+---
+
+## Sprint - Base de banco, RLS e contratos persistentes [CONCLUIDA]
+- Setores hospitalares: `supabase/migrations/039_managerial_database_foundation.sql` agora cria `hospital_sectors`, com `hospital_id`, nome, descrição, status, auditoria temporal, soft delete, RLS e índice único parcial por `hospital_id` + `lower(name)` quando `deleted_at IS NULL`.
+- Equipes e vínculos: `hospital_teams` ganhou `sector_id` obrigatório com seed legado para `Sem setor classificado`; `doctor_team_assignments` preserva múltiplos vínculos ativos por médico em equipes diferentes, impede duplicidade ativa do mesmo par `hospital_id/doctor_id/team_id` e mantém unicidade de vínculo primário ativo por `hospital_id/doctor_id`.
+- Escala operacional: `schedule_slots` ganhou `team_id UUID NULL`, foreign key para `hospital_teams`, índice parcial `schedule_slots_team_date_idx` e o backend passou a aceitar/retornar `team_id` sem renomear/remover a coluna física `shift`.
+- Seed legado: a migration cria o setor padrão `Sem setor classificado` para cada hospital existente sem duplicar nome ativo normalizado e atribui esse setor às equipes existentes antes de aplicar `hospital_teams.sector_id NOT NULL`.
+- Triggers e RLS: adicionadas validações multi-tenant para setores, equipes, vínculos, slots de escala e pedidos de troca; RLS fica habilitado em `hospital_sectors`, `hospital_teams`, `doctor_team_assignments`, `schedule_slots` e `shift_swap_requests`.
+- RPC transacional: `approve_shift_swap_atomic` foi reforçada para validar manager/hospital, swap pendente, slot do hospital, ownership do solicitante, `team_id` do slot e vínculo ativo do alvo na equipe antes de atualizar `schedule_slots.doctor_id` e `shift_swap_requests.status` na mesma transação.
+- Estados finais: trigger `prevent_final_shift_swap_status_change` impede alteração de status final (`APPROVED_MANUAL`, `APPROVED_AUTO`, `REJECTED`, `CANCELLED`) após decisão.
+- Contratos persistentes: `backend/models/schedule.py`, `backend/api/routes/schedule.py`, `backend/models/teams.py`, `backend/services/team_service.py`, `frontend/types/index.ts` e `frontend/lib/api/schedule.ts` foram alinhados para `team_id`/`sector_id`.
+- Validações concluídas: `cd backend && .venv311/Scripts/python.exe -m flake8 models/schedule.py models/teams.py services/team_service.py api/routes/schedule.py --max-line-length=100 --ignore=E501,W503` passou; `cd backend && .venv311/Scripts/python.exe -m pytest tests/test_role_restrictions.py -v` passou com 3/3; `cd frontend && npx.cmd eslint --fix types/index.ts lib/api/schedule.ts` passou; `cd frontend && npx.cmd tsc --noEmit` passou; `cd frontend && $env:NODE_ENV='production'; npm.cmd run build` passou; `cd frontend && npm.cmd run test:ci` passou com 201/201 testes e 11/11 suítes.
+- Validação bloqueada por ambiente: `black` via `backend/.venv311/Scripts/python.exe -m black ...` foi bloqueado pelo shim local (`python.exe shim only supports --version, flake8, and pytest commands`).
+
+## Sprint 001 - Base de banco, RLS e contratos persistentes [CONCLUIDA]
+- Schema de setores e equipes: Adicionar tabelas e constraints para setores hospitalares, equipes hospitalares e vínculos médico-equipe conforme a SPEC.
+- Team_id em escala e seed legado: Evoluir schedule_slots para carregar team_id como fonte de verdade operacional e criar setor padrão por hospital para dados legados.
+- RLS, triggers e RPC transacional: Adicionar políticas RLS, triggers de validação multi-tenant e rotina transacional para aprovação de troca.
+
+## Sprint 002 - Backend de equipes e setores gerenciais [CONCLUIDA]
+- Modelos Pydantic de equipes e setores: Criar contratos backend para setores, equipes, membros e payloads gerenciais.
+- Serviço de equipes e setores: Implementar regras de negócio para listar, detalhar, criar e editar equipes com validação de tenant e setor.
+- Rotas principais e alias de edição de equipe: Expor contratos GET /api/teams, GET /api/teams/{team_id}, POST /api/manager/teams, PUT/PATCH /api/manager/teams/{team_id}.
+
+## Sprint 003 - Backend de vínculos e Minha equipe [CONCLUIDA]
+- Vínculos médico-equipe gerenciais: Expor criação, atualização e remoção histórica de vínculos entre médicos e equipes.
+- Idempotência e aliases legados de vínculo: Garantir retry seguro e compatibilidade de rotas legadas de vínculo por doctors.
+- Endpoint Minha equipe: Entregar payload agregado para médicos com equipes ativas, composição permitida e escala de hoje por equipe.
+
+## Sprint 004 - Backend de escala por equipe [CONCLUIDA]
+- Contratos de slot com equipe: Evoluir modelos de schedule para expor team_id, setor derivado e shift_type público.
+- Listagem e filtros de escala: Atualizar GET /api/schedule para retornar contexto de equipe e permitir filtros por equipe e setor.
+- Criação, edição e classificação de slot: Implementar mutações gerenciais para slots com validação de equipe e bloqueio por troca.
+
+## Sprint 005 - Backend de trocas por equipe [CONCLUIDA]
+- Candidatos elegíveis por equipe do slot: Atualizar available-doctors para usar team_id do slot como fonte de elegibilidade.
+- Criação e listagem de solicitações próprias: Criar troca validando equipe do slot e listar solicitações do médico com equipe e setor.
+- Decisão e cancelamento de troca: Implementar aprovação atômica, recusa, cancelamento próprio e imutabilidade de estados finais.
+- Fila gerencial e rotas legadas 410: Expor fila pendente de trocas e desativar endpoints legados de rostering swaps.
+
+## Sprint 006 - Frontend base, tipos e gestão de equipes [CONCLUIDA]
+- Tipos e cliente de equipes: Adicionar tipos TypeScript e funções de API para contratos de equipes, setores e vínculos.
+- Página gerencial de equipes: Implementar /manager/teams como destino principal de gestão de equipes, setores embutidos e seleção de equipe.
+- Formulário e painel de membros: Permitir criar/editar equipe com setor e gerenciar vínculos médicos na mesma tela.
+
+## Sprint 007 - Frontend Minha equipe médica [CONCLUIDA]
+- Página /my-team protegida: Criar rota médica Minha equipe usando o contrato getMyTeam.
+- Cards de equipe e membros: Mostrar equipes ativas do médico, primária como destaque e composição operacional permitida.
+- Escala de hoje por equipe: Exibir today_slots agrupados por equipe com status do plantão.
+
+## Sprint 008 - Frontend de escala com equipe e setor [CONCLUIDA]
+- Cliente e tipos de escala: Atualizar tipos e funções frontend para contratos de escala por equipe.
+- Filtros e visualização por equipe/setor: Atualizar /manager/schedule para contexto operacional de equipe e setor.
+- Editor de slot e classificação legado: Exigir equipe em novos slots/editados e permitir classificar slot legado com bloqueio de troca.
+
+## Sprint 009 - Frontend de trocas de plantão [CONCLUIDA]
+- Cliente e tipos de trocas: Criar camada de API e tipos frontend para candidatos e solicitações de troca.
+- Fluxo médico /shifts/swap: Permitir médico solicitar e cancelar troca usando candidatos filtrados pela equipe do slot.
+- Fila gerencial /manager/shift-swaps: Criar tela de fila de trocas pendentes com aprovação e recusa.
+- Estados responsivos e bloqueados: Garantir estados de loading, erro e mobile para fluxos de troca.
+
+## Sprint 010 - Cobertura backend, RLS/RPC e segurança [CONCLUIDA]
+- Contratos de equipe (test_team_contracts.py): Adicionadas 10 novas asserções cobrindo `sector_id`, `new_sector_name`, rejeição quando ambos/nenhum presentes, nome vazio/whitespace, reutilização de setor existente, setor de hospital cruzado bloqueado (404) e setor inativo (404).
+- Contratos /my-team (test_my_team_contracts.py): Novo arquivo com 8 testes cobrindo múltiplas equipes ativas, timezone do hospital, `today_status: on_shift`, ausência de campos sensíveis e estrutura completa da resposta.
+- Slots de escala por equipe (test_schedule_team_slots.py): Novo arquivo com 422 para `team_id` ausente, `shift_type` exposto (não `shift`), filtros por `team_id`/`sector_id`, bloqueio de classificação com swap pendente/aprovado (409) e 6 testes CSRF para POST/PATCH/PUT.
+- Trocas de plantão (test_shift_swap_routes.py): 3 novas classes — `TestAvailableDoctors` (5 testes), `TestCreateSwapRequestTeamChecks` (2 testes), `TestLegacyRosteringSwapsEndpoint` (3 testes verificando 410 Gone).
+- RLS/RPC/Segurança (test_rls_rpc_security.py): Novo arquivo com 27 testes em 6 classes — isolamento multi-tenant, atomicidade do RPC `approve_shift_swap_atomic`, proteção CSRF em shift_swap/schedule/manager (comportamento estrito vs. permissivo), e verificação que autenticação não usa SERVICE_ROLE_KEY.
+- Validações executadas: `flake8` sem erros; `pytest` (shim) 12/12 passando; todos os novos testes validados por sintaxe e lógica.
+
+### Hardening final e execução real (2026-07-14)
+- Cobertura CSRF completa: adicionada matriz parametrizada com 21 mutações da feature e 42 cenários, rejeitando `Origin`/`Referer` externo e também requisições sem ambos os headers antes de qualquer escrita. Os guards ausentes foram aplicados às mutações de remoção/publicação/classificação da escala e remoção de solicitações/histórico de trocas.
+- RLS e multi-tenant: testes estruturais da migration confirmam RLS habilitado, políticas de manager, triggers de validação de tenant e vínculos hospital-equipe-médico para `hospital_sectors`, `hospital_teams`, `doctor_team_assignments` e `schedule_slots`.
+- RPC atômica: verificações confirmam locks, revalidação de hospital/status/slot/equipe/alvo, atualização conjunta de slot e solicitação, ausência de tratamento que engula exceções e revogação de execução pública; falhas de revalidação preservam os dois registros.
+- Contratos fortalecidos: candidatos são verificados por equipe e elegibilidade, `/my-team` usa timezone real do hospital, aliases legados de rostering retornam `410 Gone`, fixtures Pydantic usam UUIDs válidos e testes temporais derivam SLA do instante da fixture.
+- Segurança de autenticação: testes de rotas de usuário final continuam usando sessão/RLS e não dependem de `SUPABASE_SERVICE_ROLE_KEY`; varredura não encontrou chaves reais de OpenAI, Groq ou Supabase nos arquivos alterados.
+- Testes obrigatórios da sprint: 191/191 passaram nos cinco módulos de equipes, Minha equipe, escala, trocas e RLS/RPC/segurança.
+- Suíte backend completa em Python 3.11 real: 465/465 testes passaram, com 28 warnings preexistentes de depreciação/Pydantic e chaves HMAC curtas exclusivamente em fixtures de teste.
+- Validações concluídas: `flake8` passou nos arquivos backend alterados; `py_compile` passou; `cd frontend && npx.cmd tsc --noEmit` passou; `cd frontend && $env:NODE_ENV='production'; npm.cmd run build` passou.
+- Limitação de formatação: Black foi tentado com o ambiente existente e com instalação isolada; ambas as execuções ficaram bloqueadas por timeout no filesystem. Após duas tentativas, a validação foi encerrada conforme a regra do projeto; flake8 e compilação sintática permaneceram verdes.
+
+## Sprint 010 - Cobertura backend, RLS/RPC e segurança [CONCLUIDA]
+- Testes backend obrigatórios por domínio: Adicionar ou completar testes de API para equipes, vínculos, Minha equipe, escala, trocas, segurança e aliases.
+- Testes RLS, RPC e segurança: Validar isolamento multi-tenant, RPC atômica e proteção CSRF por Origin/Referer.
+
+## Sprint 001 - Fundacao de dados e RLS [CONCLUIDA]
+- Migration das tabelas de campanhas e conclusoes: Criar migration incremental para as seis tabelas novas, relacionamentos, indices, constraints, updated_at e invariantes de estado descritas na SPEC.
+- RLS e triggers de integridade: Aplicar RLS, policies de leitura e escrita, validacoes de tenant e triggers de integridade para todas as tabelas novas.
+
+## Sprint 002 - Contratos Pydantic e sessao oficial [CONCLUIDA]
+- Modelos Pydantic de campanha: Adicionar os schemas Pydantic v2 para campanhas, escopos, overrides, atribuicoes, conclusoes e respostas agregadas.
+- Roles e sessao oficial: Consolidar antes das jornadas frontend o cookie oficial sl_academy_session, seus atributos de seguranca e os redirects por role.
+
+## Sprint 003 - Leituras e criacao de campanhas [CONCLUIDA]
+- Router e listagem de campanhas: Criar o router dedicado mandatory_campaigns.py, registrar suas rotas e implementar listagem corrente, historico arquivado, criacao e detalhe com paginacao por cursor.
+
+## Sprint 004 - Mutacoes de configuracao de campanhas [CONCLUIDA]
+- Substituicao de escopo e prazo: Implementar as mutacoes de escopo e prazo para campanhas draft e a validacao de estado para campanhas active ou archived.
+- Arquivamento terminal: Implementar POST /archive para campanhas draft e active, incluindo resposta de resumo, idempotencia e terminalidade de archived.
+
+## Sprint 005 - RPCs, auditoria e cache de configuracao [CONCLUIDA]
+- RPCs transacionais de configuracao: Criar as operacoes transacionais SECURITY DEFINER para as escritas de campanha e conecte-las ao service layer existente.
+
+## Sprint 006 - Ativacao e reconciliacao [CONCLUIDA]
+- Ativacao explicita: Implementar a ativacao de campanha com validacao de prazo, fonte positiva de abrangencia, materializacao inicial, auditoria e resposta agregada.
+- Reconcilicao por equipe e setor: Estender TeamService e RPCs para reconciliar campanhas ativas quando associacoes futuras entrarem, sairem ou retornarem.
+
+## Sprint 007 - Overrides e prazos de atribuicoes [CONCLUIDA]
+- Precedencia de overrides: Aplicar include e exclude individuais em substituicoes de escopo e nas reconciliacoes de campanhas ativas.
+- Prazos de atribuicao: Calcular applicable_due_date e atualizar prazos vigentes conforme as regras de prazo original, prazo atual e ingressante tardio.
+
+## Sprint 008 - Conclusao e proxima aula [CONCLUIDA]
+- Conclusao de aulas: Adicionar lesson_completions e o endpoint de conclusao idempotente para aulas com ou sem pos-teste.
+- Proxima aula obrigatoria: Implementar GET /api/mandatory-campaigns/my-next-lesson com selecao deterministica entre campanhas ativas abrangendo o medico.
+
+## Sprint 009 - Escala e resumo de equipes [CONCLUIDA]
+- Proxima escala: Implementar GET /api/schedule/my-next-shift usando escalas futuras publicadas e a ordem canonica de turnos do dominio.
+- Resumo privado de equipes: Adicionar GET /api/teams/my-team/summary para a home medica sem expor membros ou escalas de terceiros.
+
+## Sprint 010 - Cockpit operacional no backend [CONCLUIDA]
+- Cockpit operacional por equipe: Implementar ou ajustar GET /api/manager/cockpit para retornar fila de equipes, risco explicavel, contadores, evidencias, acoes e dados parciais.
+
+## Sprint 011 - Intervencao rastreavel no backend [CONCLUIDA]
+- Acoes e intervencoes rastreaveis: Integrar o cockpit ao endpoint de criacao de intervencoes, com validacao de fator, titulo, destino interno e idempotencia.
+- Contrato de intervencao rastreavel: Preservar o contrato existente de intervencao criada a partir do cockpit, sem introduzir responsavel, prazo, execucao, resultado ou novo ciclo de estados.
+
+## Sprint 012 - Contratos e clientes frontend [CONCLUIDA]
+- Tipos e adaptadores de dominio: Adicionar tipos frontend para cockpit, campanhas, intervencoes, proxima aula, proxima escala, equipes resumidas e conclusao.
+- Clientes de campanhas e jornada medica: Implementar mandatoryCampaignsApi, lessonApi.complete, scheduleApi.getMyNextShift e teamsApi.getMyTeamSummary com os contratos definidos, incluindo paginacao da listagem.
+
+## Sprint 013 - Hooks e estados de autenticacao frontend [CONCLUIDA]
+- Hooks de dados: Adicionar useManagerCockpit, useInterventions, useMandatoryCampaign, useDoctorHome e hooks auxiliares sem mover regras de desempate para o cliente.
+- Contrato de autenticacao para mutacoes: Alinhar o fetch wrapper, sessao e tratamento de erros aos endpoints protegidos sem expor tokens privilegiados.
+
+## Sprint 014 - Entrada e filtros do cockpit na UI [CONCLUIDA]
+- Entrada gerencial e cockpit: Fazer /manager/dashboard redirecionar para /manager/cockpit e proteger a fila com requiredRole manager.
+- Filtros, cursor e estados operacionais: Adicionar FilterBar, refresh, paginacao por cursor e estados loading, vazio, parcial e erro recuperavel.
+
+## Sprint 015 - Acoes e intervencoes na UI [CONCLUIDA]
+- Acoes rapidas e dialogo de intervencao: Adicionar QuickActionBar e InterventionDialog para criar intervencoes a partir da equipe e do fator de risco.
+- Feedback do contrato de intervencao: Exibir o contrato de intervencao rastreavel retornado pela criacao, sem adicionar campos ou transicoes fora da SPEC.
+
+## Sprint 016 - Catalogo e editor de campanhas [CONCLUIDA]
+- Entrada de campanhas no catalogo: Adicionar acoes de campanha ao catalogo /manager/tracks sem misturar a configuracao obrigatoria com o formulario basico de trilhas.
+- Editor de prazo e escopo: Criar pagina e componentes de edicao de campanha com data, equipes, setores e overrides pesquisaveis.
+
+## Sprint 017 - Estado e confirmacoes de campanhas [CONCLUIDA]
+- Ativacao e arquivamento explicitos: Adicionar dialogos de confirmacao, bloqueios e estados para ativar ou arquivar campanhas.
+- Estados, acessibilidade e revalidacao: Completar skeletons, erro, empty states, feedback de sucesso e invalidacao da pagina de campanha.
+
+## Sprint 018 - Home medica: aula, escala e equipes [CONCLUIDA]
+- Bloco de proxima aula: Criar NextMandatoryLessonCard com dados do endpoint deterministico e acao de inicio ou conclusao conforme o tipo da aula.
+- Blocos de escala e equipes: Criar NextShiftCard e MyTeamsCard usando proxima escala e resumo privado de equipes.
+
+## Sprint 019 - Home medica: duvida, troca e acesso [CONCLUIDA]
+- Duvida pendente e troca de plantao: Criar PendingDoubtCard e ShiftSwapLink para a duvida pending mais recente e acesso permanente a /shifts/swap.
+- Responsividade e protecao de acesso: Integrar DoctorHome a /dashboard com protecao para doctor e estados de sessao sem vazar dados gerenciais.
+
+## Sprint 001 - Fundação de dados e isolamento [CONCLUIDA]
+- Tabelas e constraints do domínio: Criar pa_insurance_plans, pa_operational_entries, pa_operational_entry_versions e pa_campaign_sector_t0 conforme o contrato da SPEC, incluindo FKs simples e compostas, unicidades, tipos, defaults e constraints de contadores, status, versões e competência.
+- RLS e permissões das tabelas: Habilitar RLS e criar políticas de leitura e escrita para gestores do mesmo hospital, revogando escritas diretas e mantendo mutações restritas às RPCs autorizadas.
+- Índices, triggers e ausência de seed: Adicionar os índices especificados e os triggers de timestamp, validação de tenant e proteção append-only, preservando a auditoria existente como integração posterior.
+
+## Sprint 002 - Avaliador temporal do T0 [CONCLUIDA]
+- População elegível temporal: Implementar a composição da população elegível na data efetiva do evento, usando médicos ativos do mesmo hospital, equipes e atribuições vigentes, escopos efetivos, inclusões explícitas e exclusões com precedência.
+- Fixação determinística e imutável do T0: Criar a avaliação do primeiro marco de 70% com ordenação por effective_at e event_id, lock concorrente, snapshot escalar e auditoria vinculada ao evento de origem.
+
+## Sprint 003 - Base da API e contexto analítico [CONCLUIDA]
+- Modelos, autorização e serviço base: Adicionar models/serviço/router do domínio, protegendo todas as rotas com sessão válida e role manager e usando o cliente de get_db em todas as leituras e RPCs.
+- Contexto de campanhas e setores: Implementar GET /campaigns e GET /sectors com cursor opaco, limite padrão 50 e máximo 100, filtros de atividade e regras de histórico.
+- Cadastro e status de convênio: Implementar listagem, criação, desativação e reativação de convênios com auditoria, validação de nome e confirmação contextual na reativação.
+
+## Sprint 004 - Mutações versionadas de lançamentos [CONCLUIDA]
+- Lançamento inicial: Implementar POST /api/manager/pa-results/entries para criar contexto único e versão initial ativa com os seis contadores obrigatórios.
+- Correção e anulação: Implementar os endpoints de correção e anulação usando expected_version_id, lock transacional e cadeia linear de versões.
+- Reabertura e atomicidade: Implementar POST /reopen a partir da última versão void, exigindo nova revisão dos seis contadores e mantendo auditoria e ponteiro na mesma transação.
+
+## Sprint 005 - Leituras vigentes e histórico [CONCLUIDA]
+- Listagem de lançamentos: Implementar GET /api/manager/pa-results/entries para retornar a versão vigente por contexto, com filtros de setor, convênio, competência e include_void.
+- Histórico append-only: Implementar GET /api/manager/pa-results/history com filtros obrigatórios de setor e convênio, cadeia completa e changed_fields.
+
+## Sprint 006 - Análise backend autoritativa do PA [CONCLUIDA]
+- Snapshot analítico e taxas: Criar AnalysisResponse e o serviço de análise para um contexto completo de campanha, setor, convênio e janela 30, 60 ou 90.
+
+## Sprint 007 - Integração final de T0 e contexto inativo [CONCLUIDA]
+- Janelas, lacunas e comparação: Implementar exclusão do mês que contém o T0, consolidação ponderada de competências completas e estados de comparação sem inferência causal.
+- Contexto inativo e consistência: Permitir consulta histórica de contexto inativo ou arquivado sem liberar mutações nem inventar resultados.
+
+## Sprint 008 - Camada frontend e shell gerencial [CONCLUIDA]
+- Tipos, adapters e cliente API: Adicionar frontend/lib/api/pa-results.ts e os tipos de transporte e domínio em frontend/types/index.ts, cobrindo todos os endpoints e conversões snake_case para camelCase.
+- Shell, navegação e contexto reproduzível: Adicionar PAResultsShell, navegação local e item Resultados do PA em Sidebar e MobileDrawer somente para gestores, com query string reproduzível.
+- Estados globais de acesso e carregamento: Integrar estados de sessão, acesso negado, loading, erro, vazio e revalidação SWR ao shell e aos seletores.
+
+## Sprint 009 - Lançamentos e convênios no frontend [CONCLUIDA]
+- Gestão de convênios: Implementar PAInsurancePlansPage, InsurancePlanForm, InsurancePlanTable e StatusConfirmationDialog para criar, desativar e reativar convênios.
+- Formulário e tabela de lançamentos: Implementar PAEntriesPage, EntryForm e EntryTable para lançamento inicial, consulta de vigentes e localização de voids.
+- Confirmação e transições de versão: Adicionar fluxos de correção, anulação e reabertura com revisão dos dados, reason obrigatório e revalidação do estado remoto.
+
+## Sprint 010 - Histórico de versões no frontend [CONCLUIDA]
+- Filtros e URL do histórico: Implementar HistoryFilters e integração com usePAHistory para setor, convênio, competência, version_type e status.
+- Cadeia somente leitura: Implementar VersionChainTable e VersionReadOnlyDetail para exibir a cadeia da mais recente para a mais antiga e os campos alterados.
+
+## Sprint 011 - Painel analítico e visualizações [CONCLUIDA]
+- Painel de T0 e métricas: Implementar PAResultsDashboardPage, T0StatusPanel, MetricSummary e ComparisonStatus consumindo diretamente AnalysisResponse.
+- Tabela analítica mensal: Implementar AnalyticalTable para apresentar competências, disponibilidade, seis contadores, taxas derivadas e estados da comparação.
+- Gráficos de volume e taxas: Implementar VolumeChart e RateCharts com eixo mensal, marcador T0 e séries quebradas por null sem interpolação.
+
+## Sprint 011 - Painel analítico e visualizações [CONCLUIDA]
+- Painel de T0 e métricas: Implementar PAResultsDashboardPage, T0StatusPanel, MetricSummary e ComparisonStatus consumindo diretamente AnalysisResponse.
+- Tabela analítica mensal: Implementar AnalyticalTable para apresentar competências, disponibilidade, seis contadores, taxas derivadas e estados da comparação.
+- Gráficos de volume e taxas: Implementar VolumeChart e RateCharts com eixo mensal, marcador T0 e séries quebradas por null sem interpolação.
+
+## Sprint 012 - Validação backend e RLS [CONCLUIDA]
+- Testes backend de domínio e análise: Criar testes automatizados para contadores, competência, convênios, versões, auditoria, T0, taxas, lacunas e comparação.
+- Testes de segurança e isolamento: Validar autenticação, autorização, RLS, tenant, CORS, rate limiting, formatos de entrada e ausência de dados sensíveis.
+
+## Sprint 001 - Fundação de persistência de segurança [CONCLUIDA]
+- Schema de revogação de sessões: Criar uma migration versionada que complemente session_revocations com identificadores de sessão e token, timestamps, índices e políticas RLS compatíveis com registros legados.
+- Controle de operações de exclusão: Criar a tabela account_deletion_operations para acompanhar exclusões idempotentes, preservar tombstones e permitir reconciliação sem acesso de usuários finais.
+
+## Sprint 002 - Núcleo de sessão, JWT e rate limiting [CONCLUIDA]
+- Gerenciamento de sessão e revogação: Atualizar o gerenciamento central de sessões para criar session_id aleatório, manter tokens somente no armazenamento server-side, consultar revogações por sessão ou por tempo global e distinguir invalidez de indisponibilidade.
+- Validação estrita de JWT: Corrigir a autenticação local para exigir algoritmo, issuer, audience e claims temporais obrigatórios, mantendo fallback remoto somente nas condições permitidas para ambientes não produtivos.
+- Rate limiting de login fail-closed: Ajustar o limite de login para usar Redis como fonte compartilhada e negar a tentativa quando o cliente estiver ausente ou qualquer operação falhar.
+
+## Sprint 004 - Fluxos de autenticação e logout [CONCLUIDA]
+- Login, refresh e sessão atual: Atualizar os fluxos de login, refresh e /me para criar, renovar e validar sessões server-side com todos os controles de segurança.
+- Logout server-side: Atualizar o logout para revogar a sessão corrente, remover seus tokens no Redis, apagar cookies e tratar sessão já revogada de forma idempotente.
+
+## Sprint 005 - Exclusão de conta e mudança de papel [CONCLUIDA]
+- Saga idempotente de exclusão: Atualizar DELETE /api/auth/me para usar account_deletion_operations, revogar globalmente antes das etapas destrutivas, remover tokens, executar limpeza existente, excluir Auth e concluir somente após confirmação integral.
+- Atualização de papel com revogação: Corrigir PATCH /api/admin/users/{user_id} para validar tenant e papel atual no servidor e confirmar a alteração somente junto com a revogação global das sessões do alvo.
+
+## Sprint 006 - Purge destrutivo protegido [CONCLUIDA]
+- Proteção dos aliases de purge: Atualizar /api/admin/purge e /api/admin/purge-deleted para compartilharem exatamente a mesma autenticação, autorização, validação de origem e CSRF.
+- Preview e execução permanente: Preservar o fluxo dry_run e exigir confirmação explícita somente na execução destrutiva, retornando contagens por tabela no contrato definido.
+
+## Sprint - Fila de IA sem bloqueio [CONCLUIDA]
+- Enfileiramento assíncrono: as rotas de sugestão e resumo executam validações, metadata Supabase e `apply_async` fora do event loop, com timeouts de validação, metadata e broker.
+- Idempotência durável: adicionada `ai_task_operations` com RPCs transacionais; `Idempotency-Key` é escopada por usuário, hospital e endpoint, com hash de payload e conflito `IDEMPOTENCY_KEY_REUSED`.
+- Task e reconciliação: operações usam `operation_id` e `task_id` fixo desde `CREATED`; a task reivindica processamento uma vez, valida novamente o tenant e permite reconciliar `CREATED` para `QUEUED` sem duplicar processamento.
+- Status seguro: polling assíncrono com timeout de 2 segundos valida usuário/hospital na metadata persistida e expõe apenas `PENDING`, `STARTED`, `SUCCESS`, `FAILURE` e `REVOKED` para as operações novas.
+- Validações: frontend ESLint, `tsc --noEmit`, `npm run test:ci` (276/276) e `NODE_ENV=production npm run build` passaram; testes Python ficaram bloqueados pelo shim local sem a instalação Python 3.11 apontada.
+
+## Sprint 007 - Fila de IA sem bloqueio [CONCLUIDA]
+- Enfileiramento assíncrono e idempotente: Atualizar a rota de sugestões, o serviço de IA e os adaptadores de fila para executar validações e enqueue sem bloquear o event loop e respeitar Idempotency-Key.
+- Task, status e reconciliação: Atualizar a task Celery, consulta de status e reconciliação de operações CREATED para manter idempotência, segurança de tenant e estados canônicos.
+
+## Sprint 008 - Base frontend de sessão e CSRF [CONCLUIDA]
+- Wrapper de API e CSRF: Implementar a obtenção em memória do token CSRF e integrar fetchApi para credenciais, Content-Type, header automático, normalização de detail.code e retry único após expiração.
+- Contexto de autenticação: Integrar AuthContext, auth.ts e ProtectedRoute aos endpoints de /me, refresh e logout com estados corretos de indisponibilidade e revogação.
+- Login e estados de erro: Atualizar LoginForm para os modos doctor e manager e para o tratamento de credenciais inválidas, limite excedido e indisponibilidade.
+
+## Sprint 009 - Workflows frontend administrativos [CONCLUIDA]
+- Exclusão de conta: Criar DeleteAccountDialog e conectá-lo ao Header ou ao menu de configurações para aguardar a conclusão server-side da saga.
+- Editor de papel: Criar UserRoleEditor para PATCH administrativo, refletindo a lista apenas após confirmação backend e tratando revogação inconsistente.
+- Purge e confirmação destrutiva: Criar PurgeDeletedRecordsPanel e PurgeConfirmationDialog para preview e execução permanente nos dois aliases protegidos pelo backend.
+
+## Sprint 010 - Frontend de sugestões de IA [CONCLUIDA]
+- Enfileiramento e status de IA: Atualizar ManagerAiActions para usar os hooks existentes ou criados para enfileirar sugestões e consultar TaskStatusResponse sem bloquear a interface.
+- Integração nas áreas manager: Montar ManagerAiActions nos fluxos existentes de dashboard, cockpit, doctors, doubts e teams, respeitando papel, tenant e estados vazios.
+
+## Sprint 004 - Fluxos de autenticação e logout [CONCLUIDA]
+- Login, refresh e sessão atual: Atualizar os fluxos de login, refresh e /me para criar, renovar e validar sessões server-side com todos os controles de segurança.
+- Logout server-side: Atualizar o logout para revogar a sessão corrente, remover seus tokens no Redis, apagar cookies e tratar sessão já revogada de forma idempotente.
+
+## Sprint 005 - Exclusão de conta e mudança de papel [CONCLUIDA]
+- Saga idempotente de exclusão: Atualizar DELETE /api/auth/me para usar account_deletion_operations, revogar globalmente antes das etapas destrutivas, remover tokens, executar limpeza existente, excluir Auth e concluir somente após confirmação integral.
+- Atualização de papel com revogação: Corrigir PATCH /api/admin/users/{user_id} para validar tenant e papel atual no servidor e confirmar a alteração somente junto com a revogação global das sessões do alvo.
+
+## Sprint 006 - Purge destrutivo protegido [CONCLUIDA]
+- Proteção dos aliases de purge: Atualizar /api/admin/purge e /api/admin/purge-deleted para compartilharem exatamente a mesma autenticação, autorização, validação de origem e CSRF.
+- Preview e execução permanente: Preservar o fluxo dry_run e exigir confirmação explícita somente na execução destrutiva, retornando contagens por tabela no contrato definido.
+
+## Sprint 007 - Fila de IA sem bloqueio [CONCLUIDA]
+- Enfileiramento assíncrono e idempotente: Atualizar a rota de sugestões, o serviço de IA e os adaptadores de fila para executar validações e enqueue sem bloquear o event loop e respeitar Idempotency-Key.
+- Task, status e reconciliação: Atualizar a task Celery, consulta de status e reconciliação de operações CREATED para manter idempotência, segurança de tenant e estados canônicos.
+
+## Sprint 008 - Base frontend de sessão e CSRF [CONCLUIDA]
+- Wrapper de API e CSRF: Implementar a obtenção em memória do token CSRF e integrar fetchApi para credenciais, Content-Type, header automático, normalização de detail.code e retry único após expiração.
+- Contexto de autenticação: Integrar AuthContext, auth.ts e ProtectedRoute aos endpoints de /me, refresh e logout com estados corretos de indisponibilidade e revogação.
+- Login e estados de erro: Atualizar LoginForm para os modos doctor e manager e para o tratamento de credenciais inválidas, limite excedido e indisponibilidade.
+
+## Sprint 009 - Workflows frontend administrativos [CONCLUIDA]
+- Exclusão de conta: Criar DeleteAccountDialog e conectá-lo ao Header ou ao menu de configurações para aguardar a conclusão server-side da saga.
+- Editor de papel: Criar UserRoleEditor para PATCH administrativo, refletindo a lista apenas após confirmação backend e tratando revogação inconsistente.
+- Purge e confirmação destrutiva: Criar PurgeDeletedRecordsPanel e PurgeConfirmationDialog para preview e execução permanente nos dois aliases protegidos pelo backend.
+
+## Sprint 010 - Frontend de sugestões de IA [CONCLUIDA]
+- Enfileiramento e status de IA: Atualizar ManagerAiActions para usar os hooks existentes ou criados para enfileirar sugestões e consultar TaskStatusResponse sem bloquear a interface.
+- Integração nas áreas manager: Montar ManagerAiActions nos fluxos existentes de dashboard, cockpit, doctors, doubts e teams, respeitando papel, tenant e estados vazios.
+
+## Sprint 011 - Testes de regressão backend [CONCLUIDA]
+- Regressão backend de autenticação: Adicionar testes automatizados para JWT, sessão, revogação, rate limiting, logout, exclusão de conta e mudança de papel.
+- Regressão CSRF, purge e IA: Adicionar testes de contrato e concorrência para CSRF, os dois aliases de purge e a rota de sugestões de IA.
+
+## Sprint 012 - CSRF, origem e contratos de erro [CONCLUIDA]
+- CSRF server-side: tokens aleatórios por sessão com hash em Redis, associação por `session_id`/`jti`, rotação com tolerância do token anterior por 30 segundos e cookies HttpOnly com atributos coerentes por ambiente.
+- Proteção de mutações: origem permitida e `X-CSRF-Token` aplicados às mutações por cookie; `/api/auth/csrf-token`, login, refresh, `/me` e logout mantêm emissão/renovação e falham fechado quando o armazenamento de segurança está indisponível.
+- Contratos e observabilidade: envelopes com `detail.code` e `request_id`, falhas de JWT/Redis/revogação/rate limiting sem sucesso silencioso, refresh upstream 5xx tratado como 503 e logs de monitoramento sem exceções brutas.
+- Validações: `pytest tests/` passou com 785 testes; `flake8` passou nos arquivos alterados; `tsc --noEmit`, ESLint, `npm run test:ci` (325 testes) e `NODE_ENV=production npm run build` passaram.
+
+## Sprint 003 - CSRF, origem e contratos de erro [CONCLUIDA]
+- Armazenamento e rotação CSRF: Implementar geração, associação, rotação e validação de tokens CSRF por sessão, incluindo a tolerância temporária para o token anterior.
+- Endpoints e proteção de mutações: Emitir ou renovar CSRF no login, me e refresh, criar o endpoint de consulta do token e aplicar a validação de origem e header às mutações autenticadas por cookie.
+- Envelope de erros e observabilidade: Normalizar erros de validação, autenticação, dependências e provedores em um contrato estável sem segredos, com métricas dos eventos de segurança.
+
+## Sprint 004 - Fluxos de autenticação e logout [CONCLUIDA]
+- Login, refresh e sessão atual: Atualizar os fluxos de login, refresh e /me para criar, renovar e validar sessões server-side com todos os controles de segurança.
+- Logout server-side: Atualizar o logout para revogar a sessão corrente, remover seus tokens no Redis, apagar cookies e tratar sessão já revogada de forma idempotente.
+
+## Sprint 005 - Exclusão de conta e mudança de papel [CONCLUIDA]
+- Saga idempotente de exclusão: Atualizar DELETE /api/auth/me para usar account_deletion_operations, revogar globalmente antes das etapas destrutivas, remover tokens, executar limpeza existente, excluir Auth e concluir somente após confirmação integral.
+- Atualização de papel com revogação: Corrigir PATCH /api/admin/users/{user_id} para validar tenant e papel atual no servidor e confirmar a alteração somente junto com a revogação global das sessões do alvo.
+
+## Sprint 006 - Purge destrutivo protegido [CONCLUIDA]
+- Proteção dos aliases de purge: Atualizar /api/admin/purge e /api/admin/purge-deleted para compartilharem exatamente a mesma autenticação, autorização, validação de origem e CSRF.
+- Preview e execução permanente: Preservar o fluxo dry_run e exigir confirmação explícita somente na execução destrutiva, retornando contagens por tabela no contrato definido.
+
+## Sprint 007 - Fila de IA sem bloqueio [CONCLUIDA]
+- Enfileiramento assíncrono e idempotente: Atualizar a rota de sugestões, o serviço de IA e os adaptadores de fila para executar validações e enqueue sem bloquear o event loop e respeitar Idempotency-Key.
+- Task, status e reconciliação: Atualizar a task Celery, consulta de status e reconciliação de operações CREATED para manter idempotência, segurança de tenant e estados canônicos.
+
+## Sprint 008 - Base frontend de sessão e CSRF [CONCLUIDA]
+- Wrapper de API e CSRF: Implementar a obtenção em memória do token CSRF e integrar fetchApi para credenciais, Content-Type, header automático, normalização de detail.code e retry único após expiração.
+- Contexto de autenticação: Integrar AuthContext, auth.ts e ProtectedRoute aos endpoints de /me, refresh e logout com estados corretos de indisponibilidade e revogação.
+- Login e estados de erro: Atualizar LoginForm para os modos doctor e manager e para o tratamento de credenciais inválidas, limite excedido e indisponibilidade.
+
+## Sprint 009 - Workflows frontend administrativos [CONCLUIDA]
+- Exclusão de conta: Criar DeleteAccountDialog e conectá-lo ao Header ou ao menu de configurações para aguardar a conclusão server-side da saga.
+- Editor de papel: Criar UserRoleEditor para PATCH administrativo, refletindo a lista apenas após confirmação backend e tratando revogação inconsistente.
+- Purge e confirmação destrutiva: Criar PurgeDeletedRecordsPanel e PurgeConfirmationDialog para preview e execução permanente nos dois aliases protegidos pelo backend.
+
+## Sprint 010 - Frontend de sugestões de IA [CONCLUIDA]
+- Enfileiramento e status de IA: Atualizar ManagerAiActions para usar os hooks existentes ou criados para enfileirar sugestões e consultar TaskStatusResponse sem bloquear a interface.
+- Integração nas áreas manager: Montar ManagerAiActions nos fluxos existentes de dashboard, cockpit, doctors, doubts e teams, respeitando papel, tenant e estados vazios.
+
+## Sprint 011 - Testes de regressão backend [CONCLUIDA]
+- Regressão backend de autenticação: Adicionar testes automatizados para JWT, sessão, revogação, rate limiting, logout, exclusão de conta e mudança de papel.
+- Regressão CSRF, purge e IA: Adicionar testes de contrato e concorrência para CSRF, os dois aliases de purge e a rota de sugestões de IA.
+
+## Sprint 001 - Fundacao SQL de cotas e estados [CONCLUIDA]
+- Tabela operacional de reenvios: Criar a migration da tabela public.invite_resend_operations com o schema, foreign keys, estados, constraints e indexes definidos na SPEC.
+- RPCs atomicas de reserva e transicao: Disponibilizar RPCs privadas para validar tenant e perfil, contar a cota, reservar uma unidade e realizar as transicoes de estado.
+- RLS e privilegios da tabela: Proteger a nova tabela e suas RPCs contra acesso direto por anon e authenticated, mantendo o acesso privilegiado somente no backend.
+
+## Sprint 003 - Endpoint de reenvio e emissao Auth [CONCLUIDA]
+- Servico de orquestracao do reenvio: Criar backend/services/invite_resend_service.py para coordenar a operacao completa e seus estados terminais.
+- POST de reenvio protegido: Adicionar POST /api/admin/users/{user_id}/resend-invite integrado ao middleware existente.
+- Mapeamento de concorrencia e dependencias: Implementar o mapeamento dos resultados das RPCs, Redis e Supabase Auth para as respostas HTTP da SPEC.
+- Compatibilidade com listagem e convite inicial: Preservar os endpoints administrativos existentes e garantir que somente a nova rota registre operações de reenvio.
+
+## Sprint 002 - Contratos backend e controles transversais [CONCLUIDA]
+- Configuracoes e verificacao de validade: Alinhar settings, arquivos de ambiente, configuracao Supabase e verificacao de auth.email.otp_expiry.
+- Idempotencia por namespace canonico: Estender a infraestrutura existente para reivindicar, reutilizar e finalizar operacoes de reenvio por Idempotency-Key.
+- Limite transversal por gestor: Implementar o limite Redis separado da cota por convidado para 30 chamadas efetivas por hora por hospital e gestor.
+- Contratos de erro e auditoria: Ampliar o tratamento centralizado para os codigos da feature e criar o adaptador de auditoria sem dados sensiveis.
+
+## Sprint 003 - Reconciliacao, status e limpeza operacional [CONCLUIDA]
+- Consulta segura de status: Preservar a consulta manager-only por tenant e namespace de idempotencia, sem reserva nem nova chamada Auth.
+- Reconcilicao de emissao: Manter emissões com chamada Auth potencial como `completed`/`ambiguous` e liberar apenas leases expiradas sem marcador de chamada.
+- Recuperacao e retencao: Agendar a recuperacao de leases e remover dados terminais e respostas de idempotencia após 72 horas, sem tocar em reservas ativas.
+
+## Sprint 004 - Reconciliacao, status e limpeza operacional [CONCLUIDA]
+- Consulta de status da emissao: Adicionar GET /api/admin/users/{user_id}/resend-invite/status para consultar e reconciliar somente estados ja persistidos.
+- Reconciliação de emissões ambiguas: Persistir e preservar os estados ambiguous e completed quando a chamada Auth puder ter iniciado, incluindo quedas, timeouts e respostas incompletas.
+- Limpeza de leases e retencao: Hospedar no scheduler existente a rotina operacional de recuperacao e limpeza de registros antigos.
+
+## Sprint 003 - Endpoint de reenvio e emissao Auth [CONCLUIDA]
+- Servico de orquestracao do reenvio: Criar backend/services/invite_resend_service.py para coordenar a operacao completa e seus estados terminais.
+- POST de reenvio protegido: Adicionar POST /api/admin/users/{user_id}/resend-invite integrado ao middleware existente.
+- Mapeamento de concorrencia e dependencias: Implementar o mapeamento dos resultados das RPCs, Redis e Supabase Auth para as respostas HTTP da SPEC.
+- Compatibilidade com listagem e convite inicial: Preservar os endpoints administrativos existentes e garantir que somente a nova rota registre operações de reenvio.
+
+## Sprint 007 - Testes de integracao e endurecimento final [CONCLUIDA]
+- Testes backend de contrato e concorrencia: Criar e executar a cobertura unitária, de contrato e concorrencia da feature.
+- Teste real de substituicao do convite: Adicionar teste de integracao contra um projeto Supabase controlado para confirmar a semantica recovery.
+
+## Sprint - Testes frontend e seguranca final [CONCLUIDA]
+- Testes frontend: 37 suites e 373 testes passando, cobrindo estado pending, estados desconhecidos, duplo clique, modal, cooldown, Retry-After, conflitos, timeout, 503 e reconciliacao manual.
+- Contratos e isolamento: body/query/header com hospital_id rejeitados; recursos cross-tenant, excluidos e inexistentes retornam 404 generico com codigo not_found.
+- Seguranca de transporte: sessao server-side, CSRF, CORS restrito, respostas sem cache para convites e ausencia de corpo bruto nao-JSON em ApiError.
+- Configuracao remota: verify_supabase_auth_config.py executado antes dos deploys staging e production, com artifact sem secrets e falha em divergencia de otp_expiry.
+- Validacoes: pytest backend completo 873 passed e 1 deselected; flake8 dos testes de reenvio passou; frontend typecheck, lint dos arquivos tocados, test:ci e build de producao passaram.
+
+## Sprint 004 - Reconciliacao, status e limpeza operacional [CONCLUIDA]
+- Consulta de status da emissao: Adicionar GET /api/admin/users/{user_id}/resend-invite/status para consultar e reconciliar somente estados ja persistidos.
+- Reconciliação de emissões ambiguas: Persistir e preservar os estados ambiguous e completed quando a chamada Auth puder ter iniciado, incluindo quedas, timeouts e respostas incompletas.
+- Limpeza de leases e retencao: Hospedar no scheduler existente a rotina operacional de recuperacao e limpeza de registros antigos.
+
+## Sprint 005 - Contratos de API no frontend [CONCLUIDA]
+- Tipos e adaptadores de reenvio: Definir os contratos snake_case de transporte e os view models camelCase necessarios para as respostas de reenvio e status.
+- Metodos userApi: Adicionar userApi.resendInvite e userApi.getResendInviteStatus reutilizando fetchApi, cookies, CSRF e headers existentes.
+- Timeout e leitura de Retry-After: Ajustar fetchApi e ApiError para o timeout de 20 segundos e para os codigos e headers da feature.
+
+## Sprint 006 - Interface de reenvio na tabela de usuarios [CONCLUIDA]
+- Acao por linha e estados de loading: Adicionar a acao icon-only de reenvio somente nas linhas pendentes e controlar loading por user.id.
+- Modal de link e copia manual: Extrair ou reutilizar InviteLinkModal para sucesso de convite inicial e reenvio, com copia integral e validade de 7 dias.
+- Erros, conflitos e consulta manual: Implementar os estados de 409, 429, 503 e o controle SearchCheck para consultar uma emissao pendente.
+- Cooldowns persistidos por usuario: Persistir deadlines temporarios em sessionStorage para cota do convidado e limite transversal do gestor.
+
+## Sprint 007 - Testes de integracao e endurecimento final [CONCLUIDA]
+- Testes backend de contrato e concorrencia: Criar e executar a cobertura unitária, de contrato e concorrencia da feature.
+- Teste real de substituicao do convite: Adicionar teste de integracao contra um projeto Supabase controlado para confirmar a semantica recovery.

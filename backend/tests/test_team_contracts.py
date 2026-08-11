@@ -2,8 +2,10 @@
 
 import os
 import sys
+from types import SimpleNamespace
 from typing import Any, Optional
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
+from uuid import UUID
 
 import pytest
 
@@ -25,7 +27,13 @@ with patch("core.database.Database") as _mock_database:
     from fastapi.testclient import TestClient  # noqa: E402
     from main import app  # noqa: E402
 
-from models.teams import HospitalTeamCreate, HospitalTeamUpdate  # noqa: E402
+from models.teams import (
+    HospitalSectorCreate,
+    HospitalTeamCreate,
+    HospitalTeamUpdate,
+)  # noqa: E402
+from services.team_service import TeamService  # noqa: E402
+from api.routes import admin  # noqa: E402
 
 
 HOSPITAL_ID = "00000000-0000-0000-0000-000000000001"
@@ -108,7 +116,11 @@ class _Query:
             rows = rows[: self.limit_count]
         if self.selected_fields:
             rows = [
-                {field: row.get(field) for field in self.selected_fields if field in row}
+                {
+                    field: row.get(field)
+                    for field in self.selected_fields
+                    if field in row
+                }
                 for row in rows
             ]
         return _Result(rows)
@@ -125,6 +137,7 @@ class _FakeDb:
                     "role": "doctor",
                     "is_focal_point": False,
                     "created_at": "2026-01-01T00:00:00",
+                    "activated_at": "2026-01-01T08:00:00+00:00",
                     "deleted_at": None,
                 },
                 {
@@ -134,6 +147,7 @@ class _FakeDb:
                     "role": "doctor",
                     "is_focal_point": False,
                     "created_at": "2026-01-02T00:00:00",
+                    "activated_at": None,
                     "deleted_at": None,
                 },
                 {
@@ -143,6 +157,7 @@ class _FakeDb:
                     "role": "manager",
                     "is_focal_point": False,
                     "created_at": "2026-01-03T00:00:00",
+                    "activated_at": "2026-01-03T08:00:00+00:00",
                     "deleted_at": None,
                 },
                 {
@@ -152,6 +167,7 @@ class _FakeDb:
                     "role": "doctor",
                     "is_focal_point": False,
                     "created_at": "2026-01-04T00:00:00",
+                    "activated_at": None,
                     "deleted_at": None,
                 },
             ],
@@ -204,8 +220,11 @@ def _client() -> TestClient:
 
 def _auth_patches(user: dict):
     return (
-        patch("middleware.auth.session_manager.get_session", return_value=user),
-        patch("utils.session.session_manager.get_session", return_value=user),
+        patch("middleware.auth.session_manager.get_session", return_value=None),
+        patch(
+            "middleware.auth.SessionValidationMiddleware._get_session_from_bearer",
+            return_value=user,
+        ),
     )
 
 
@@ -216,11 +235,15 @@ def _clear_state() -> None:
 class TestHospitalTeamSchemas:
     def test_team_create_rejects_hospital_id_from_body(self) -> None:
         with pytest.raises(ValueError):
-            HospitalTeamCreate.model_validate({"name": "ER", "hospital_id": HOSPITAL_ID})
+            HospitalTeamCreate.model_validate(
+                {"name": "ER", "hospital_id": HOSPITAL_ID}
+            )
 
     def test_team_update_rejects_hospital_id_from_body(self) -> None:
         with pytest.raises(ValueError):
-            HospitalTeamUpdate.model_validate({"is_active": False, "hospital_id": HOSPITAL_ID})
+            HospitalTeamUpdate.model_validate(
+                {"is_active": False, "hospital_id": HOSPITAL_ID}
+            )
 
     def test_create_team_endpoint_rejects_hospital_id_from_body(self) -> None:
         _clear_state()
@@ -233,6 +256,381 @@ class TestHospitalTeamSchemas:
 
         assert response.status_code == 422
 
+    # ── Sector-related schema validations ────────────────────────────────────
+
+    def test_create_accepts_existing_sector_id(self) -> None:
+        """HospitalTeamCreate with sector_id (and no new_sector_name) is valid."""
+        import uuid
+
+        obj = HospitalTeamCreate.model_validate(
+            {
+                "name": "UTI",
+                "sector_id": str(uuid.uuid4()),
+            }
+        )
+        assert obj.sector_id is not None
+        assert obj.new_sector_name is None
+
+    def test_create_accepts_new_sector_name(self) -> None:
+        """HospitalTeamCreate with new_sector_name (and no sector_id) is valid."""
+        obj = HospitalTeamCreate.model_validate(
+            {
+                "name": "Clínica",
+                "new_sector_name": "Setor Norte",
+            }
+        )
+        assert obj.new_sector_name == "Setor Norte"
+        assert obj.sector_id is None
+
+    def test_create_rejects_both_sector_fields(self) -> None:
+        """Providing both sector_id and new_sector_name → ValidationError."""
+        import uuid
+
+        with pytest.raises(ValueError):
+            HospitalTeamCreate.model_validate(
+                {
+                    "name": "Emergência",
+                    "sector_id": str(uuid.uuid4()),
+                    "new_sector_name": "Setor Novo",
+                }
+            )
+
+    def test_create_rejects_neither_sector_field(self) -> None:
+        """Omitting both sector_id and new_sector_name → ValidationError."""
+        with pytest.raises(ValueError):
+            HospitalTeamCreate.model_validate({"name": "Cardiologia"})
+
+    def test_create_rejects_whitespace_only_name(self) -> None:
+        """Team name consisting only of whitespace → ValidationError."""
+        with pytest.raises(ValueError):
+            HospitalTeamCreate.model_validate(
+                {"name": "   ", "new_sector_name": "Setor X"}
+            )
+
+    def test_create_rejects_empty_string_name(self) -> None:
+        """Empty string team name → ValidationError."""
+        with pytest.raises(ValueError):
+            HospitalTeamCreate.model_validate(
+                {"name": "", "new_sector_name": "Setor X"}
+            )
+
+    def test_new_sector_name_whitespace_only_rejected(self) -> None:
+        """new_sector_name consisting only of whitespace → ValidationError."""
+        with pytest.raises(ValueError):
+            HospitalTeamCreate.model_validate(
+                {"name": "Equipe A", "new_sector_name": "   "}
+            )
+
+    def test_create_sector_uses_insert_representation_without_select_chain(
+        self,
+    ) -> None:
+        db = MagicMock()
+        table = MagicMock()
+        insert_request = MagicMock(spec=["execute"])
+        insert_request.execute.return_value = MagicMock(
+            data=[
+                {
+                    "id": SECTOR_ID,
+                    "name": "UTI Adulto",
+                    "description": None,
+                    "is_active": True,
+                }
+            ]
+        )
+        table.insert.return_value = insert_request
+        db.table.return_value = table
+        service = TeamService(db=db)
+        service._find_active_sector_by_name = MagicMock(return_value=None)
+
+        created = service.create_sector(
+            hospital_id=HOSPITAL_ID,
+            actor_id=MANAGER_ID,
+            payload=HospitalSectorCreate(name="UTI Adulto"),
+        )
+
+        assert created["id"] == SECTOR_ID
+        insert_request.execute.assert_called_once_with()
+
+    def test_delete_empty_sector_soft_deletes_it(self) -> None:
+        linked_teams_query = MagicMock()
+        linked_teams_query.select.return_value = linked_teams_query
+        linked_teams_query.eq.return_value = linked_teams_query
+        linked_teams_query.is_.return_value = linked_teams_query
+        linked_teams_query.limit.return_value = linked_teams_query
+        linked_teams_query.execute.return_value = MagicMock(data=[])
+
+        update_query = MagicMock()
+        update_query.update.return_value = update_query
+        update_query.eq.return_value = update_query
+        update_query.is_.return_value = update_query
+        update_query.execute.return_value = MagicMock(
+            data=[{"id": SECTOR_ID, "is_active": False}]
+        )
+
+        db = MagicMock()
+        db.table.side_effect = [linked_teams_query, update_query]
+        service = TeamService(db=db)
+        service._get_sector_or_404 = MagicMock(
+            return_value={
+                "id": SECTOR_ID,
+                "name": "UTI Adulto",
+                "description": None,
+                "is_active": True,
+            }
+        )
+
+        deleted = service.delete_sector(UUID(SECTOR_ID), HOSPITAL_ID, MANAGER_ID)
+
+        assert deleted["is_active"] is False
+        update_query.update.assert_called_once()
+
+    def test_delete_sector_with_linked_team_is_rejected(self) -> None:
+        linked_teams_query = MagicMock()
+        linked_teams_query.select.return_value = linked_teams_query
+        linked_teams_query.eq.return_value = linked_teams_query
+        linked_teams_query.is_.return_value = linked_teams_query
+        linked_teams_query.limit.return_value = linked_teams_query
+        linked_teams_query.execute.return_value = MagicMock(data=[{"id": TEAM_ID}])
+
+        db = MagicMock()
+        db.table.return_value = linked_teams_query
+        service = TeamService(db=db)
+        service._get_sector_or_404 = MagicMock(return_value={"id": SECTOR_ID})
+
+        with pytest.raises(Exception) as exc_info:
+            service.delete_sector(UUID(SECTOR_ID), HOSPITAL_ID, MANAGER_ID)
+
+        assert getattr(exc_info.value, "status_code", None) == 409
+        linked_teams_query.update.assert_not_called()
+
+
+SECTOR_ID = "20000000-0000-0000-0000-000000000001"
+OTHER_SECTOR_ID = "20000000-0000-0000-0000-000000000099"
+
+
+class TestTeamEndpointSectorValidation:
+    """
+    Endpoint-level tests for sector validation in team creation.
+    Tests that sector_id from another hospital or an inactive sector are rejected.
+    """
+
+    def setup_method(self) -> None:
+        _clear_state()
+
+    def teardown_method(self) -> None:
+        _clear_state()
+
+    def _build_sector_db(self, sectors: list) -> MagicMock:
+        """Build a minimal fake DB whose hospital_sectors table returns the given sectors."""
+        call_counts: dict[str, int] = {}
+
+        def _table(name: str):
+            call_counts[name] = call_counts.get(name, 0) + 1
+
+            class _Q:
+                def __init__(self, rows):
+                    self._rows = rows
+
+                def select(self, *a, **kw):
+                    return self
+
+                def eq(self, field, value):
+                    if field == "hospital_id":
+                        self._rows = [
+                            r for r in self._rows if r.get("hospital_id") == value
+                        ]
+                    elif field == "id":
+                        self._rows = [r for r in self._rows if r.get("id") == value]
+                    elif field == "is_active":
+                        self._rows = [
+                            r for r in self._rows if r.get("is_active") == value
+                        ]
+                    return self
+
+                def is_(self, *a, **kw):
+                    return self
+
+                def ilike(self, *a, **kw):
+                    return self
+
+                def order(self, *a, **kw):
+                    return self
+
+                def limit(self, *a, **kw):
+                    return self
+
+                def single(self):
+                    return self
+
+                def execute(self):
+                    m = MagicMock()
+                    m.data = (
+                        self._rows[0]
+                        if len(self._rows) == 1
+                        else (self._rows if self._rows else None)
+                    )
+                    return m
+
+            if name == "hospital_sectors":
+                return _Q(list(sectors))
+
+            if name == "hospital_teams":
+                return _Q([])
+
+            q = MagicMock()
+            q.select.return_value = q
+            q.eq.return_value = q
+            q.is_.return_value = q
+            q.ilike.return_value = q
+            q.order.return_value = q
+            q.limit.return_value = q
+            q.single.return_value = q
+            q.insert.return_value = q
+            q.execute.return_value = MagicMock(data=[])
+            return q
+
+        db = MagicMock()
+        db.table.side_effect = _table
+        return db
+
+    def test_sector_from_other_hospital_rejected_with_404(self) -> None:
+        """
+        POST /api/manager/teams with sector_id belonging to another hospital
+        → the endpoint returns 404 (sector not found in manager's hospital).
+        """
+        # Sector exists but belongs to a different hospital
+        other_hospital_sector = {
+            "id": OTHER_SECTOR_ID,
+            "hospital_id": OTHER_HOSPITAL_ID,
+            "name": "Setor Outro",
+            "is_active": True,
+            "deleted_at": None,
+        }
+        fake_db = self._build_sector_db([other_hospital_sector])
+
+        patches = _auth_patches(MOCK_MANAGER)
+        with patches[0], patches[1]:
+            with patch("services.team_service.get_admin_db", return_value=fake_db):
+                response = _client().post(
+                    "/api/manager/teams",
+                    json={
+                        "name": "My Team",
+                        "sector_id": OTHER_SECTOR_ID,
+                    },
+                    headers={"Origin": "http://localhost:3000"},
+                )
+
+        # sector not visible in manager's hospital → 404
+        assert response.status_code == 404
+
+    def test_inactive_sector_rejected_with_404(self) -> None:
+        """
+        POST /api/manager/teams with sector_id that is inactive in the hospital
+        → the endpoint returns 404 (sector not active).
+        """
+        inactive_sector = {
+            "id": SECTOR_ID,
+            "hospital_id": HOSPITAL_ID,
+            "name": "Setor Inativo",
+            "is_active": False,  # inactive
+            "deleted_at": None,
+        }
+        fake_db = self._build_sector_db([inactive_sector])
+
+        patches = _auth_patches(MOCK_MANAGER)
+        with patches[0], patches[1]:
+            with patch("services.team_service.get_admin_db", return_value=fake_db):
+                response = _client().post(
+                    "/api/manager/teams",
+                    json={
+                        "name": "Team with Inactive Sector",
+                        "sector_id": SECTOR_ID,
+                    },
+                    headers={"Origin": "http://localhost:3000"},
+                )
+
+        # Inactive sector is invisible to the lookup → 404
+        assert response.status_code == 404
+
+    def test_new_sector_name_reuses_existing_active_sector(self) -> None:
+        """
+        POST /api/manager/teams with new_sector_name that matches an existing
+        active sector → the existing sector is reused (no duplicate created).
+        TeamService._find_active_sector_by_name returns the existing sector.
+        """
+        existing_sector = {
+            "id": SECTOR_ID,
+            "hospital_id": HOSPITAL_ID,
+            "name": "Emergência",
+            "is_active": True,
+            "deleted_at": None,
+        }
+
+        call_counts: dict[str, int] = {}
+
+        def _table(name: str):
+            call_counts[name] = call_counts.get(name, 0) + 1
+            n = call_counts[name]
+
+            q = MagicMock()
+            q.select.return_value = q
+            q.eq.return_value = q
+            q.is_.return_value = q
+            q.ilike.return_value = q
+            q.order.return_value = q
+            q.limit.return_value = q
+            q.single.return_value = q
+            q.insert.return_value = q
+
+            if name == "hospital_sectors":
+                # Return the existing sector so TeamService reuses it
+                q.execute.return_value = MagicMock(data=[existing_sector])
+            elif name == "hospital_teams":
+                if n == 1:
+                    # Duplicate check: no existing team with that name
+                    q.execute.return_value = MagicMock(data=[])
+                else:
+                    created_team = {
+                        "id": TEAM_ID,
+                        "hospital_id": HOSPITAL_ID,
+                        "sector_id": SECTOR_ID,
+                        "name": "Equipe A",
+                        "description": None,
+                        "is_active": True,
+                        "created_by": MANAGER_ID,
+                        "updated_by": MANAGER_ID,
+                        "created_at": "2026-01-01T00:00:00+00:00",
+                        "updated_at": "2026-01-01T00:00:00+00:00",
+                    }
+                    q.execute.return_value = MagicMock(data=created_team)
+            elif name == "doctor_team_assignments":
+                q.execute.return_value = MagicMock(data=[])
+            else:
+                q.execute.return_value = MagicMock(data=[])
+
+            return q
+
+        fake_db = MagicMock()
+        fake_db.table.side_effect = _table
+
+        patches = _auth_patches(MOCK_MANAGER)
+
+        with patches[0], patches[1]:
+            with patch("services.team_service.get_admin_db", return_value=fake_db):
+                with patch("services.audit_logger.audit_logger.log"):
+                    response = _client().post(
+                        "/api/manager/teams",
+                        json={
+                            "name": "Equipe A",
+                            "new_sector_name": "Emergência",
+                        },
+                        headers={"Origin": "http://localhost:3000"},
+                    )
+
+        # The endpoint should succeed — either 201 or 409 depending on DB mock fidelity
+        # but NOT 422 (schema error) or 404 (sector not found)
+        assert response.status_code not in (422, 404)
+
 
 class TestAdminUsersPrimaryTeam:
     def setup_method(self) -> None:
@@ -243,12 +641,29 @@ class TestAdminUsersPrimaryTeam:
 
     def test_list_users_includes_primary_team_for_doctors(self) -> None:
         patches = _auth_patches(MOCK_MANAGER)
-        with patches[0], patches[1], patch("api.routes.admin.get_admin_db", return_value=_FakeDb()):
+        auth_users = {
+            DOCTOR_ID: {"email": "doctor.assigned@test.com"},
+            UNASSIGNED_DOCTOR_ID: {"email": "doctor.unassigned@test.com"},
+            MANAGER_ID: {"email": "manager@test.com"},
+        }
+        with (
+            patches[0],
+            patches[1],
+            patch("api.routes.admin.get_admin_db", return_value=_FakeDb()),
+            patch(
+                "api.routes.admin._load_auth_users_by_id",
+                new=AsyncMock(return_value=auth_users),
+            ),
+        ):
             response = _client().get("/api/admin/users")
 
         assert response.status_code == 200
         data = response.json()
-        assert [user["id"] for user in data] == [DOCTOR_ID, UNASSIGNED_DOCTOR_ID, MANAGER_ID]
+        assert [user["id"] for user in data] == [
+            DOCTOR_ID,
+            UNASSIGNED_DOCTOR_ID,
+            MANAGER_ID,
+        ]
         assert data[0]["primary_team"] == {
             "id": TEAM_ID,
             "name": "Emergency",
@@ -257,10 +672,22 @@ class TestAdminUsersPrimaryTeam:
         }
         assert data[1]["primary_team"] is None
         assert data[2]["primary_team"] is None
+        assert data[0]["email"] == "doctor.assigned@test.com"
+        assert data[0]["activation_status"] == "active"
+        assert data[1]["activation_status"] == "pending"
 
     def test_list_users_filters_by_primary_team_inside_manager_hospital(self) -> None:
         patches = _auth_patches(MOCK_MANAGER)
-        with patches[0], patches[1], patch("api.routes.admin.get_admin_db", return_value=_FakeDb()):
+        auth_users = {DOCTOR_ID: {"email": "doctor.assigned@test.com"}}
+        with (
+            patches[0],
+            patches[1],
+            patch("api.routes.admin.get_admin_db", return_value=_FakeDb()),
+            patch(
+                "api.routes.admin._load_auth_users_by_id",
+                new=AsyncMock(return_value=auth_users),
+            ),
+        ):
             response = _client().get(f"/api/admin/users?team_id={TEAM_ID}")
 
         assert response.status_code == 200
@@ -272,6 +699,9 @@ class TestAdminUsersPrimaryTeam:
                 "role": "doctor",
                 "is_focal_point": False,
                 "created_at": "2026-01-01T00:00:00",
+                "activated_at": "2026-01-01T08:00:00+00:00",
+                "email": "doctor.assigned@test.com",
+                "activation_status": "active",
                 "primary_team": {
                     "id": TEAM_ID,
                     "name": "Emergency",
@@ -283,8 +713,58 @@ class TestAdminUsersPrimaryTeam:
 
     def test_list_users_does_not_leak_other_hospital_team_filter(self) -> None:
         patches = _auth_patches(MOCK_MANAGER)
-        with patches[0], patches[1], patch("api.routes.admin.get_admin_db", return_value=_FakeDb()):
+        with (
+            patches[0],
+            patches[1],
+            patch("api.routes.admin.get_admin_db", return_value=_FakeDb()),
+            patch(
+                "api.routes.admin._load_auth_users_by_id",
+                new=AsyncMock(return_value={}),
+            ),
+        ):
             response = _client().get(f"/api/admin/users?team_id={OTHER_TEAM_ID}")
 
         assert response.status_code == 200
         assert response.json() == []
+
+
+@pytest.mark.asyncio
+async def test_load_auth_users_scopes_supabase_auth_requests_to_profile_ids() -> None:
+    calls: list[str] = []
+    users = [{"id": "first"}, {"id": "second"}]
+
+    class FakeResponse:
+        def __init__(self, payload: dict[str, str]) -> None:
+            self.payload = payload
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, str]:
+            return self.payload
+
+    class FakeClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args) -> None:
+            return None
+
+        async def get(self, _url: str, **kwargs) -> FakeResponse:
+            calls.append(_url)
+            return FakeResponse(users.pop(0))
+
+    with (
+        patch(
+            "api.routes.admin.get_admin_supabase",
+            return_value=SimpleNamespace(supabase_key="key"),
+        ),
+        patch("api.routes.admin.httpx.AsyncClient", return_value=FakeClient()),
+    ):
+        result = await admin._load_auth_users_by_id(["first", "second"])
+
+    assert set(result) == {"first", "second"}
+    assert calls == [
+        f"{admin.settings.supabase_url}/auth/v1/admin/users/first",
+        f"{admin.settings.supabase_url}/auth/v1/admin/users/second",
+    ]

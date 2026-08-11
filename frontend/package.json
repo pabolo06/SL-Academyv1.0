@@ -1,6 +1,6 @@
 {
   "name": "sl-academy-frontend",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "SL Academy Platform - Frontend Application",
   "private": true,
   "scripts": {
@@ -8,7 +8,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "type-check": "tsc --noEmit",
+    "type-check": "tsc --noEmit -p tsconfig.typecheck.json",
     "test": "jest --watch",
     "test:ci": "jest --ci --coverage --maxWorkers=2",
     "test:e2e": "playwright test",

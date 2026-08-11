@@ -36,7 +36,9 @@ def _get_hospital_schedule_ids(db: Client, hospital_id: str) -> list[str]:
     across supabase-py versions.
     """
     try:
-        resp = db.table("schedules").select("id").eq("hospital_id", hospital_id).execute()
+        resp = (
+            db.table("schedules").select("id").eq("hospital_id", hospital_id).execute()
+        )
         return [row["id"] for row in (resp.data or [])]
     except Exception as e:
         logger.error(f"_get_hospital_schedule_ids error: {e}")
@@ -116,9 +118,13 @@ def validate_swap_constraints(
     # ── Fetch hospital schedule IDs (shared across rules) ─────────────────────
     try:
         schedule_ids = _get_hospital_schedule_ids(db, hospital_id)
-        logger.info(f"validate_swap_constraints: schedule_ids count={len(schedule_ids)}")
+        logger.info(
+            f"validate_swap_constraints: schedule_ids count={len(schedule_ids)}"
+        )
     except Exception:
-        logger.error("validate_swap_constraints: failed to fetch schedule_ids", exc_info=True)
+        logger.error(
+            "validate_swap_constraints: failed to fetch schedule_ids", exc_info=True
+        )
         warnings.append(
             SwapConstraintWarning(
                 code="VALIDATION_ERROR",
@@ -140,7 +146,9 @@ def validate_swap_constraints(
             .limit(1)
             .execute()
         )
-        logger.info(f"validate_swap_constraints: slot query rows={len(slot_resp.data or [])}")
+        logger.info(
+            f"validate_swap_constraints: slot query rows={len(slot_resp.data or [])}"
+        )
         if not slot_resp.data:
             logger.warning(f"validate_swap_constraints: SLOT_NOT_FOUND slot={slot_id}")
             warnings.append(
@@ -157,7 +165,9 @@ def validate_swap_constraints(
         slot_date = date.fromisoformat(raw_date)
         slot_shift = (slot.get("shift") or "").lower()
     except Exception:
-        logger.error("validate_swap_constraints: failed to fetch/parse slot", exc_info=True)
+        logger.error(
+            "validate_swap_constraints: failed to fetch/parse slot", exc_info=True
+        )
         warnings.append(
             SwapConstraintWarning(
                 code="SLOT_NOT_FOUND",
@@ -188,7 +198,9 @@ def validate_swap_constraints(
                 )
                 is_valid = False
     except Exception:
-        logger.warning("validate_swap_constraints: Rule 1 (conflict) check failed", exc_info=True)
+        logger.warning(
+            "validate_swap_constraints: Rule 1 (conflict) check failed", exc_info=True
+        )
         warnings.append(
             SwapConstraintWarning(
                 code="VALIDATION_ERROR",
@@ -212,7 +224,9 @@ def validate_swap_constraints(
             if w.code == "REST_VIOLATION" and w.severity == "error":
                 is_valid = False
     except Exception:
-        logger.warning("validate_swap_constraints: Rule 2 (rest) check failed", exc_info=True)
+        logger.warning(
+            "validate_swap_constraints: Rule 2 (rest) check failed", exc_info=True
+        )
         warnings.append(
             SwapConstraintWarning(
                 code="VALIDATION_ERROR",
@@ -227,7 +241,10 @@ def validate_swap_constraints(
         week_start = slot_date - timedelta(days=slot_date.weekday())
         week_end = week_start + timedelta(days=6)
         if schedule_ids:
-            for doctor_id, label in [(requester_id, "solicitante"), (target_id, "alvo")]:
+            for doctor_id, label in [
+                (requester_id, "solicitante"),
+                (target_id, "alvo"),
+            ]:
                 week_resp = (
                     db.table("schedule_slots")
                     .select("id")
@@ -250,7 +267,9 @@ def validate_swap_constraints(
                         )
                     )
     except Exception:
-        logger.warning("validate_swap_constraints: Rule 3 (workload) check failed", exc_info=True)
+        logger.warning(
+            "validate_swap_constraints: Rule 3 (workload) check failed", exc_info=True
+        )
         warnings.append(
             SwapConstraintWarning(
                 code="VALIDATION_ERROR",
@@ -274,7 +293,9 @@ def validate_swap_constraints(
         req_profile = profiles.get(requester_id)
         tgt_profile = profiles.get(target_id)
 
-        logger.info(f"validate_swap_constraints: profiles found={list(profiles.keys())}")
+        logger.info(
+            f"validate_swap_constraints: profiles found={list(profiles.keys())}"
+        )
 
         if req_profile is None or tgt_profile is None:
             missing = [
@@ -282,7 +303,9 @@ def validate_swap_constraints(
                 for uid, p in [(requester_id, req_profile), (target_id, tgt_profile)]
                 if p is None
             ]
-            logger.warning(f"validate_swap_constraints: profiles not found for {missing}")
+            logger.warning(
+                f"validate_swap_constraints: profiles not found for {missing}"
+            )
             warnings.append(
                 SwapConstraintWarning(
                     code="PROFILE_LOOKUP_FAILED",
@@ -292,7 +315,10 @@ def validate_swap_constraints(
             )
             is_valid = False
         else:
-            if req_profile.get("role") != "doctor" or tgt_profile.get("role") != "doctor":
+            if (
+                req_profile.get("role") != "doctor"
+                or tgt_profile.get("role") != "doctor"
+            ):
                 warnings.append(
                     SwapConstraintWarning(
                         code="ROLE_MISMATCH",
@@ -302,7 +328,9 @@ def validate_swap_constraints(
                 )
                 is_valid = False
     except Exception:
-        logger.warning("validate_swap_constraints: Rule 4 (roles) check failed", exc_info=True)
+        logger.warning(
+            "validate_swap_constraints: Rule 4 (roles) check failed", exc_info=True
+        )
         warnings.append(
             SwapConstraintWarning(
                 code="VALIDATION_ERROR",
@@ -424,7 +452,9 @@ def check_elite_status(
             .execute()
         )
         scores = [
-            row["score"] for row in (attempts_resp.data or []) if row.get("score") is not None
+            row["score"]
+            for row in (attempts_resp.data or [])
+            if row.get("score") is not None
         ]
         avg_score = sum(scores) / len(scores) if scores else 0.0
 

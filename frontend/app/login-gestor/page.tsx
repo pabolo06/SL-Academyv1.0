@@ -1,11 +1,10 @@
 'use client';
 
 import { useState, Suspense } from 'react';
-import { useRouter } from 'next/navigation';
-import { useAuthContext } from '@/lib/contexts/AuthContext';
+import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
-import { z } from 'zod';
 import { motion, AnimatePresence } from 'framer-motion';
+import { loginSchema, useAuthFlow } from '../login/useAuthFlow';
 import {
   ShieldCheck,
   ArrowRight,
@@ -18,30 +17,27 @@ import {
   Building2,
 } from 'lucide-react';
 
-const loginSchema = z.object({
-  email: z.string().email('Email inválido'),
-  password: z.string().min(8, 'Senha deve ter no mínimo 8 caracteres'),
-});
-
 function FieldError({ msg }: { msg?: string }) {
   if (!msg) return null;
   return <p className="mt-1.5 text-xs text-red-400 flex items-center gap-1">{msg}</p>;
 }
 
 function GestorLoginContent() {
-  const router = useRouter();
-  const { refresh } = useAuthContext();
-  const [isLoading, setIsLoading] = useState(false);
-  const [apiError, setApiError] = useState('');
+  const searchParams = useSearchParams();
   const [showPassword, setShowPassword] = useState(false);
-  const loginSuccessRef = { current: false };
 
   const [loginData, setLoginData] = useState({ email: '', password: '' });
   const [loginErrors, setLoginErrors] = useState<Record<string, string>>({});
+  const nextParam = searchParams.get('next');
+  const nextPath =
+    nextParam?.startsWith('/') && !nextParam.startsWith('//')
+      ? nextParam
+      : '/manager/dashboard';
+  const sessionExpired = searchParams.get('reason') === 'session_expired';
+  const { login, loading: isLoading, error: apiError, status } = useAuthFlow('manager', nextPath);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    setApiError('');
     setLoginErrors({});
 
     const result = loginSchema.safeParse(loginData);
@@ -52,44 +48,11 @@ function GestorLoginContent() {
       return;
     }
 
-    setIsLoading(true);
-    try {
-      const { API_URL } = await import('@/lib/config');
-      const res = await fetch(`${API_URL}/api/auth/login/gestor`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ email: loginData.email, password: loginData.password, accept_terms: true }),
-      });
-      const json = await res.json();
-      if (!res.ok) {
-        const msg: string = json?.detail ?? 'Erro ao autenticar.';
-        setApiError(
-          res.status === 403
-            ? 'Acesso negado. Este portal é exclusivo para gestores.'
-            : msg.toLowerCase().includes('invalid') || msg.toLowerCase().includes('incorrect')
-            ? 'Email ou senha incorretos'
-            : msg
-        );
-        return;
-      }
-      const secure = window.location.protocol === 'https:' ? '; secure' : '';
-      document.cookie = `sl_session_presence=1; path=/; max-age=14400; samesite=lax${secure}`;
-      // Refresh AuthContext so user state is populated before navigation.
-      // Without this, ProtectedRoute sees user=null (set during the login page
-      // load) and immediately redirects back.
-      await refresh();
-      loginSuccessRef.current = true;
-      router.push('/manager/dashboard');
-    } catch {
-      setApiError('Erro de conexão. Tente novamente.');
-    } finally {
-      if (!loginSuccessRef.current) setIsLoading(false);
-    }
+    await login(result.data);
   };
 
   return (
-    <div className="min-h-screen flex bg-[#041329] selection:bg-[#00dce5]/20">
+    <div className="min-h-screen flex bg-[#041329] selection:bg-[#00dce5]/20" data-login-status={status}>
       {/* ── Left Panel ────────────────────────────────────────────── */}
       <div className="hidden lg:flex lg:w-[45%] flex-col justify-between p-20 bg-[#050f1c] relative overflow-hidden border-r border-white/5">
         <div className="absolute top-0 right-0 w-[500px] h-[500px] bg-[#00dce5]/5 rounded-full blur-[140px] -z-0" />
@@ -158,9 +121,18 @@ function GestorLoginContent() {
               transition={{ duration: 0.2 }}
             >
               {apiError && (
-                <div className="mb-8 p-5 bg-[#C41E3A]/10 border-l-4 border-[#C41E3A] flex gap-4 items-center">
+                <div role="alert" aria-live="polite" className="mb-8 p-5 bg-[#C41E3A]/10 border-l-4 border-[#C41E3A] flex gap-4 items-center">
                   <Lock className="text-[#C41E3A]" size={16} />
                   <p className="text-xs font-bold text-[#D6E3FF]">{apiError}</p>
+                </div>
+              )}
+
+              {sessionExpired && !apiError && (
+                <div role="alert" className="mb-8 p-5 bg-[#E9C349]/10 border-l-4 border-[#E9C349] flex gap-4 items-center">
+                  <Lock className="text-[#E9C349]" size={16} />
+                  <p className="text-xs font-bold text-[#D6E3FF]">
+                    Sua sessão expirou. Entre novamente para continuar no dossiê da equipe.
+                  </p>
                 </div>
               )}
 

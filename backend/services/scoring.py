@@ -73,7 +73,9 @@ class ScoringService:
         )
 
     @staticmethod
-    def get_correct_answers(db: Client, lesson_id: UUID, question_type: str) -> Dict[UUID, int]:
+    def get_correct_answers(
+        db: Client, lesson_id: UUID, question_type: str
+    ) -> Dict[UUID, int]:
         """
         Get correct answers for lesson questions
 
@@ -97,7 +99,9 @@ class ScoringService:
         return {UUID(q["id"]): q["correct_option_index"] for q in response.data}
 
     @staticmethod
-    def calculate_improvement(pre_test_score: float, post_test_score: float) -> Tuple[float, float]:
+    def calculate_improvement(
+        pre_test_score: float, post_test_score: float
+    ) -> Tuple[float, float]:
         """
         Calculate improvement from pre-test to post-test
 

@@ -1,4 +1,4 @@
-﻿import {
+import {
   RecommendationRequest,
   RecommendationResponse,
   AssistantRequest,
@@ -24,20 +24,28 @@ export const aiApi = {
     }),
   sendMessage: (data: AssistantRequest) =>
     fetchApi<AiTaskAccepted>('/api/ai/assistant', { method: 'POST', body: JSON.stringify(data) }),
-  getTask: (taskId: string) =>
-    fetchApi<AiTaskStatus>(`/api/ai/task/${taskId}`),
-  suggestManagerIntervention: (data: ManagerAIInterventionSuggestionRequest) =>
+  getTask: (taskId: string, signal?: AbortSignal) =>
+    fetchApi<AiTaskStatus>(`/api/ai/task/${taskId}`, { signal }),
+  suggestManagerIntervention: (
+    data: ManagerAIInterventionSuggestionRequest,
+    idempotencyKey?: string,
+  ) =>
     fetchApi<ManagerAIQueuedResponse>('/api/ai/manager/intervention-suggestions', {
       method: 'POST',
       body: JSON.stringify(data),
+      headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
     }),
-  summarizeManagerPatterns: (data: ManagerAIPatternSummaryRequest) =>
+  summarizeManagerPatterns: (
+    data: ManagerAIPatternSummaryRequest,
+    idempotencyKey?: string,
+  ) =>
     fetchApi<ManagerAIQueuedResponse>('/api/ai/manager/pattern-summary', {
       method: 'POST',
       body: JSON.stringify(data),
+      headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
     }),
-  getManagerTask: <T = unknown>(taskId: string) =>
-    fetchApi<ManagerAITaskStatus<T>>(`/api/ai/task/${taskId}`),
+  getManagerTask: <T = unknown>(taskId: string, signal?: AbortSignal) =>
+    fetchApi<ManagerAITaskStatus<T>>(`/api/ai/task/${taskId}`, { signal }),
 };
 
 export const cdssApi = {

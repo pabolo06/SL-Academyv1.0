@@ -5,11 +5,11 @@ const DOCTOR_ONLY = ['/dashboard', '/tests', '/doubts', '/schedule']
 const MANAGER_ONLY = ['/manager', '/admin']
 const PROTECTED = [...DOCTOR_ONLY, ...MANAGER_ONLY]
 
-// Lightweight presence cookie set by client-side JS on the Vercel domain after
-// a successful login. The actual auth cookie (sl_academy_session) is httpOnly
-// and set by Railway — a different domain — so Next.js middleware can't read it.
-// Security is enforced by Railway on every API call; this cookie is UI-only.
-const SESSION_COOKIE = 'sl_session_presence'
+// The backend session is authoritative. In the split Vercel/Railway deployment
+// it is usually not visible to Next.js, so the presence cookie remains a UI-only
+// fallback; every protected API call is still validated by the backend.
+const SESSION_COOKIE = 'sl_academy_session'
+const SESSION_PRESENCE_COOKIE = 'sl_session_presence'
 
 export function middleware(request: NextRequest) {
   const pathname = request.nextUrl.pathname
@@ -20,6 +20,7 @@ export function middleware(request: NextRequest) {
   }
 
   const sessionCookie = request.cookies.get(SESSION_COOKIE)
+    ?? request.cookies.get(SESSION_PRESENCE_COOKIE)
 
   if (!sessionCookie) {
     const isManagerRoute = MANAGER_ONLY.some(p => pathname.startsWith(p))

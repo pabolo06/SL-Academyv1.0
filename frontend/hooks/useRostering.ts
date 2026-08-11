@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { API_URL } from '@/lib/config';
+import { fetchApi } from '@/lib/api/client';
 import { ShiftType } from '@/types';
 
 interface SwapRequestApi {
@@ -68,14 +69,10 @@ export function useRostering() {
   const createSwapRequest = async (slotId: string, targetDoctorId: string, reason?: string) => {
     setLoading(true); setError(null);
     try {
-      const res = await fetch(`${API_URL}/api/shift-swap/request`, {
+      const data = await fetchApi<{ id: string; status: string }>('/api/shift-swap/request', {
         method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ slot_id: slotId, target_id: targetDoctorId, reason }),
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json() as { id: string; status: string };
       return {
         swap_request_id: data.id,
         status: data.status,

@@ -1,269 +1,166 @@
 'use client';
 
-import { useState } from 'react';
 import Link from 'next/link';
-import { motion, AnimatePresence } from 'framer-motion';
-import { BrainCircuit, WifiOff, ShieldCheck, Activity, ArrowRight, PlayCircle, Stethoscope, Menu, X } from 'lucide-react';
+import { motion } from 'framer-motion';
+import {
+  ArrowRight,
+  BadgeCheck,
+  BookOpenCheck,
+  CalendarDays,
+  ClipboardCheck,
+  GraduationCap,
+  Building2,
+  ShieldCheck,
+  UsersRound,
+} from 'lucide-react';
+
+const capabilities = [
+  {
+    icon: BookOpenCheck,
+    title: 'Trilhas que chegam à rotina',
+    text: 'Organize treinamentos obrigatórios, aulas e avaliações por equipe, setor e função.',
+  },
+  {
+    icon: UsersRound,
+    title: 'Acompanhamento por equipe',
+    text: 'Transforme adesão, atrasos e dúvidas em uma visão prática para quem gerencia a operação.',
+  },
+  {
+    icon: CalendarDays,
+    title: 'Educação conectada à escala',
+    text: 'Visualize a agenda de trabalho junto das exigências educacionais de cada profissional.',
+  },
+];
+
+const managerItems = [
+  'Prioridades educacionais por equipe',
+  'Campanhas obrigatórias com prazo e acompanhamento',
+  'Intervenções registradas para corrigir riscos',
+];
+
+const doctorItems = [
+  'Próximas ações e trilhas atribuídas',
+  'Escala e trocas de plantão em um único fluxo',
+  'Dúvidas acompanhadas no contexto da aula',
+];
+
+function ProductPreview() {
+  return (
+    <div className="border border-slate-200 bg-white p-3 shadow-2xl shadow-slate-950/10 dark:border-white/10 dark:bg-[#10233d]">
+      <div className="flex items-center justify-between border-b border-slate-200 px-3 pb-3 dark:border-white/10">
+        <div className="flex items-center gap-2">
+          <span className="h-2.5 w-2.5 bg-emerald-500" />
+          <span className="text-xs font-black uppercase tracking-[0.16em] text-slate-600 dark:text-slate-300">Cockpit operacional</span>
+        </div>
+        <span className="text-xs font-bold text-slate-500 dark:text-slate-400">Hoje</span>
+      </div>
+      <div className="grid gap-3 p-3 sm:grid-cols-[1.15fr_.85fr]">
+        <section className="border border-slate-200 p-4 dark:border-white/10">
+          <p className="text-xs font-bold uppercase tracking-[0.16em] text-slate-500">Equipe em atenção</p>
+          <div className="mt-4 flex items-start justify-between gap-3">
+            <div>
+              <p className="text-lg font-black text-slate-950 dark:text-white">Pronto Atendimento</p>
+              <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">Trilha de segurança com prazo próximo</p>
+            </div>
+            <span className="border border-amber-300 bg-amber-50 px-2 py-1 text-xs font-black text-amber-900 dark:border-amber-300/40 dark:bg-amber-300/10 dark:text-amber-200">Atenção</span>
+          </div>
+          <div className="mt-5 h-2 bg-slate-100 dark:bg-white/10">
+            <div className="h-full w-[72%] bg-teal-600 dark:bg-teal-300" />
+          </div>
+          <div className="mt-2 flex justify-between text-xs font-semibold text-slate-500 dark:text-slate-400"><span>Conclusão da trilha</span><span>72%</span></div>
+        </section>
+        <section className="border border-slate-200 p-4 dark:border-white/10">
+          <p className="text-xs font-bold uppercase tracking-[0.16em] text-slate-500">Próxima ação</p>
+          <p className="mt-4 text-base font-black text-slate-950 dark:text-white">Revisar profissionais com prazo vencendo</p>
+          <p className="mt-2 text-sm leading-6 text-slate-600 dark:text-slate-300">Acompanhe quem ainda precisa concluir a trilha obrigatória.</p>
+          <div className="mt-5 inline-flex items-center gap-2 border border-slate-300 px-3 py-2 text-xs font-black text-slate-800 dark:border-white/20 dark:text-white">
+            Abrir equipe <ArrowRight size={14} />
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+}
 
 export default function Home() {
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-
   return (
-    <main className="min-h-[100dvh] bg-[#f7f9fb] dark:bg-[#041329] font-sans selection:bg-[#00dce5]/30 transition-colors duration-300">
-
-      {/* Navbar: Glassmorphism */}
-      <nav className="fixed top-0 w-full bg-white/70 dark:bg-[#0d1c32]/70 backdrop-blur-xl z-50 transition-all duration-300">
-        <div className="container max-w-7xl mx-auto px-8 h-24 flex justify-between items-center">
-          <div className="flex bg-[#041329] dark:bg-white text-white dark:text-[#041329] px-5 py-2.5 rounded-full items-center gap-3 shadow-[0_20px_40px_-15px_rgba(4,19,41,0.15)] dark:shadow-[0_0_20px_rgba(255,255,255,0.1)] transition-colors">
-            <Stethoscope size={18} className="text-[#00dce5] dark:text-[#041329]" />
-            <span className="font-black tracking-tight text-lg">SL Academy</span>
-          </div>
-
-          <div className="hidden md:flex gap-12 text-[#2d3133] dark:text-white font-medium items-center">
-            <Link href="#infra" className="hover:text-[#041329] dark:hover:text-[#00dce5] transition-colors relative group">
-              Infraestrutura
-              <span className="absolute -bottom-1 left-0 w-0 h-0.5 bg-[#E9C349] dark:bg-[#00dce5] transition-all group-hover:w-full"></span>
-            </Link>
-            <Link href="#compliance" className="hover:text-[#041329] dark:hover:text-[#00dce5] transition-colors relative group">
-              Compliance
-              <span className="absolute -bottom-1 left-0 w-0 h-0.5 bg-[#E9C349] dark:bg-[#00dce5] transition-all group-hover:w-full"></span>
-            </Link>
-            <Link href="/login" className="group flex items-center gap-3 bg-[#0d1c32] dark:bg-[#00dce5] text-white dark:text-[#041329] px-8 py-3.5 rounded-full font-bold transition-all shadow-[0_20px_40px_-15px_rgba(4,19,41,0.2)] dark:shadow-[0_0_20px_rgba(0,220,229,0.3)] hover:-translate-y-1">
-              Acesso Clínico <ArrowRight size={18} className="group-hover:translate-x-1 transition-transform" />
+    <main className="min-h-screen bg-[#f4f6f3] text-slate-950 selection:bg-emerald-200">
+      <nav className="border-b border-slate-200 bg-[#f4f6f3]/95">
+        <div className="mx-auto flex h-20 max-w-7xl items-center justify-between px-5 sm:px-8">
+          <Link href="/" className="flex items-center gap-3 font-black text-slate-950">
+            <span className="grid h-10 w-10 place-items-center bg-emerald-700 text-white"><Building2 size={21} /></span>
+            <span className="text-lg">SL Academy</span>
+          </Link>
+          <div className="flex items-center gap-3">
+            <Link href="/login" className="hidden px-3 py-2 text-sm font-bold text-slate-700 hover:text-emerald-800 sm:inline-flex">Acesso médico</Link>
+            <Link href="/login-gestor" className="inline-flex items-center gap-2 bg-slate-950 px-4 py-2.5 text-sm font-bold text-white hover:bg-slate-800">
+              Acesso gestor <ArrowRight size={16} />
             </Link>
           </div>
-
-          <button className="md:hidden text-[#041329] dark:text-white" onClick={() => setMobileMenuOpen(true)}>
-            <Menu size={28} />
-          </button>
         </div>
       </nav>
 
-      {/* Hero Section: Asymmetrical Editorial Layout */}
-      <section className="pt-52 pb-32 px-8 container max-w-7xl mx-auto relative">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-16 items-center">
-
-          {/* Left Column: Typography */}
-          <div className="lg:col-span-7 relative z-10">
-            <motion.div
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.8, ease: [0.16, 1, 0.3, 1] }}
-            >
-              <div className="flex items-center gap-3 mb-8">
-                <div className="w-2.5 h-2.5 rounded-full bg-[#00dce5] shadow-[0_0_12px_rgba(0,220,229,0.6)] animate-pulse"></div>
-                <span className="uppercase tracking-[0.2em] font-bold text-xs text-[#76849f] dark:text-[#b9c7e4]">Sistema Operacional Hospitalar</span>
-              </div>
-
-              <h1 className="text-6xl md:text-[5.5rem] font-black text-[#041329] dark:text-white leading-[1.05] tracking-tighter mb-10 transition-colors">
-                Educação Médica <br />
-                <span className="text-[#00dce5]">Corporativa.</span>
-              </h1>
-
-              <p className="text-xl md:text-2xl text-[#44474d] dark:text-slate-300 leading-relaxed max-w-[45ch] mb-8 transition-colors">
-                Plataforma completa para hospitais: trilhas de aprendizado, avaliações, indicadores e suporte inteligente com IA.
-              </p>
-
-              <div className="flex items-center gap-4 text-sm font-semibold text-[#76849f] dark:text-slate-400 mb-12">
-                <span className="flex items-center gap-1"><ShieldCheck size={16} className="text-[#00dce5]" /> Protocolo seguro de dados</span>
-                <span className="text-slate-300 dark:text-slate-600">•</span>
-                <span className="flex items-center gap-1"><Activity size={16} className="text-[#E9C349]" /> Compatível com RLS</span>
-              </div>
-
-              <div className="flex flex-col sm:flex-row gap-6">
-                <Link href="/login" className="group flex items-center justify-center gap-3 bg-[#0d1c32] dark:bg-white text-white dark:text-[#041329] px-10 py-5 rounded-[2rem] font-bold text-lg hover:-translate-y-1 transition-all shadow-[0_20px_40px_-15px_rgba(4,19,41,0.2)] dark:shadow-[0_0_30px_rgba(255,255,255,0.15)]">
-                  Acesso Médico
-                </Link>
-                <Link href="/login-gestor" className="group flex items-center justify-center gap-4 px-8 py-5 bg-[#00dce5]/10 dark:bg-white/5 text-[#041329] dark:text-[#00dce5] font-bold text-lg hover:bg-[#00dce5]/20 dark:hover:bg-white/10 rounded-[2rem] transition-colors">
-                  Acesso Gestor
-                </Link>
-              </div>
-            </motion.div>
+      <section className="border-b border-slate-200 bg-white">
+        <div className="mx-auto grid max-w-7xl gap-12 px-5 py-16 sm:px-8 lg:grid-cols-[.92fr_1.08fr] lg:items-center lg:py-24">
+          <div>
+            <p className="inline-flex items-center gap-2 text-xs font-black uppercase tracking-[0.18em] text-emerald-800"><BadgeCheck size={15} /> Educação hospitalar operacional</p>
+            <h1 className="mt-6 max-w-xl text-5xl font-black leading-[1.02] tracking-normal text-slate-950 sm:text-6xl">SL Academy</h1>
+            <p className="mt-5 max-w-xl text-2xl font-bold leading-tight text-emerald-800">Treinamento clínico que acompanha a rotina de cada equipe.</p>
+            <p className="mt-6 max-w-xl text-lg leading-8 text-slate-600">Uma plataforma para organizar trilhas, campanhas obrigatórias, escala, dúvidas e acompanhamento educacional sem separar aprendizado da operação hospitalar.</p>
+            <div className="mt-9 flex flex-col gap-3 sm:flex-row">
+              <Link href="/login-gestor" className="inline-flex items-center justify-center gap-2 bg-emerald-700 px-5 py-3.5 text-sm font-black text-white hover:bg-emerald-800">Entrar como gestor <ArrowRight size={16} /></Link>
+              <Link href="/login" className="inline-flex items-center justify-center gap-2 border border-slate-300 px-5 py-3.5 text-sm font-black text-slate-800 hover:bg-slate-50">Entrar como médico</Link>
+            </div>
           </div>
-
-          {/* Right Column: Abstract Art / Floating Glass */}
-          <div className="lg:col-span-5 relative hidden lg:block">
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              transition={{ duration: 1.2, delay: 0.2, ease: [0.16, 1, 0.3, 1] }}
-              className="relative w-full aspect-[4/5] bg-gradient-to-br from-[#0d1c32] to-[#1c2a41] dark:from-[#00dce5]/10 dark:to-transparent dark:border dark:border-[#00dce5]/20 rounded-[3rem] shadow-[0_30px_60px_-20px_rgba(4,19,41,0.2)] dark:shadow-[0_0_50px_rgba(0,220,229,0.05)] overflow-hidden"
-            >
-              {/* Inner glow simulation */}
-              <div className="absolute top-0 right-0 w-64 h-64 bg-[#00dce5]/20 rounded-full blur-[100px] pointer-events-none"></div>
-              <div className="absolute bottom-0 left-0 w-80 h-80 bg-[#E9C349]/10 rounded-full blur-[120px] pointer-events-none"></div>
-
-              {/* Floating UI Elements inside */}
-              <div className="absolute top-12 left-12 right-12 bg-white/10 dark:bg-white/5 backdrop-blur-md rounded-2xl p-6 border border-white/5">
-                <div className="flex justify-between items-center mb-4">
-                  <div className="w-1/2 h-2 bg-white/20 rounded-full"></div>
-                  <div className="w-2.5 h-2.5 bg-[#00dce5] rounded-full shadow-[0_0_10px_#00dce5]"></div>
-                </div>
-                <div className="w-full h-8 bg-white/10 rounded-lg mb-3"></div>
-                <div className="w-3/4 h-8 bg-white/10 rounded-lg"></div>
-              </div>
-
-              <div className="absolute bottom-12 right-12 bg-white dark:bg-[#0d1c32] rounded-2xl p-6 shadow-2xl dark:shadow-[0_20px_40px_rgba(0,0,0,0.5)] flex items-center gap-4 border border-transparent dark:border-white/10">
-                <div className="bg-[#E9C349]/20 p-3 rounded-full"><Activity className="text-[#E9C349]" size={20} /></div>
-                <div>
-                  <div className="text-sm font-bold text-[#041329] dark:text-white">Latência Crítica</div>
-                  <div className="text-xs text-slate-500 dark:text-slate-400">8ms Response</div>
-                </div>
-              </div>
-            </motion.div>
-          </div>
-
+          <motion.div initial={{ opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45 }}>
+            <ProductPreview />
+          </motion.div>
         </div>
       </section>
 
-      {/* Asymmetric Bento Grid Section: Protocolos de Elite */}
-      <section id="infra" className="py-32 px-8 container max-w-7xl mx-auto">
-        <div className="flex flex-col md:flex-row justify-between items-end mb-20 gap-8">
-          <div className="max-w-2xl">
-            <h2 className="text-5xl font-black text-[#041329] dark:text-white tracking-tighter mb-6 transition-colors">Protocolos de Elite.</h2>
-            <p className="text-xl text-[#76849f] dark:text-slate-400 leading-relaxed transition-colors">Módulos de infraestrutura desenhados com a filosofia de Zero-Trust e disponibilidade contínua.</p>
-          </div>
+      <section className="mx-auto max-w-7xl px-5 py-16 sm:px-8 lg:py-24">
+        <div className="max-w-2xl">
+          <p className="text-xs font-black uppercase tracking-[0.18em] text-emerald-800">O que a operação precisa</p>
+          <h2 className="mt-4 text-3xl font-black leading-tight text-slate-950 sm:text-4xl">Educação que pode ser acompanhada, priorizada e executada.</h2>
         </div>
-
-        {/* Bento Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-8 auto-rows-[minmax(320px,auto)]">
-
-          {/* Card 1: Span 2 cols */}
-          <motion.div
-            whileHover={{ y: -8 }}
-            className="md:col-span-2 bg-white dark:bg-[#0d1c32] rounded-[2.5rem] p-12 shadow-[0_20px_40px_-15px_rgba(4,19,41,0.04)] dark:shadow-none relative group overflow-hidden border border-transparent dark:border-white/5 hover:border-[#f2f4f6] dark:hover:border-[#00dce5]/30 transition-all duration-500"
-          >
-            <div className="absolute top-0 right-0 w-1 h-32 bg-gradient-to-b from-[#00dce5] to-transparent opacity-0 group-hover:opacity-100 transition-opacity"></div>
-            <div className="bg-[#f7f9fb] dark:bg-[#041329] w-16 h-16 rounded-2xl flex items-center justify-center mb-10 group-hover:scale-110 transition-transform duration-500">
-              <BrainCircuit size={28} className="text-[#041329] dark:text-white" />
-            </div>
-            <h3 className="text-3xl font-black text-[#041329] dark:text-white mb-4 transition-colors">Cognição Aumentada</h3>
-            <p className="text-lg text-[#44474d] dark:text-slate-400 max-w-md leading-relaxed transition-colors">
-              Redes neurais dedicadas ao mapeamento diagnóstico em tempo real, operando offline e reduzindo a latência de decisão clínica em 40%.
-            </p>
-          </motion.div>
-
-          {/* Card 2: Span 1 col */}
-          <motion.div
-            whileHover={{ y: -8 }}
-            className="bg-[#041329] dark:bg-[#041329] dark:border dark:border-[#00dce5]/20 rounded-[2.5rem] p-12 shadow-[0_20px_40px_-15px_rgba(4,19,41,0.2)] dark:shadow-[0_0_40px_rgba(0,220,229,0.05)] relative group"
-          >
-            <div className="bg-white/10 w-16 h-16 rounded-2xl flex items-center justify-center mb-10 group-hover:bg-[#E9C349]/20 transition-colors duration-500">
-              <ShieldCheck size={28} className="text-white group-hover:text-[#E9C349] transition-colors" />
-            </div>
-            <h3 className="text-3xl font-black text-white mb-4">Blindagem SecOps</h3>
-            <p className="text-lg text-[#b9c7e4] leading-relaxed">
-              Arquitetura de segurança nativa interagindo diretamente com os dispositivos IoT.
-            </p>
-          </motion.div>
-
-          {/* Card 3: Span 1 */}
-          <motion.div
-            whileHover={{ y: -8 }}
-            className="bg-white dark:bg-[#0d1c32] rounded-[2.5rem] p-12 shadow-[0_20px_40px_-15px_rgba(4,19,41,0.04)] dark:shadow-none relative group border border-transparent dark:border-white/5 hover:border-[#f2f4f6] dark:hover:border-[#00dce5]/30 transition-all duration-500 flex flex-col justify-between"
-          >
-            <div>
-              <div className="bg-[#f7f9fb] dark:bg-[#041329] w-16 h-16 rounded-2xl flex items-center justify-center mb-10 group-hover:scale-110 transition-transform duration-500">
-                <WifiOff size={28} className="text-[#041329] dark:text-white" />
-              </div>
-              <h3 className="text-2xl font-black text-[#041329] dark:text-white mb-4 transition-colors">Sobrevivência Offline</h3>
-              <p className="text-lg text-[#44474d] dark:text-slate-400 leading-relaxed transition-colors">
-                PWA Resiliente que sincroniza via WebSockets quando a matriz é restabelecida.
-              </p>
-            </div>
-          </motion.div>
-
-          {/* Card 4: Span 2 cols */}
-          <motion.div
-            whileHover={{ y: -8 }}
-            className="md:col-span-2 bg-gradient-to-br from-white to-[#f7f9fb] dark:from-[#0d1c32] dark:to-[#041329] rounded-[2.5rem] p-12 shadow-[0_20px_40px_-15px_rgba(4,19,41,0.04)] dark:shadow-none relative group flex flex-col lg:flex-row gap-12 items-center border border-transparent dark:border-white/5 hover:border-[#f2f4f6] dark:hover:border-[#00dce5]/30 transition-all duration-500"
-          >
-            <div className="flex-1">
-              <div className="flex gap-2 mb-6">
-                <span className="bg-[#E9C349] text-[#041329] text-xs font-bold uppercase tracking-widest px-3 py-1 rounded-full">Premium</span>
-              </div>
-              <h3 className="text-3xl font-black text-[#041329] dark:text-white mb-4 transition-colors">Auditoria de Telemetria</h3>
-              <p className="text-lg text-[#44474d] dark:text-slate-400 leading-relaxed mb-8 transition-colors">
-                Monitoramento contínuo de procedimentos com indexação automática e marcação de eventos críticos.
-              </p>
-              <button className="text-[#041329] dark:text-[#00dce5] font-bold flex items-center gap-2 group-hover:text-[#00dce5] dark:group-hover:text-white transition-colors">
-                Descobrir o Módulo <ArrowRight size={16} />
-              </button>
-            </div>
-
-            {/* Abstract visual representation */}
-            <div className="w-full lg:w-64 aspect-video bg-white dark:bg-[#041329] rounded-2xl border border-slate-100 dark:border-white/10 shadow-sm dark:shadow-none p-4 relative overflow-hidden flex-shrink-0 transition-colors">
-              <div className="absolute bottom-0 left-0 w-full h-1/2 bg-gradient-to-t from-white to-transparent dark:from-[#041329] dark:to-transparent z-10 transition-colors"></div>
-              <div className="w-full h-full flex items-end gap-2 relative z-0">
-                <motion.div animate={{ height: ["40%", "70%", "50%"] }} transition={{ duration: 2, repeat: Infinity }} className="w-1/4 bg-[#00dce5] rounded-t-sm"></motion.div>
-                <motion.div animate={{ height: ["60%", "30%", "80%"] }} transition={{ duration: 2.5, repeat: Infinity }} className="w-1/4 bg-[#041329] dark:bg-slate-700 rounded-t-sm"></motion.div>
-                <motion.div animate={{ height: ["80%", "40%", "90%"] }} transition={{ duration: 1.8, repeat: Infinity }} className="w-1/4 bg-[#E9C349] rounded-t-sm"></motion.div>
-                <motion.div animate={{ height: ["30%", "60%", "40%"] }} transition={{ duration: 2.2, repeat: Infinity }} className="w-1/4 bg-slate-300 dark:bg-white/20 rounded-t-sm"></motion.div>
-              </div>
-            </div>
-          </motion.div>
-
+        <div className="mt-10 grid gap-px border border-slate-200 bg-slate-200 md:grid-cols-3">
+          {capabilities.map(({ icon: Icon, title, text }) => (
+            <article key={title} className="bg-[#f4f6f3] p-6 sm:p-8">
+              <Icon size={24} className="text-emerald-700" />
+              <h3 className="mt-8 text-xl font-black text-slate-950">{title}</h3>
+              <p className="mt-3 text-sm leading-7 text-slate-600">{text}</p>
+            </article>
+          ))}
         </div>
       </section>
 
-      {/* Footer Area */}
-      <footer className="bg-[#041329] dark:bg-[#020814] pt-24 pb-12 px-8 rounded-t-[4rem] mt-20 transition-colors duration-300">
-        <div className="container max-w-7xl mx-auto flex flex-col md:flex-row justify-between items-start gap-16 border-b border-white/10 pb-16 mb-12">
-          <div className="max-w-md">
-            <div className="flex items-center gap-3 mb-8">
-              <Stethoscope size={24} className="text-[#00dce5]" />
-              <span className="font-black tracking-tight text-2xl text-white">SL Academy</span>
-            </div>
-            <p className="text-[#76849f] text-lg leading-relaxed">
-              Onde a tecnologia encontra a ética médica, nasce a excelência. Não educamos apenas cirurgiões; refinamos o futuro da saúde.
-            </p>
-          </div>
-          <div className="flex gap-16">
-            <div>
-              <h4 className="text-white font-bold mb-6 uppercase tracking-wider text-sm">Plataforma</h4>
-              <ul className="space-y-4 text-[#76849f]">
-                <li><Link href="#infra" className="hover:text-white transition-colors">Cognição API</Link></li>
-                <li><Link href="#infra" className="hover:text-white transition-colors">SecOps</Link></li>
-                <li><Link href="#infra" className="hover:text-white transition-colors">PWA Offline</Link></li>
-              </ul>
-            </div>
-            <div>
-              <h4 className="text-white font-bold mb-6 uppercase tracking-wider text-sm">Compliance</h4>
-              <ul className="space-y-4 text-[#76849f]">
-                <li><Link href="#" className="hover:text-white transition-colors">Privacidade</Link></li>
-                <li><Link href="#" className="hover:text-white transition-colors">Termos</Link></li>
-                <li><Link href="#" className="hover:text-white transition-colors">Segurança T4</Link></li>
-              </ul>
-            </div>
-          </div>
+      <section className="bg-slate-950 py-16 text-white lg:py-24">
+        <div className="mx-auto grid max-w-7xl gap-10 px-5 sm:px-8 lg:grid-cols-2">
+          <article className="border border-white/15 p-7 sm:p-9">
+            <div className="flex items-center gap-3 text-amber-300"><ClipboardCheck size={22} /><p className="text-xs font-black uppercase tracking-[0.18em]">Para gestores</p></div>
+            <h2 className="mt-6 text-3xl font-black">Decisão educacional com contexto operacional.</h2>
+            <ul className="mt-7 space-y-4 text-sm leading-6 text-slate-300">
+              {managerItems.map((item) => <li key={item} className="flex gap-3"><ShieldCheck size={16} className="mt-1 shrink-0 text-amber-300" />{item}</li>)}
+            </ul>
+            <Link href="/login-gestor" className="mt-9 inline-flex items-center gap-2 text-sm font-black text-amber-300 hover:text-amber-200">Acessar painel gerencial <ArrowRight size={16} /></Link>
+          </article>
+          <article className="border border-white/15 p-7 sm:p-9">
+            <div className="flex items-center gap-3 text-teal-300"><GraduationCap size={22} /><p className="text-xs font-black uppercase tracking-[0.18em]">Para médicos</p></div>
+            <h2 className="mt-6 text-3xl font-black">Uma jornada objetiva para a prática diária.</h2>
+            <ul className="mt-7 space-y-4 text-sm leading-6 text-slate-300">
+              {doctorItems.map((item) => <li key={item} className="flex gap-3"><ShieldCheck size={16} className="mt-1 shrink-0 text-teal-300" />{item}</li>)}
+            </ul>
+            <Link href="/login" className="mt-9 inline-flex items-center gap-2 text-sm font-black text-teal-300 hover:text-teal-200">Acessar área médica <ArrowRight size={16} /></Link>
+          </article>
         </div>
-        <div className="container max-w-7xl mx-auto flex flex-col md:flex-row justify-between items-center text-[#76849f] text-sm">
-          <p>© 2026 SL Academy. Educação Médica Contínua.</p>
-          <p className="mt-4 md:mt-0 font-medium">Desenvolvido com tolerância zero a falhas.</p>
+      </section>
+
+      <footer className="border-t border-slate-200 bg-[#f4f6f3]">
+        <div className="mx-auto flex max-w-7xl flex-col gap-4 px-5 py-10 text-sm text-slate-600 sm:px-8 md:flex-row md:items-center md:justify-between">
+          <div className="flex items-center gap-2 font-black text-slate-950"><Building2 size={18} className="text-emerald-700" /> SL Academy</div>
+          <p>Educação hospitalar conectada à operação.</p>
         </div>
       </footer>
-
-      {/* Mobile Drawer */}
-      <AnimatePresence>
-        {mobileMenuOpen && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 bg-[#041329]/95 backdrop-blur-md z-[100] flex flex-col items-center justify-center"
-          >
-            <button onClick={() => setMobileMenuOpen(false)} className="absolute top-8 right-8 text-white p-2">
-              <X size={32} />
-            </button>
-            <div className="flex flex-col gap-10 text-center text-3xl font-black text-white">
-              <Link onClick={() => setMobileMenuOpen(false)} href="#infra" className="hover:text-[#00dce5] transition-colors">Infraestrutura</Link>
-              <Link onClick={() => setMobileMenuOpen(false)} href="#compliance" className="hover:text-[#00dce5] transition-colors">Compliance</Link>
-              <div className="w-12 h-1 bg-white/20 mx-auto my-4 rounded-full"></div>
-              <Link onClick={() => setMobileMenuOpen(false)} href="/login" className="text-[#E9C349]">Acesso Clínico</Link>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
     </main>
   );
 }

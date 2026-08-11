@@ -16,7 +16,9 @@ def _is_valid_jwt_key(key: str) -> bool:
 
     if not key:
         return False
-    return bool(re.match(r"^[A-Za-z0-9-_=]+\.[A-Za-z0-9-_=]+\.?[A-Za-z0-9-_.+/=]*$", key))
+    return bool(
+        re.match(r"^[A-Za-z0-9-_=]+\.[A-Za-z0-9-_=]+\.?[A-Za-z0-9-_.+/=]*$", key)
+    )
 
 
 class Database:
@@ -66,7 +68,9 @@ def get_db(request: Request) -> Client:
             return client
 
     # 2. Authorization header
-    auth_header = request.headers.get("Authorization") or request.headers.get("authorization", "")
+    auth_header = request.headers.get("Authorization") or request.headers.get(
+        "authorization", ""
+    )
     if auth_header.startswith("Bearer "):
         token = auth_header[7:]
         if token:

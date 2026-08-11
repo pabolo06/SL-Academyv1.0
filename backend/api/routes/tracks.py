@@ -8,10 +8,11 @@ from typing import List
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from postgrest.types import ReturnMethod
 from supabase import Client
 
 from core.cache import cached, invalidate_cache
-from core.database import get_db
+from core.database import get_admin_db, get_db
 from middleware.auth import require_role
 from models.tracks import Track, TrackCreate, TrackUpdate, TrackWithLessons
 from utils.session import get_current_user
@@ -25,7 +26,9 @@ router = APIRouter()
 @router.get("", response_model=List[Track])
 @cached(ttl=600, prefix="tracks")  # 10 minutes cache
 async def get_tracks(
-    request: Request, current_user: dict = Depends(get_current_user), db: Client = Depends(get_db)
+    request: Request,
+    current_user: dict = Depends(get_current_user),
+    db: Client = Depends(get_db),
 ):
     """
     Get all tracks for current user's hospital
@@ -68,7 +71,9 @@ async def get_tracks(
 
 @router.get("/{track_id}", response_model=TrackWithLessons)
 async def get_track(
-    track_id: UUID, current_user: dict = Depends(get_current_user), db: Client = Depends(get_db)
+    track_id: UUID,
+    current_user: dict = Depends(get_current_user),
+    db: Client = Depends(get_db),
 ):
     """
     Get track by ID with lessons
@@ -86,11 +91,15 @@ async def get_track(
         )
 
         if not response.data:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Track not found")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Track not found"
+            )
 
         track_data = response.data
         if not track_data:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Track not found")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Track not found"
+            )
 
         # Extract lessons and remove from track_data to avoid duplicate kwarg in Pydantic model
         raw_lessons = track_data.pop("lessons", [])
@@ -135,13 +144,16 @@ async def create_track(
 
         if not response.data:
             raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to create track"
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to create track",
             )
 
         # Invalidate tracks cache for this hospital
         await invalidate_cache("tracks:get_tracks:*")
 
-        logger.info(f"Track created: {response.data[0]['id']} by {current_user['email']}")
+        logger.info(
+            f"Track created: {response.data[0]['id']} by {current_user['email']}"
+        )
 
         return Track(**response.data[0], lesson_count=0)
 
@@ -189,7 +201,9 @@ async def update_track(
         )
 
         if not response.data:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Track not found")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Track not found"
+            )
 
         # Invalidate tracks and lessons cache
         await invalidate_cache("tracks:get_tracks:*")
@@ -218,6 +232,7 @@ async def delete_track(
     track_id: UUID,
     current_user: dict = Depends(require_role("manager")),
     db: Client = Depends(get_db),
+    admin_db: Client = Depends(get_admin_db),
 ):
     """
     Soft delete track (manager only)
@@ -228,16 +243,30 @@ async def delete_track(
     try:
         from datetime import datetime
 
-        response = (
+        existing = (
             db.table("tracks")
-            .update({"deleted_at": datetime.utcnow().isoformat()})
+            .select("id")
             .eq("id", str(track_id))
+            .is_("deleted_at", "null")
+            .limit(1)
+            .execute()
+        )
+        if not existing.data:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Track not found"
+            )
+
+        (
+            admin_db.table("tracks")
+            .update(
+                {"deleted_at": datetime.utcnow().isoformat()},
+                returning=ReturnMethod.minimal,
+            )
+            .eq("id", str(track_id))
+            .eq("hospital_id", current_user["hospital_id"])
             .is_("deleted_at", "null")
             .execute()
         )
-
-        if not response.data:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Track not found")
 
         # Invalidate tracks and lessons cache
         await invalidate_cache("tracks:get_tracks:*")

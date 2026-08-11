@@ -121,14 +121,20 @@ class CDSSService:
         )
 
         if not lesson_resp.data:
-            return {"lesson_id": lesson_id, "status": "error", "message": "Lesson not found."}
+            return {
+                "lesson_id": lesson_id,
+                "status": "error",
+                "message": "Lesson not found.",
+            }
 
         lesson = lesson_resp.data
         content = f"{lesson['title']}\n\n{lesson.get('description') or ''}"
 
         try:
             embedding = await self._embed_text(content)
-            db.table("lessons").update({"embedding": embedding}).eq("id", lesson_id).execute()
+            db.table("lessons").update({"embedding": embedding}).eq(
+                "id", lesson_id
+            ).execute()
 
             logger.info(f"CDSS: embedded lesson {lesson_id} ({lesson['title']})")
             return {"lesson_id": lesson_id, "status": "embedded"}
@@ -155,7 +161,11 @@ class CDSSService:
         )
 
         if not lessons_resp.data:
-            return {"status": "ok", "embedded": 0, "message": "No lessons need embedding."}
+            return {
+                "status": "ok",
+                "embedded": 0,
+                "message": "No lessons need embedding.",
+            }
 
         # Filter by hospital
         lesson_ids = [
@@ -264,7 +274,9 @@ class CDSSService:
             ]
 
             # Confidence based on top similarity score
-            top_similarity = float(context_lessons[0]["similarity"]) if context_lessons else 0
+            top_similarity = (
+                float(context_lessons[0]["similarity"]) if context_lessons else 0
+            )
             confidence = (
                 "high"
                 if top_similarity >= 0.80
@@ -365,7 +377,9 @@ class CDSSService:
         client = self._get_groq_client()
 
         if not context_lessons:
-            context_block = "Nenhum protocolo interno relevante foi encontrado para esta consulta."
+            context_block = (
+                "Nenhum protocolo interno relevante foi encontrado para esta consulta."
+            )
         else:
             context_block = "\n\n".join(
                 f"[Fonte: {l['title']} — {l.get('track_title', '')}]\n"

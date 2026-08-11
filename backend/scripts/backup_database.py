@@ -12,7 +12,9 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 # Configure logging
-logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
+logging.basicConfig(
+    level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s"
+)
 logger = logging.getLogger(__name__)
 
 # Configuration
@@ -99,7 +101,10 @@ def compress_backup(backup_file: Path):
         logger.info(f"Compressing backup: {backup_file}")
 
         result = subprocess.run(
-            ["gzip", "-f", str(backup_file)], capture_output=True, text=True, timeout=300
+            ["gzip", "-f", str(backup_file)],
+            capture_output=True,
+            text=True,
+            timeout=300,
         )
 
         if result.returncode == 0:

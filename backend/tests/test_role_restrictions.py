@@ -42,8 +42,11 @@ def _client() -> TestClient:
 def _auth_patches(user: dict) -> tuple[Any, Any]:
     """Patch session managers used by middleware and request dependencies."""
     return (
-        patch("middleware.auth.session_manager.get_session", return_value=user),
-        patch("utils.session.session_manager.get_session", return_value=user),
+        patch("middleware.auth.session_manager.get_session", return_value=None),
+        patch(
+            "middleware.auth.SessionValidationMiddleware._get_session_from_bearer",
+            return_value=user,
+        ),
     )
 
 

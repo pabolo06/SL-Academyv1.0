@@ -9,13 +9,21 @@ if backend_dir not in sys.path:
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
 from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from core.config import settings
 from middleware.auth import SessionValidationMiddleware
+from middleware.error_handler import (
+    RequestContextMiddleware,
+    http_exception_handler,
+    unhandled_exception_handler,
+    validation_exception_handler,
+)
 
 # ── Sentry error tracking (opt-in via SENTRY_DSN env var) ────────────────────
 if settings.sentry_dsn:
@@ -91,8 +99,13 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["X-XSS-Protection"] = "1; mode=block"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-        response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
-        if settings.environment != "production" and request.url.path in {"/docs", "/redoc"}:
+        response.headers[
+            "Permissions-Policy"
+        ] = "camera=(), microphone=(), geolocation=()"
+        if settings.environment != "production" and request.url.path in {
+            "/docs",
+            "/redoc",
+        }:
             response.headers["Content-Security-Policy"] = (
                 "default-src 'self'; "
                 "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
@@ -101,9 +114,9 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
                 "frame-ancestors 'none'"
             )
         else:
-            response.headers["Content-Security-Policy"] = (
-                "default-src 'none'; frame-ancestors 'none'"
-            )
+            response.headers[
+                "Content-Security-Policy"
+            ] = "default-src 'none'; frame-ancestors 'none'"
         if settings.environment == "production":
             response.headers[
                 "Strict-Transport-Security"
@@ -134,7 +147,7 @@ class HTTPSRedirectMiddleware(BaseHTTPMiddleware):
 
 app = FastAPI(
     title="SL Academy Platform API",
-    version="1.0.0",
+    version="2.0.0",
     debug=_debug_mode,
     lifespan=lifespan,
     docs_url=None if settings.environment == "production" else "/docs",
@@ -142,16 +155,29 @@ app = FastAPI(
     openapi_url=None if settings.environment == "production" else "/openapi.json",
 )
 
+app.add_exception_handler(RequestValidationError, validation_exception_handler)
+app.add_exception_handler(Exception, unhandled_exception_handler)
+app.add_exception_handler(HTTPException, http_exception_handler)
+app.add_exception_handler(StarletteHTTPException, http_exception_handler)
+
 # Middleware stack (innermost first, outermost last)
 app.add_middleware(SessionValidationMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(HTTPSRedirectMiddleware)
+app.add_middleware(RequestContextMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins_list,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "Authorization", "Cookie", "Idempotency-Key"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=[
+        "Content-Type",
+        "Authorization",
+        "Cookie",
+        "Idempotency-Key",
+        "X-CSRF-Token",
+        "X-Request-ID",
+    ],
     max_age=3600,
 )
 
@@ -170,7 +196,7 @@ async def ping():
 # Root endpoint
 @app.get("/")
 async def root():
-    return JSONResponse({"message": "SL Academy Platform API", "version": "1.0.0"})
+    return JSONResponse({"message": "SL Academy Platform API", "version": "2.0.0"})
 
 
 # Import routers — fail-fast: missing module must never silently produce a broken app
@@ -183,13 +209,16 @@ from api.routes import (
     health,
     indicators,
     lessons,
+    mandatory_campaigns,
     manager,
     monitoring,
     occupational,
+    pa_results,
     questions,
     rostering,
     schedule,
     shift_swap,
+    teams,
     test_attempts,
     tracks,
     upload,
@@ -201,21 +230,43 @@ app.include_router(auth.router, prefix="/api/auth", tags=["Authentication"])
 app.include_router(tracks.router, prefix="/api/tracks", tags=["Tracks"])
 app.include_router(lessons.router, prefix="/api/lessons", tags=["Lessons"])
 app.include_router(questions.router, prefix="/api", tags=["Questions"])
-app.include_router(test_attempts.router, prefix="/api/test-attempts", tags=["Test Attempts"])
+app.include_router(
+    test_attempts.router, prefix="/api/test-attempts", tags=["Test Attempts"]
+)
 app.include_router(doubts.router, prefix="/api/doubts", tags=["Doubts"])
+app.include_router(teams.router, prefix="/api/teams", tags=["Teams"])
 app.include_router(indicators.router, prefix="/api/indicators", tags=["Indicators"])
 app.include_router(ai.router, tags=["AI"])
 app.include_router(upload.router, prefix="/api/upload", tags=["Upload"])
 app.include_router(admin.router, prefix="/api/admin", tags=["Admin"])
 app.include_router(manager.router, prefix="/api/manager", tags=["Manager"])
+app.include_router(
+    pa_results.router,
+    prefix="/api/manager/pa-results",
+    tags=["PA Results"],
+)
+app.include_router(
+    mandatory_campaigns.router,
+    prefix="/api/manager/mandatory-campaigns",
+    tags=["Mandatory Campaigns"],
+)
+app.include_router(
+    mandatory_campaigns.doctor_router,
+    prefix="/api/mandatory-campaigns",
+    tags=["Mandatory Campaigns"],
+)
 app.include_router(youtube.router, prefix="/api", tags=["YouTube"])
 app.include_router(schedule.router, tags=["Schedule"])
 app.include_router(monitoring.router)  # prefix="/api/monitoring" already set in router
 app.include_router(cdss.router)  # prefix="/api/cdss" already set in router
 app.include_router(rostering.router)  # prefix="/api/rostering" already set in router
 app.include_router(watcher.router)  # prefix="/api/watcher" already set in router
-app.include_router(occupational.router)  # prefix="/api/occupational" already set in router
-app.include_router(health.router, prefix="/api")  # /api/healthz/worker — aligns with frontend proxy /api/*
+app.include_router(
+    occupational.router
+)  # prefix="/api/occupational" already set in router
+app.include_router(
+    health.router, prefix="/api"
+)  # /api/healthz/worker — aligns with frontend proxy /api/*
 app.include_router(shift_swap.router)  # prefix="/api/shift-swap" already set in router
 
 logger.info("All routers imported and registered successfully")
@@ -224,5 +275,8 @@ if __name__ == "__main__":
     import uvicorn
 
     uvicorn.run(
-        "main:app", host=settings.api_host, port=settings.api_port, reload=settings.api_reload
+        "main:app",
+        host=settings.api_host,
+        port=settings.api_port,
+        reload=settings.api_reload,
     )

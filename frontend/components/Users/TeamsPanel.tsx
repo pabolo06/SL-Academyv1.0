@@ -2,11 +2,17 @@
 
 import { FormEvent, useState } from 'react';
 import { AlertCircle, Check, Loader2, Pencil, Plus, RotateCcw, X } from 'lucide-react';
-import type { HospitalTeamCreate, HospitalTeamListItem, HospitalTeamUpdate } from '@/types';
+import type {
+  HospitalSector,
+  HospitalTeamCreate,
+  HospitalTeamListItem,
+  HospitalTeamUpdate,
+} from '@/types';
 import { ApiError } from '@/lib/api';
 
 interface TeamsPanelProps {
   teams: HospitalTeamListItem[];
+  sectors: HospitalSector[];
   loading: boolean;
   error: string;
   onCreateTeam: (payload: HospitalTeamCreate) => Promise<HospitalTeamListItem>;
@@ -28,6 +34,7 @@ function teamErrorMessage(error: unknown): string {
 
 export function TeamsPanel({
   teams,
+  sectors,
   loading,
   error,
   onCreateTeam,
@@ -35,6 +42,8 @@ export function TeamsPanel({
   onChanged,
 }: TeamsPanelProps) {
   const [newName, setNewName] = useState('');
+  const [selectedSectorId, setSelectedSectorId] = useState('');
+  const [newSectorName, setNewSectorName] = useState('');
   const [editingTeamId, setEditingTeamId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -48,12 +57,20 @@ export function TeamsPanel({
       setFormError('Informe o nome da equipe.');
       return;
     }
+    const sectorId = selectedSectorId === 'new' ? null : selectedSectorId || null;
+    const sectorName = newSectorName.trim();
+    if (!sectorId && !sectorName) {
+      setFormError('Selecione um setor ou informe o nome de um novo setor.');
+      return;
+    }
 
     setSubmitting(true);
     setFormError('');
     try {
-      await onCreateTeam({ name });
+      await onCreateTeam(sectorId ? { name, sectorId } : { name, newSectorName: sectorName });
       setNewName('');
+      setSelectedSectorId('');
+      setNewSectorName('');
       onChanged();
     } catch (createError: unknown) {
       setFormError(teamErrorMessage(createError));
@@ -97,7 +114,7 @@ export function TeamsPanel({
     setUpdatingTeamId(team.id);
     setFormError('');
     try {
-      await onUpdateTeam(team.id, { is_active: !team.is_active });
+      await onUpdateTeam(team.id, { isActive: !team.isActive });
       onChanged();
     } catch (updateError: unknown) {
       setFormError(teamErrorMessage(updateError));
@@ -118,7 +135,7 @@ export function TeamsPanel({
           </p>
         </div>
 
-        <form onSubmit={handleCreate} className="flex w-full flex-col gap-2 sm:flex-row lg:max-w-md">
+        <form onSubmit={handleCreate} className="grid w-full gap-2 sm:grid-cols-2 lg:max-w-2xl">
           <label htmlFor="new-team-name" className="sr-only">
             Nome da nova equipe
           </label>
@@ -130,10 +147,43 @@ export function TeamsPanel({
             placeholder="Nome da equipe"
             className="min-w-0 flex-1 px-4 py-2.5 text-sm border border-gray-200 dark:border-[#1a3a4f] rounded-xl bg-[#f7f9fb] dark:bg-[#0a1622] text-[#041329] dark:text-white placeholder-[#76849f] focus:outline-none focus:ring-2 focus:ring-[#00dce5]"
           />
+          <label htmlFor="new-team-sector" className="sr-only">
+            Setor da nova equipe
+          </label>
+          <select
+            id="new-team-sector"
+            value={selectedSectorId}
+            onChange={event => setSelectedSectorId(event.target.value)}
+            className="min-w-0 px-4 py-2.5 text-sm border border-gray-200 dark:border-[#1a3a4f] rounded-xl bg-[#f7f9fb] dark:bg-[#0a1622] text-[#041329] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#00dce5]"
+          >
+            <option value="">Selecionar setor</option>
+            {sectors.map(sector => (
+              <option key={sector.id} value={sector.id}>
+                {sector.name}
+              </option>
+            ))}
+            <option value="new">Criar novo setor</option>
+          </select>
+          {selectedSectorId === 'new' && (
+            <>
+              <label htmlFor="new-sector-name" className="sr-only">
+                Nome do novo setor
+              </label>
+              <input
+                id="new-sector-name"
+                type="text"
+                value={newSectorName}
+                onChange={event => setNewSectorName(event.target.value)}
+                placeholder="Nome do novo setor"
+                className="min-w-0 px-4 py-2.5 text-sm border border-gray-200 dark:border-[#1a3a4f] rounded-xl bg-[#f7f9fb] dark:bg-[#0a1622] text-[#041329] dark:text-white placeholder-[#76849f] focus:outline-none focus:ring-2 focus:ring-[#00dce5]"
+              />
+              <span aria-hidden="true" />
+            </>
+          )}
           <button
             type="submit"
             disabled={submitting}
-            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-[#00dce5] text-[#041329] text-sm font-bold rounded-xl hover:bg-[#00c4cc] transition-colors disabled:opacity-60"
+            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-[#00dce5] text-[#041329] text-sm font-bold rounded-xl hover:bg-[#00c4cc] transition-colors disabled:opacity-60 sm:col-span-2"
           >
             {submitting ? <Loader2 size={16} className="animate-spin" /> : <Plus size={16} />}
             Criar equipe
@@ -192,17 +242,17 @@ export function TeamsPanel({
                     <div className="mt-2 flex flex-wrap items-center gap-2">
                       <span
                         className={`inline-flex rounded-full px-2.5 py-1 text-xs font-bold ${
-                          team.is_active
+                          team.isActive
                             ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'
                             : 'bg-gray-200 text-gray-700 dark:bg-[#1a3a4f] dark:text-[#b9c7e4]'
                         }`}
                       >
-                        {team.is_active ? 'Ativa' : 'Inativa'}
+                        {team.isActive ? 'Ativa' : 'Inativa'}
                       </span>
                       <span className="text-xs font-semibold text-[#76849f] dark:text-[#b9c7e4]">
-                        {team.active_doctors_count} médico
-                        {team.active_doctors_count !== 1 ? 's' : ''} ativo
-                        {team.active_doctors_count !== 1 ? 's' : ''}
+                        {team.activeDoctorsCount} médico
+                        {team.activeDoctorsCount !== 1 ? 's' : ''} ativo
+                        {team.activeDoctorsCount !== 1 ? 's' : ''}
                       </span>
                     </div>
                   </div>
@@ -242,7 +292,7 @@ export function TeamsPanel({
                           type="button"
                           onClick={() => toggleTeamStatus(team)}
                           disabled={isUpdating}
-                          aria-label={team.is_active ? 'Inativar equipe' : 'Reativar equipe'}
+                          aria-label={team.isActive ? 'Inativar equipe' : 'Reativar equipe'}
                           className="p-2 rounded-lg text-[#76849f] hover:bg-white dark:hover:bg-[#041329] hover:text-[#00dce5] disabled:opacity-60"
                         >
                           {isUpdating ? <Loader2 size={15} className="animate-spin" /> : <RotateCcw size={15} />}

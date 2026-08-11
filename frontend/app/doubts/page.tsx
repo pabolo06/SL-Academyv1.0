@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { DashboardLayout } from '@/components/DashboardLayout';
 import { DoubtCard } from '@/components/DoubtCard';
@@ -8,7 +8,7 @@ import { DoubtForm } from '@/components/DoubtForm';
 import { doubtApi, lessonApi } from '@/lib/api';
 import { Doubt, Lesson } from '@/types';
 import {
-  MessageSquare, Plus, X, Clock, CheckCircle2, Layers, AlertCircle, Loader2,
+  MessageSquare, Plus, X, Clock, CheckCircle2, Layers, AlertCircle,
 } from 'lucide-react';
 
 type StatusFilter = 'all' | 'pending' | 'answered';
@@ -37,7 +37,7 @@ export default function DoubtsPage() {
   const [error, setError] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
 
-  const fetchDoubts = async () => {
+  const fetchDoubts = useCallback(async () => {
     try {
       setIsLoading(true);
       setError(null);
@@ -46,19 +46,18 @@ export default function DoubtsPage() {
         selectedLesson || undefined,
       );
       setDoubts(data);
-    } catch (err: any) {
-      setError(err.message || 'Erro ao carregar dúvidas');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Erro ao carregar dúvidas');
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [selectedLesson, statusFilter]);
 
   useEffect(() => {
-    fetchDoubts();
     lessonApi.getAll().then(setLessons).catch(() => {});
   }, []);
 
-  useEffect(() => { fetchDoubts(); }, [statusFilter, selectedLesson]);
+  useEffect(() => { void fetchDoubts(); }, [fetchDoubts]);
 
   const total = doubts.length;
   const pending = doubts.filter(d => d.status === 'pending').length;
@@ -83,7 +82,7 @@ export default function DoubtsPage() {
           <div className="flex items-center gap-3 mb-3">
             <div className="w-1.5 h-6 bg-[#00dce5] rounded-full shadow-[0_0_10px_rgba(0,220,229,0.5)]" />
             <span className="text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-widest">
-              Área Clínica
+              Dúvidas
             </span>
           </div>
 

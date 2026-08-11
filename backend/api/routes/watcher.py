@@ -102,7 +102,11 @@ async def list_alerts(
     Manager-only.
     Optional filters: track_id, source, severity, unread_only.
     """
-    query = db.table("clinical_alerts").select("*").eq("hospital_id", current_user["hospital_id"])
+    query = (
+        db.table("clinical_alerts")
+        .select("*")
+        .eq("hospital_id", current_user["hospital_id"])
+    )
 
     if track_id:
         query = query.eq("track_id", str(track_id))
@@ -138,7 +142,9 @@ async def mark_alert_read(
     if alert_resp.data["hospital_id"] != current_user["hospital_id"]:
         raise HTTPException(status_code=403, detail="Access denied")
 
-    db.table("clinical_alerts").update({"is_read": True}).eq("id", str(alert_id)).execute()
+    db.table("clinical_alerts").update({"is_read": True}).eq(
+        "id", str(alert_id)
+    ).execute()
 
     return {"alert_id": str(alert_id), "is_read": True}
 

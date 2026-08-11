@@ -14,7 +14,9 @@ class LoginRequest(BaseModel):
 
     email: EmailStr = Field(..., description="User email address")
     password: str = Field(..., min_length=8, description="User password")
-    accept_terms: bool = Field(..., description="User consent to terms and privacy policy")
+    accept_terms: bool = Field(
+        ..., description="User consent to terms and privacy policy"
+    )
 
 
 class LoginResponse(BaseModel):
@@ -35,6 +37,10 @@ class SessionData(BaseModel):
     role: str
     created_at: datetime
     last_activity: datetime
+    expires_at: datetime
+    hospital_name: Optional[str] = None
+    display_name: Optional[str] = None
+    is_focal_point: Optional[bool] = None
 
 
 class LogoutResponse(BaseModel):

@@ -95,7 +95,9 @@ class ManagerAIService:
         payload: ManagerAIInterventionSuggestionRequest,
     ) -> dict:
         self.validate_intervention_request(hospital_id=hospital_id, payload=payload)
-        context = self._build_intervention_context(hospital_id=hospital_id, payload=payload)
+        context = self._build_intervention_context(
+            hospital_id=hospital_id, payload=payload
+        )
 
         if not self.is_enabled:
             return self._fallback_intervention(context).model_dump(mode="json")
@@ -130,12 +132,16 @@ class ManagerAIService:
                 title=str(parsed.get("title") or ""),
                 description=str(parsed.get("description") or ""),
                 team_id=UUID(context["team_id"]),
-                doctor_id=UUID(context["doctor_id"]) if context.get("doctor_id") else None,
+                doctor_id=UUID(context["doctor_id"])
+                if context.get("doctor_id")
+                else None,
                 due_date=parsed.get("due_date") or context["fallback_due_date"],
                 factors_used=self._safe_factors(parsed.get("factors_used"), context),
             )
             if self._contains_prohibited_terms(candidate.title, candidate.description):
-                raise ValueError("Generated suggestion included prohibited managerial AI content")
+                raise ValueError(
+                    "Generated suggestion included prohibited managerial AI content"
+                )
             return candidate.model_dump(mode="json")
         except Exception as exc:
             logger.warning(
@@ -183,7 +189,9 @@ class ManagerAIService:
             parsed = self._parse_json_object(response.choices[0].message.content)
             summary = str(parsed.get("summary") or "").strip()
             if self._contains_prohibited_terms(summary):
-                raise ValueError("Generated summary included prohibited managerial AI content")
+                raise ValueError(
+                    "Generated summary included prohibited managerial AI content"
+                )
             return ManagerAIPatternSummaryResult(
                 summary=summary or self._fallback_summary_text(context),
                 factors_used=self._safe_factors(parsed.get("factors_used"), context),
@@ -237,17 +245,23 @@ class ManagerAIService:
         team_id = self._resolve_team_id(hospital_id=hospital_id, payload=payload)
         team = self._get_team_or_404(team_id=team_id, hospital_id=hospital_id)
         doctor = (
-            self._get_doctor_or_404(doctor_id=str(payload.doctor_id), hospital_id=hospital_id)
+            self._get_doctor_or_404(
+                doctor_id=str(payload.doctor_id), hospital_id=hospital_id
+            )
             if payload.doctor_id
             else None
         )
         track = (
-            self._get_track_or_404(track_id=str(payload.track_id), hospital_id=hospital_id)
+            self._get_track_or_404(
+                track_id=str(payload.track_id), hospital_id=hospital_id
+            )
             if payload.track_id
             else None
         )
         doubt = (
-            self._get_doubt_or_404(doubt_id=str(payload.doubt_id), hospital_id=hospital_id)
+            self._get_doubt_or_404(
+                doubt_id=str(payload.doubt_id), hospital_id=hospital_id
+            )
             if payload.doubt_id
             else None
         )
@@ -293,7 +307,9 @@ class ManagerAIService:
         rows = query.order("created_at", desc=True).limit(200).execute().data or []
         if payload.team_id:
             doctor_ids = set(
-                self._doctor_ids_for_team(team_id=str(payload.team_id), hospital_id=hospital_id)
+                self._doctor_ids_for_team(
+                    team_id=str(payload.team_id), hospital_id=hospital_id
+                )
             )
             rows = [row for row in rows if row.get("profile_id") in doctor_ids]
 
@@ -315,8 +331,12 @@ class ManagerAIService:
                 "team_id": str(payload.team_id) if payload.team_id else None,
                 "track_id": str(payload.track_id) if payload.track_id else None,
                 "theme": payload.theme,
-                "period_start": payload.period_start.isoformat() if payload.period_start else None,
-                "period_end": payload.period_end.isoformat() if payload.period_end else None,
+                "period_start": payload.period_start.isoformat()
+                if payload.period_start
+                else None,
+                "period_end": payload.period_end.isoformat()
+                if payload.period_end
+                else None,
             },
             "total_doubts": len(rows),
             "top_themes": self._top_counts(theme_counts),
@@ -340,7 +360,9 @@ class ManagerAIService:
             if assigned_team_id:
                 return assigned_team_id
         if payload.doubt_id:
-            doubt = self._get_doubt_or_404(doubt_id=str(payload.doubt_id), hospital_id=hospital_id)
+            doubt = self._get_doubt_or_404(
+                doubt_id=str(payload.doubt_id), hospital_id=hospital_id
+            )
             if doubt.get("profile_id"):
                 assigned_team_id = self._active_team_for_doctor(
                     doctor_id=doubt["profile_id"],
@@ -352,9 +374,13 @@ class ManagerAIService:
         first_team = self._first_active_team(hospital_id)
         if first_team:
             return first_team["id"]
-        raise HTTPException(status_code=422, detail="No hospital team available for suggestion")
+        raise HTTPException(
+            status_code=422, detail="No hospital team available for suggestion"
+        )
 
-    def _fallback_intervention(self, context: dict) -> ManagerAIInterventionSuggestionResult:
+    def _fallback_intervention(
+        self, context: dict
+    ) -> ManagerAIInterventionSuggestionResult:
         factors = context.get("factors") or ["Sinais educacionais agregados"]
         title = f"Plano de reforco educacional - {context.get('team_name') or 'Equipe'}"
         description = (
@@ -374,7 +400,9 @@ class ManagerAIService:
     def _fallback_summary(self, context: dict) -> ManagerAIPatternSummaryResult:
         return ManagerAIPatternSummaryResult(
             summary=self._fallback_summary_text(context),
-            factors_used=(context.get("factors") or ["Duvidas e indicadores agregados"])[:8],
+            factors_used=(
+                context.get("factors") or ["Duvidas e indicadores agregados"]
+            )[:8],
         )
 
     def _fallback_summary_text(self, context: dict) -> str:
@@ -404,7 +432,9 @@ class ManagerAIService:
     def _contains_prohibited_terms(self, *parts: str) -> bool:
         text = " ".join(part or "" for part in parts).casefold()
         normalized = unicodedata.normalize("NFKD", text)
-        normalized = "".join(char for char in normalized if not unicodedata.combining(char))
+        normalized = "".join(
+            char for char in normalized if not unicodedata.combining(char)
+        )
         return any(term.casefold() in normalized for term in PROHIBITED_OUTPUT_TERMS)
 
     def _parse_json_object(self, raw: str) -> dict:
@@ -420,7 +450,9 @@ class ManagerAIService:
     def _top_counts(self, counts: dict[str, int]) -> list[dict]:
         return [
             {"label": label, "count": count}
-            for label, count in sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:5]
+            for label, count in sorted(
+                counts.items(), key=lambda item: (-item[1], item[0])
+            )[:5]
         ]
 
     def _get_team_or_404(self, team_id: str, hospital_id: str) -> dict:
@@ -475,7 +507,9 @@ class ManagerAIService:
     def _get_doubt_or_404(self, doubt_id: str, hospital_id: str) -> dict:
         rows = (
             self.db.table("doubts")
-            .select("id, profile_id, theme, criticality, lessons!inner(tracks!inner(hospital_id))")
+            .select(
+                "id, profile_id, theme, criticality, lessons!inner(tracks!inner(hospital_id))"
+            )
             .eq("id", doubt_id)
             .eq("lessons.tracks.hospital_id", hospital_id)
             .is_("deleted_at", "null")
@@ -488,7 +522,9 @@ class ManagerAIService:
             raise HTTPException(status_code=404, detail="Doubt not found")
         return rows[0]
 
-    def _active_team_for_doctor(self, doctor_id: str, hospital_id: str) -> Optional[str]:
+    def _active_team_for_doctor(
+        self, doctor_id: str, hospital_id: str
+    ) -> Optional[str]:
         rows = (
             self.db.table("doctor_team_assignments")
             .select("team_id")

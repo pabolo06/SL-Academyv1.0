@@ -55,10 +55,12 @@ def test_get_db_uses_bearer_token_with_anon_client():
 
 def test_get_db_uses_session_access_token_with_anon_client():
     request = _request()
-    request.state.session = {"access_token": "session-jwt"}
+    request.state.session = {"session_id": "session-1", "has_access_token": True}
     client = MagicMock()
 
-    with patch.object(Database, "get_anon_client", return_value=client):
+    with patch.object(Database, "get_anon_client", return_value=client), patch(
+        "core.database.get_session_access_token", return_value="session-jwt"
+    ):
         result = get_db(request)
 
     assert result is client
@@ -68,7 +70,9 @@ def test_get_db_uses_session_access_token_with_anon_client():
 def test_get_admin_db_returns_explicit_service_role_client():
     service_client = MagicMock()
 
-    with patch.object(Database, "get_client", return_value=service_client) as get_client:
+    with patch.object(
+        Database, "get_client", return_value=service_client
+    ) as get_client:
         result = get_admin_db()
 
     assert result is service_client

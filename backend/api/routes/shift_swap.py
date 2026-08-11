@@ -9,21 +9,22 @@ from datetime import date, datetime, timezone
 from typing import List, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from supabase import Client
 
 from core.database import get_db
 from models.shift_swap import (
+    ShiftSwapApprove,
     ShiftSwapReject,
     ShiftSwapRequestCreate,
     ShiftSwapRequestResponse,
     ShiftSwapStatus,
+    SwapCandidate,
 )
 from services.audit_logger import audit_logger
 from services.idempotency_service import idempotency_service
 from services.shift_swap_service import (
     check_elite_status,
-    get_available_doctors,
     validate_swap_constraints,
 )
 from utils.rate_limiter import (
@@ -33,19 +34,144 @@ from utils.rate_limiter import (
     check_swap_request_rate_limit,
 )
 from utils.session import get_current_user
+from utils.csrf import validate_mutation_source as _validate_shared_mutation_source
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/shift-swap", tags=["shift-swap"])
+
+_PUBLIC_STATUS = {
+    ShiftSwapStatus.PENDING_PEER.value: "pending",
+    ShiftSwapStatus.PENDING_MANAGER.value: "pending",
+    ShiftSwapStatus.APPROVED_MANUAL.value: "approved",
+    ShiftSwapStatus.APPROVED_AUTO.value: "approved",
+    ShiftSwapStatus.REJECTED.value: "rejected",
+    ShiftSwapStatus.CANCELLED.value: "cancelled",
+}
+
+
+def _validate_mutation_source(request: Request) -> None:
+    """Apply the shared origin and cookie-session CSRF contract."""
+    _validate_shared_mutation_source(request, getattr(request.state, "session", None))
+
+
+def _to_public_status(status_value: str) -> str:
+    return _PUBLIC_STATUS.get(status_value, status_value.lower())
+
+
+def _normalize_swap_response(row: dict) -> dict:
+    normalized = dict(row)
+    technical_status = str(normalized.get("status") or "")
+    normalized["status"] = _to_public_status(technical_status)
+    normalized["shift_type"] = normalized.get("shift_type") or normalized.get(
+        "slot_shift"
+    )
+    normalized["is_unclassified"] = normalized.get("team_id") is None
+    if normalized["status"] == "approved":
+        normalized["new_doctor_id"] = normalized.get("target_id")
+    return normalized
+
+
+def _enrich_swap_rows(db: Client, rows: list[dict], hospital_id: str) -> list[dict]:
+    """Batch-enrich swap rows with names, slot, team, and sector data."""
+    if not rows:
+        return []
+
+    doctor_ids = list(
+        {r.get("requester_id") for r in rows if r.get("requester_id")}
+        | {r.get("target_id") for r in rows if r.get("target_id")}
+    )
+    if doctor_ids:
+        profiles_resp = (
+            db.table("profiles")
+            .select("id, full_name")
+            .eq("hospital_id", hospital_id)
+            .in_("id", doctor_ids)
+            .execute()
+        )
+        name_map = {p["id"]: p.get("full_name") for p in (profiles_resp.data or [])}
+    else:
+        name_map = {}
+
+    slot_ids = list({r.get("slot_id") for r in rows if r.get("slot_id")})
+    if slot_ids:
+        slots_resp = (
+            db.table("schedule_slots")
+            .select("id, slot_date, shift, team_id")
+            .in_("id", slot_ids)
+            .execute()
+        )
+        slot_map = {s["id"]: s for s in (slots_resp.data or [])}
+    else:
+        slot_map = {}
+
+    team_ids = list({s.get("team_id") for s in slot_map.values() if s.get("team_id")})
+    if team_ids:
+        teams_resp = (
+            db.table("hospital_teams")
+            .select("id, name, sector_id, hospital_sectors(id, name)")
+            .eq("hospital_id", hospital_id)
+            .in_("id", team_ids)
+            .execute()
+        )
+        team_map = {t["id"]: t for t in (teams_resp.data or [])}
+    else:
+        team_map = {}
+
+    enriched: list[dict] = []
+    for row in rows:
+        item = dict(row)
+        item["requester_name"] = name_map.get(item.get("requester_id"))
+        item["target_name"] = name_map.get(item.get("target_id"))
+
+        slot = slot_map.get(item.get("slot_id"))
+        if slot:
+            item["slot_date"] = (slot.get("slot_date") or "")[:10]
+            item["slot_shift"] = slot.get("shift")
+            item["shift_type"] = slot.get("shift")
+            item["team_id"] = slot.get("team_id")
+
+            team = team_map.get(slot.get("team_id"))
+            if team:
+                sector = team.get("hospital_sectors") or {}
+                if isinstance(sector, list):
+                    sector = sector[0] if sector else {}
+                item["team_name"] = team.get("name")
+                item["sector_id"] = team.get("sector_id")
+                item["sector_name"] = sector.get("name")
+
+        enriched.append(_normalize_swap_response(item))
+
+    return enriched
+
+
+def _get_active_team_assignment(
+    db: Client, hospital_id: str, team_id: str, doctor_id: str
+) -> dict:
+    assignment_resp = (
+        db.table("doctor_team_assignments")
+        .select("id")
+        .eq("hospital_id", hospital_id)
+        .eq("team_id", team_id)
+        .eq("doctor_id", doctor_id)
+        .is_("ended_at", "null")
+        .limit(1)
+        .execute()
+    )
+    rows = assignment_resp.data or []
+    return rows[0] if rows else {}
 
 
 # ── POST /api/shift-swap/request ──────────────────────────────────────────────
 
 
 @router.post(
-    "/request", response_model=ShiftSwapRequestResponse, status_code=status.HTTP_201_CREATED
+    "/request",
+    response_model=ShiftSwapRequestResponse,
+    status_code=status.HTTP_201_CREATED,
 )
 async def create_swap_request(
     body: ShiftSwapRequestCreate,
+    request: Request,
     current_user: dict = Depends(get_current_user),
     db: Client = Depends(get_db),
     _rl: None = Depends(check_swap_request_rate_limit),
@@ -56,19 +182,27 @@ async def create_swap_request(
     S1.2: inserts with PENDING_MANAGER — no AI involved.
     S2.1: if requester is Elite AND hard rules pass, auto-approves immediately.
     """
+    _validate_mutation_source(request)
+
     user_id = current_user["user_id"]
     hospital_id = current_user["hospital_id"]
 
     if current_user.get("role") != "doctor":
-        raise HTTPException(status_code=403, detail="Only doctors can submit swap requests")
+        raise HTTPException(
+            status_code=403, detail="Only doctors can submit swap requests"
+        )
 
     if str(body.target_id) == str(user_id):
-        raise HTTPException(status_code=400, detail="You cannot request a swap with yourself")
+        raise HTTPException(
+            status_code=400, detail="You cannot request a swap with yourself"
+        )
 
     # Validate slot exists and belongs to requester's hospital
     slot_resp = (
         db.table("schedule_slots")
-        .select("id, doctor_id, slot_date, shift, schedules!inner(hospital_id)")
+        .select(
+            "id, doctor_id, slot_date, shift, team_id, schedules!inner(hospital_id)"
+        )
         .eq("id", str(body.slot_id))
         .limit(1)
         .execute()
@@ -81,7 +215,8 @@ async def create_swap_request(
     slot_hospital = slot["schedules"]["hospital_id"]
     if slot_hospital != hospital_id:
         raise HTTPException(
-            status_code=403, detail="Access denied: slot does not belong to your hospital"
+            status_code=403,
+            detail="Access denied: slot does not belong to your hospital",
         )
 
     if slot["doctor_id"] != str(user_id):
@@ -89,7 +224,12 @@ async def create_swap_request(
             status_code=403, detail="You can only request a swap for your own shifts"
         )
 
-    slot_date = date.fromisoformat(slot["slot_date"])
+    if not slot.get("team_id"):
+        raise HTTPException(
+            status_code=409, detail="Schedule slot must be assigned to a team"
+        )
+
+    slot_date = date.fromisoformat((slot.get("slot_date") or "")[:10])
     if slot_date <= date.today():
         raise HTTPException(
             status_code=400, detail="Swap requests can only be made for future shifts"
@@ -107,14 +247,29 @@ async def create_swap_request(
     )
     target_rows = target_resp.data or []
     if not target_rows:
-        raise HTTPException(status_code=404, detail="Target doctor not found in your hospital")
+        raise HTTPException(
+            status_code=404, detail="Target doctor not found in your hospital"
+        )
 
     if target_rows[0].get("role") != "doctor":
         raise HTTPException(status_code=400, detail="Target must be a doctor")
 
+    if not _get_active_team_assignment(
+        db=db,
+        hospital_id=hospital_id,
+        team_id=slot["team_id"],
+        doctor_id=str(body.target_id),
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Target doctor must have an active assignment in the slot team",
+        )
+
     try:
         # ── S2.1: Elite auto-approval check ──────────────────────────────────
-        is_elite, avg_score, completion_pct = check_elite_status(db, str(user_id), hospital_id)
+        is_elite, avg_score, completion_pct = check_elite_status(
+            db, str(user_id), hospital_id
+        )
 
         validation = validate_swap_constraints(
             db=db,
@@ -151,10 +306,13 @@ async def create_swap_request(
                 err_str = str(rpc_err)
                 if "slot_already_reassigned" in err_str:
                     raise HTTPException(
-                        status_code=409, detail="Slot já foi reatribuído — tente outro turno"
+                        status_code=409,
+                        detail="Slot já foi reatribuído — tente outro turno",
                     )
                 logger.error(f"auto_approve_shift_swap_atomic RPC error: {rpc_err}")
-                raise HTTPException(status_code=500, detail="Failed to auto-approve swap")
+                raise HTTPException(
+                    status_code=500, detail="Failed to auto-approve swap"
+                )
 
             record = (rpc_resp.data or [{}])[0]
 
@@ -202,7 +360,7 @@ async def create_swap_request(
                 f"is_elite={is_elite} valid={validation.is_valid}"
             )
 
-        return record
+        return _enrich_swap_rows(db, [record], hospital_id)[0]
 
     except HTTPException:
         raise
@@ -236,32 +394,7 @@ async def get_my_requests(
         )
         rows = resp.data or []
 
-        if rows:
-            # Enrich with target doctor name
-            target_ids = list({r["target_id"] for r in rows})
-            profiles_resp = (
-                db.table("profiles").select("id, full_name").in_("id", target_ids).execute()
-            )
-            name_map = {p["id"]: p.get("full_name") for p in (profiles_resp.data or [])}
-
-            # Enrich with slot date and shift
-            slot_ids = list({r["slot_id"] for r in rows})
-            slots_resp = (
-                db.table("schedule_slots")
-                .select("id, slot_date, shift")
-                .in_("id", slot_ids)
-                .execute()
-            )
-            slot_map = {s["id"]: s for s in (slots_resp.data or [])}
-
-            for row in rows:
-                row["target_name"] = name_map.get(row["target_id"])
-                slot = slot_map.get(row["slot_id"])
-                if slot:
-                    row["slot_date"] = (slot.get("slot_date") or "")[:10]
-                    row["slot_shift"] = slot.get("shift")
-
-        return rows
+        return _enrich_swap_rows(db, rows, hospital_id)
 
     except Exception as e:
         logger.error(f"Error fetching my-requests for user {user_id}: {e}")
@@ -292,7 +425,7 @@ async def get_incoming_requests(
             .order("created_at", desc=True)
             .execute()
         )
-        return resp.data or []
+        return [_normalize_swap_response(row) for row in (resp.data or [])]
 
     except Exception as e:
         logger.error(f"Error fetching incoming requests for user {user_id}: {e}")
@@ -311,7 +444,9 @@ async def get_pending_requests(
     db: Client = Depends(get_db),
 ):
     if current_user.get("role") != "manager":
-        raise HTTPException(status_code=403, detail="Only managers can view all pending requests")
+        raise HTTPException(
+            status_code=403, detail="Only managers can view all pending requests"
+        )
 
     hospital_id = current_user["hospital_id"]
 
@@ -321,23 +456,12 @@ async def get_pending_requests(
             .select("*")
             .eq("hospital_id", hospital_id)
             .eq("status", ShiftSwapStatus.PENDING_MANAGER.value)
-            .order("created_at", desc=True)
+            .order("created_at", desc=False)
+            .limit(200)
             .execute()
         )
         rows = resp.data or []
-
-        if rows:
-            # Batch-fetch doctor names to avoid N+1 in the manager table UI
-            doctor_ids = list({r["requester_id"] for r in rows} | {r["target_id"] for r in rows})
-            profiles_resp = (
-                db.table("profiles").select("id, full_name").in_("id", doctor_ids).execute()
-            )
-            name_map = {p["id"]: p.get("full_name") for p in (profiles_resp.data or [])}
-            for row in rows:
-                row["requester_name"] = name_map.get(row["requester_id"])
-                row["target_name"] = name_map.get(row["target_id"])
-
-        return rows
+        return _enrich_swap_rows(db, rows, hospital_id)
 
     except Exception as e:
         logger.error(f"Error fetching pending requests for hospital {hospital_id}: {e}")
@@ -350,9 +474,10 @@ async def get_pending_requests(
 # ── GET /api/shift-swap/available-doctors/{slot_id} ──────────────────────────
 
 
-@router.get("/available-doctors/{slot_id}", response_model=List[dict])
+@router.get("/available-doctors/{slot_id}", response_model=List[SwapCandidate])
 async def available_doctors_for_slot(
     slot_id: UUID,
+    include_blocked: bool = Query(default=False),
     current_user: dict = Depends(get_current_user),
     db: Client = Depends(get_db),
 ):
@@ -360,7 +485,7 @@ async def available_doctors_for_slot(
 
     slot_resp = (
         db.table("schedule_slots")
-        .select("id, doctor_id, slot_date, schedules!inner(hospital_id)")
+        .select("id, doctor_id, slot_date, team_id, schedules!inner(hospital_id)")
         .eq("id", str(slot_id))
         .limit(1)
         .execute()
@@ -372,17 +497,88 @@ async def available_doctors_for_slot(
     slot = rows[0]
     if slot["schedules"]["hospital_id"] != hospital_id:
         raise HTTPException(
-            status_code=403, detail="Access denied: slot does not belong to your hospital"
+            status_code=403,
+            detail="Access denied: slot does not belong to your hospital",
         )
 
-    slot_date = date.fromisoformat(slot["slot_date"])
-    available = get_available_doctors(
-        db=db,
-        slot_date=slot_date,
-        hospital_id=hospital_id,
-        exclude_doctor_id=slot["doctor_id"],
+    if not slot.get("team_id"):
+        raise HTTPException(
+            status_code=409, detail="Schedule slot must be assigned to a team"
+        )
+
+    assignment_resp = (
+        db.table("doctor_team_assignments")
+        .select("doctor_id")
+        .eq("hospital_id", hospital_id)
+        .eq("team_id", slot["team_id"])
+        .is_("ended_at", "null")
+        .limit(202)
+        .execute()
     )
-    return available
+    active_member_ids = [
+        row["doctor_id"]
+        for row in (assignment_resp.data or [])
+        if row.get("doctor_id") and row["doctor_id"] != slot["doctor_id"]
+    ]
+    if len(active_member_ids) > 200:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Team has more than 200 active eligible members; "
+                "refine the team before swapping"
+            ),
+        )
+    if not active_member_ids:
+        return []
+
+    profiles_resp = (
+        db.table("profiles")
+        .select("id, full_name")
+        .eq("hospital_id", hospital_id)
+        .eq("role", "doctor")
+        .is_("deleted_at", "null")
+        .in_("id", active_member_ids)
+        .execute()
+    )
+    profiles = sorted(
+        profiles_resp.data or [],
+        key=lambda item: (item.get("full_name") or "").lower(),
+    )
+
+    candidates: list[dict] = []
+    for profile in profiles:
+        validation = validate_swap_constraints(
+            db=db,
+            requester_id=slot["doctor_id"],
+            target_id=profile["id"],
+            slot_id=str(slot_id),
+            hospital_id=hospital_id,
+        )
+        blocking = [
+            warning for warning in validation.warnings if warning.severity == "error"
+        ]
+        if validation.is_valid:
+            candidates.append(
+                {
+                    "doctor_id": profile["id"],
+                    "doctor_name": profile.get("full_name") or "",
+                    "eligible": True,
+                    "is_available": True,
+                    "blocked_reason": None,
+                }
+            )
+        elif include_blocked:
+            candidates.append(
+                {
+                    "doctor_id": profile["id"],
+                    "doctor_name": profile.get("full_name") or "",
+                    "eligible": False,
+                    "is_available": False,
+                    "blocked_reason": blocking[0].message if blocking else None,
+                }
+            )
+
+    return candidates
 
 
 # ── POST /api/shift-swap/approve/{request_id} ────────────────────────────────
@@ -392,6 +588,7 @@ async def available_doctors_for_slot(
 async def approve_swap_request(
     request_id: UUID,
     request: Request,
+    body: Optional[ShiftSwapApprove] = None,
     current_user: dict = Depends(get_current_user),
     db: Client = Depends(get_db),
     idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key"),
@@ -403,8 +600,12 @@ async def approve_swap_request(
     S1.4: runs Hard Rules validation before approving.
     S3.2: Idempotency-Key prevents double-approval on retry.
     """
+    _validate_mutation_source(request)
+
     if current_user.get("role") != "manager":
-        raise HTTPException(status_code=403, detail="Only managers can approve swap requests")
+        raise HTTPException(
+            status_code=403, detail="Only managers can approve swap requests"
+        )
 
     manager_id = current_user["user_id"]
     hospital_id = current_user["hospital_id"]
@@ -428,7 +629,10 @@ async def approve_swap_request(
         if swap_req["status"] != ShiftSwapStatus.PENDING_MANAGER.value:
             raise HTTPException(
                 status_code=400,
-                detail=f"Swap request is '{swap_req['status']}' — only PENDING_MANAGER can be approved",
+                detail=(
+                    f"Swap request is '{swap_req['status']}' — "
+                    "only PENDING_MANAGER can be approved"
+                ),
             )
 
         # ── S1.4: Hard Rules before approval ─────────────────────────────────
@@ -466,7 +670,9 @@ async def approve_swap_request(
             # profiles are readable AND roles are wrong). So block only on business rules.
             blocking_codes = {"TARGET_CONFLICT", "REST_VIOLATION", "ROLE_MISMATCH"}
             blocking = [
-                w for w in validation.warnings if w.severity == "error" and w.code in blocking_codes
+                w
+                for w in validation.warnings
+                if w.severity == "error" and w.code in blocking_codes
             ]
             if blocking:
                 errors = [w.message for w in blocking]
@@ -478,7 +684,10 @@ async def approve_swap_request(
                 )
                 raise HTTPException(
                     status_code=422,
-                    detail={"message": "Troca viola regras obrigatórias.", "errors": errors},
+                    detail={
+                        "message": "Troca viola regras obrigatórias.",
+                        "errors": errors,
+                    },
                 )
             # Non-blocking errors (e.g. SLOT_NOT_FOUND due to limited client visibility)
             # are logged; the RPC is the authoritative final check.
@@ -494,18 +703,34 @@ async def approve_swap_request(
                     "p_request_id": str(request_id),
                     "p_manager_id": str(manager_id),
                     "p_hospital_id": hospital_id,
+                    "p_new_status": ShiftSwapStatus.APPROVED_MANUAL.value,
                 },
             ).execute()
         except Exception as rpc_err:
             err_str = str(rpc_err)
             if "swap_not_pending" in err_str:
                 raise HTTPException(
-                    status_code=409, detail="Swap already processed (concurrent approval)"
+                    status_code=409,
+                    detail="Swap already processed (concurrent approval)",
                 )
             if "slot_already_reassigned" in err_str:
-                raise HTTPException(status_code=409, detail="Slot was already reassigned")
+                raise HTTPException(
+                    status_code=409, detail="Slot was already reassigned"
+                )
+            if "slot_team_required" in err_str:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Schedule slot must be assigned to a team",
+                )
+            if "target_doctor_not_active_in_slot_team" in err_str:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Target doctor must have an active assignment in the slot team",
+                )
             logger.error(f"approve_shift_swap_atomic RPC error: {rpc_err}")
-            raise HTTPException(status_code=500, detail="Failed to approve swap request")
+            raise HTTPException(
+                status_code=500, detail="Failed to approve swap request"
+            )
 
         audit_logger.log(
             event_type="shift_swap.approved_manual",
@@ -517,6 +742,7 @@ async def approve_swap_request(
             new_value={
                 "status": ShiftSwapStatus.APPROVED_MANUAL.value,
                 "slot_reassigned_to": swap_req["target_id"],
+                "decision_reason": body.decision_reason if body else None,
             },
             ip_address=request.client.host if request.client else None,
         )
@@ -527,9 +753,18 @@ async def approve_swap_request(
         )
 
         final = (
-            db.table("shift_swap_requests").select("*").eq("id", str(request_id)).limit(1).execute()
+            db.table("shift_swap_requests")
+            .select("*")
+            .eq("id", str(request_id))
+            .limit(1)
+            .execute()
         )
-        return (final.data or [{}])[0]
+        final_rows = final.data or []
+        if not final_rows:
+            raise HTTPException(
+                status_code=404, detail="Swap request not found after approval"
+            )
+        return _enrich_swap_rows(db, final_rows, hospital_id)[0]
 
     try:
         return idempotency_service.check_and_execute(
@@ -566,8 +801,12 @@ async def reject_swap_request(
     S1.4: requires explicit reason in payload.
     S3.2: Idempotency-Key prevents duplicate rejections on retry.
     """
+    _validate_mutation_source(request)
+
     if current_user.get("role") != "manager":
-        raise HTTPException(status_code=403, detail="Only managers can reject swap requests")
+        raise HTTPException(
+            status_code=403, detail="Only managers can reject swap requests"
+        )
 
     manager_id = current_user["user_id"]
     hospital_id = current_user["hospital_id"]
@@ -618,9 +857,11 @@ async def reject_swap_request(
             ip_address=request.client.host if request.client else None,
         )
 
-        logger.info(f"Swap {request_id} rejected by manager {manager_id}. Reason: {body.reason}")
+        logger.info(
+            f"Swap {request_id} rejected by manager {manager_id}. Reason: {body.reason}"
+        )
 
-        return rejected_swap
+        return _enrich_swap_rows(db, [rejected_swap], hospital_id)[0]
 
     try:
         return idempotency_service.check_and_execute(
@@ -652,12 +893,16 @@ async def get_my_elite_status(
     Includes rank tier, avg_score, completion_pct, and whether auto-approval is active.
     """
     if current_user.get("role") != "doctor":
-        raise HTTPException(status_code=403, detail="Only doctors can access Elite status")
+        raise HTTPException(
+            status_code=403, detail="Only doctors can access Elite status"
+        )
 
     user_id = current_user["user_id"]
     hospital_id = current_user["hospital_id"]
 
-    is_elite, avg_score, completion_pct = check_elite_status(db, str(user_id), hospital_id)
+    is_elite, avg_score, completion_pct = check_elite_status(
+        db, str(user_id), hospital_id
+    )
 
     # Ranks use AND to match the Elite AND logic — avoids "Platina but auto-approval off"
     if avg_score >= 85 and completion_pct >= 90:
@@ -711,7 +956,10 @@ async def get_swap_constraints(
     row = rows[0]
 
     # Managers see all; doctors only see their own requests
-    if role != "manager" and str(user_id) not in (row["requester_id"], row["target_id"]):
+    if role != "manager" and str(user_id) not in (
+        row["requester_id"],
+        row["target_id"],
+    ):
         raise HTTPException(status_code=403, detail="Access denied")
 
     result = validate_swap_constraints(
@@ -740,7 +988,9 @@ async def batch_swap_constraints(
     Only managers may call this endpoint (it fetches all requests in the list).
     """
     if current_user.get("role") != "manager":
-        raise HTTPException(status_code=403, detail="Only managers can batch-evaluate constraints")
+        raise HTTPException(
+            status_code=403, detail="Only managers can batch-evaluate constraints"
+        )
 
     hospital_id = current_user["hospital_id"]
 
@@ -775,9 +1025,109 @@ async def batch_swap_constraints(
 # ── DELETE /api/shift-swap/request/{request_id} ──────────────────────────────
 
 
+@router.post("/cancel/{request_id}", response_model=ShiftSwapRequestResponse)
+async def cancel_swap_request(
+    request_id: UUID,
+    request: Request,
+    current_user: dict = Depends(get_current_user),
+    db: Client = Depends(get_db),
+    idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key"),
+    _rl: None = Depends(check_swap_request_rate_limit),
+):
+    """Doctor cancels their own pending swap request."""
+    _validate_mutation_source(request)
+
+    if current_user.get("role") != "doctor":
+        raise HTTPException(
+            status_code=403, detail="Only doctors can cancel their own requests"
+        )
+
+    user_id = current_user["user_id"]
+    hospital_id = current_user["hospital_id"]
+
+    def _do_cancel() -> dict:
+        req_resp = (
+            db.table("shift_swap_requests")
+            .select("*")
+            .eq("id", str(request_id))
+            .eq("hospital_id", str(hospital_id))
+            .limit(1)
+            .execute()
+        )
+        rows = req_resp.data or []
+        if not rows:
+            raise HTTPException(status_code=404, detail="Swap request not found")
+
+        swap_req = rows[0]
+        if swap_req["requester_id"] != str(user_id):
+            raise HTTPException(
+                status_code=403,
+                detail="You can only cancel your own swap requests",
+            )
+
+        cancellable = {
+            ShiftSwapStatus.PENDING_PEER.value,
+            ShiftSwapStatus.PENDING_MANAGER.value,
+        }
+        if swap_req["status"] not in cancellable:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Only pending requests can be cancelled (current: '{swap_req['status']}')",
+            )
+
+        from core.database import Database
+
+        svc = Database.get_client()
+        try:
+            cancel_resp = svc.rpc(
+                "cancel_shift_swap_atomic",
+                {
+                    "p_request_id": str(request_id),
+                    "p_requester_id": str(user_id),
+                    "p_hospital_id": hospital_id,
+                },
+            ).execute()
+        except Exception as rpc_err:
+            err_str = str(rpc_err)
+            if "swap_not_found_or_unauthorized" in err_str:
+                raise HTTPException(status_code=404, detail="Swap request not found")
+            if "swap_not_cancellable" in err_str:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Swap status changed concurrently; request is already processed",
+                )
+            logger.error(f"cancel_shift_swap_atomic RPC error: {rpc_err}")
+            raise HTTPException(status_code=500, detail="Failed to cancel swap request")
+
+        cancelled_rows = cancel_resp.data or []
+        if not cancelled_rows:
+            final_resp = (
+                db.table("shift_swap_requests")
+                .select("*")
+                .eq("id", str(request_id))
+                .eq("hospital_id", str(hospital_id))
+                .limit(1)
+                .execute()
+            )
+            cancelled_rows = final_resp.data or []
+        if not cancelled_rows:
+            raise HTTPException(
+                status_code=404, detail="Swap request not found after cancellation"
+            )
+
+        return _enrich_swap_rows(db, cancelled_rows, hospital_id)[0]
+
+    return idempotency_service.check_and_execute(
+        idempotency_key=idempotency_key,
+        endpoint=f"cancel/{request_id}",
+        handler=_do_cancel,
+    )
+
+
 @router.delete("/request/{request_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def withdraw_swap_request(
     request_id: UUID,
+    request: Request,
     current_user: dict = Depends(get_current_user),
     db: Client = Depends(get_db),
     _rl: None = Depends(check_swap_request_rate_limit),
@@ -785,6 +1135,8 @@ async def withdraw_swap_request(
     """
     Doctor cancels their own pending swap request (soft cancel via CANCELLED status).
     """
+    _validate_mutation_source(request)
+
     user_id = current_user["user_id"]
     hospital_id = current_user["hospital_id"]
 
@@ -803,13 +1155,18 @@ async def withdraw_swap_request(
     swap_req = rows[0]
 
     if swap_req["requester_id"] != str(user_id):
-        raise HTTPException(status_code=403, detail="You can only withdraw your own swap requests")
+        raise HTTPException(
+            status_code=403, detail="You can only withdraw your own swap requests"
+        )
 
     # Idempotent: already cancelled — treat as success (handles network-retry race)
     if swap_req["status"] == ShiftSwapStatus.CANCELLED.value:
         return
 
-    cancellable = {ShiftSwapStatus.PENDING_PEER.value, ShiftSwapStatus.PENDING_MANAGER.value}
+    cancellable = {
+        ShiftSwapStatus.PENDING_PEER.value,
+        ShiftSwapStatus.PENDING_MANAGER.value,
+    }
     if swap_req["status"] not in cancellable:
         raise HTTPException(
             status_code=400,
@@ -837,7 +1194,8 @@ async def withdraw_swap_request(
             raise HTTPException(status_code=404, detail="Swap request not found")
         if "swap_not_cancellable" in err_str:
             raise HTTPException(
-                status_code=409, detail="Swap status changed concurrently — already processed"
+                status_code=409,
+                detail="Swap status changed concurrently — already processed",
             )
         logger.error(f"cancel_shift_swap_atomic RPC error: {rpc_err}")
         raise HTTPException(
@@ -852,6 +1210,7 @@ async def withdraw_swap_request(
 @router.delete("/history/{request_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_swap_history(
     request_id: UUID,
+    request: Request,
     current_user: dict = Depends(get_current_user),
     _rl: None = Depends(check_swap_request_rate_limit),
 ):
@@ -859,6 +1218,8 @@ async def delete_swap_history(
     Doctor permanently removes a completed (non-pending) swap request from history.
     Only APPROVED, REJECTED, and CANCELLED requests can be deleted this way.
     """
+    _validate_mutation_source(request)
+
     user_id = current_user["user_id"]
     hospital_id = current_user["hospital_id"]
 
@@ -881,7 +1242,9 @@ async def delete_swap_history(
     swap_req = rows[0]
 
     if swap_req["requester_id"] != str(user_id):
-        raise HTTPException(status_code=403, detail="You can only delete your own swap requests")
+        raise HTTPException(
+            status_code=403, detail="You can only delete your own swap requests"
+        )
 
     deletable = {"APPROVED_MANUAL", "APPROVED_AUTO", "REJECTED", "CANCELLED"}
     if swap_req["status"] not in deletable:

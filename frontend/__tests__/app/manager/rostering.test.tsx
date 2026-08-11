@@ -79,8 +79,11 @@ const mockSlot: ScheduleSlot = {
   id: 'slot-1',
   scheduleId: 'schedule-1',
   doctorId: 'doctor-1',
+  teamId: 'team-1',
   doctorEmail: 'doc@hospital.com',
   slotDate: '2025-01-06',
+  shiftType: 'morning',
+  isUnclassified: false,
   shift: 'morning',
   createdAt: '2025-01-01T00:00:00.000Z',
 };

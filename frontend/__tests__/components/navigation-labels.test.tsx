@@ -64,6 +64,16 @@ function setupDoctorAuth() {
 describe('Sidebar — gestor: presença de labels aprovados', () => {
   beforeEach(setupManagerAuth);
 
+  it('exibe o cockpit como entrada gerencial principal', () => {
+    render(<Sidebar />);
+    expect(screen.getByText('Cockpit Gerencial')).toBeInTheDocument();
+  });
+
+  it('não exibe item separado de campanhas obrigatórias', () => {
+    render(<Sidebar />);
+    expect(screen.queryByText('Campanhas obrigatórias')).not.toBeInTheDocument();
+  });
+
   it('exibe "Painel de Escala IA"', () => {
     render(<Sidebar />);
     expect(screen.getByText('Painel de Escala IA')).toBeInTheDocument();
@@ -89,9 +99,20 @@ describe('Sidebar — gestor: presença de labels aprovados', () => {
     expect(screen.getByText('Equipe Hospitalar')).toBeInTheDocument();
   });
 
+  it('nao exibe uma entrada separada para equipes e setores', () => {
+    render(<Sidebar />);
+    expect(screen.queryByText('Equipes e Setores')).not.toBeInTheDocument();
+  });
+
   it('exibe "Central de Dúvidas"', () => {
     render(<Sidebar />);
     expect(screen.getByText('Central de Dúvidas')).toBeInTheDocument();
+  });
+
+  it('exibe Resultados do PA apontando para a área gerencial', () => {
+    render(<Sidebar />);
+    const link = screen.getByText('Resultados do PA').closest('a');
+    expect(link).toHaveAttribute('href', '/manager/pa-results');
   });
 });
 
@@ -218,6 +239,20 @@ describe('Sidebar — médico: isolamento de itens gerenciais', () => {
   it('não exibe "Painel de Escala IA" para médico', () => {
     render(<Sidebar />);
     expect(screen.queryByText('Painel de Escala IA')).not.toBeInTheDocument();
+  });
+
+  it('não exibe Resultados do PA para médico', () => {
+    render(<Sidebar />);
+    expect(screen.queryByText('Resultados do PA')).not.toBeInTheDocument();
+  });
+
+  it('exibe apenas a navegação operacional do médico', () => {
+    render(<Sidebar />);
+    expect(screen.getByText('Dashboard operacional')).toBeInTheDocument();
+    expect(screen.getByText('Trilhas')).toBeInTheDocument();
+    expect(screen.getByText('Escala')).toBeInTheDocument();
+    expect(screen.getByText('Dúvidas')).toBeInTheDocument();
+    expect(screen.queryByText('Campanhas obrigatórias')).not.toBeInTheDocument();
   });
 
   it('não exibe "Escala Operacional" para médico', () => {

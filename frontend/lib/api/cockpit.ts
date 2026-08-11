@@ -9,22 +9,32 @@
 
 import { fetchApi } from './client';
 import type {
-  CockpitFilters,
-  CockpitResponse,
+  ApiRiskLevel,
+  ManagerCockpitFilters,
+  ManagerCockpitResponse,
   DoctorDossier,
   TeamDossier,
   TrackManagementIndicatorsFilters,
   TrackManagementIndicatorsResponse,
 } from '@/types';
+import { adaptCockpitResponse } from './adapters';
 import { buildQueryString } from './query';
 
-function _cockpitQuery(filters: CockpitFilters): string {
+function toApiRiskLevel(value: ManagerCockpitFilters['riskLevel']): ApiRiskLevel | null | undefined {
+  if (value === 'Alto') return 'high';
+  if (value === 'Medio') return 'medium';
+  if (value === 'Baixo') return 'low';
+  return value;
+}
+
+function _cockpitQuery(filters: ManagerCockpitFilters): string {
   return buildQueryString({
-    risk_level: filters.risk_level,
-    team_id: filters.team_id,
-    track_id: filters.track_id,
-    doubt_status: filters.doubt_status,
-    has_schedule_exposure: filters.has_schedule_exposure,
+    risk_level: toApiRiskLevel(filters.riskLevel),
+    team_id: filters.teamId,
+    track_id: filters.trackId,
+    doubt_status: filters.doubtStatus,
+    has_schedule_exposure: filters.hasScheduleExposure,
+    cursor: filters.cursor,
   });
 }
 
@@ -33,8 +43,16 @@ export const cockpitApi = {
    * Returns the hospital-scoped operational cockpit grouped by team.
    * TTL: 60 s (SPEC maximum for managerial cockpit).
    */
-  getCockpit: (filters: CockpitFilters = {}, options: RequestInit = {}) =>
-    fetchApi<CockpitResponse>(`/api/manager/cockpit${_cockpitQuery(filters)}`, options),
+  getCockpit: async (
+    filters: ManagerCockpitFilters = {},
+    options: RequestInit = {}
+  ): Promise<ManagerCockpitResponse> => {
+    const response = await fetchApi<Parameters<typeof adaptCockpitResponse>[0]>(
+      `/api/manager/cockpit${_cockpitQuery(filters)}`,
+      options
+    );
+    return adaptCockpitResponse(response);
+  },
 
   /** Returns the team educational dossier (read-only). */
   getTeamDossier: (teamId: string, options: RequestInit = {}) =>

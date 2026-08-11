@@ -4,15 +4,16 @@ import { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
 import { DashboardLayout } from '@/components/DashboardLayout';
 import { useAuth } from '@/lib/hooks/useAuth';
-import { scheduleApi, lessonApi, testAttemptApi } from '@/lib/api';
-import { ScheduleSlot, TestAttempt } from '@/types';
+import { lessonApi, testAttemptApi } from '@/lib/api';
+import { TestAttempt } from '@/types';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-  User, Star, BookOpen, MessageSquare, Calendar,
-  ChevronRight, Clock, MapPin, Award, Zap, Lock, Shield,
+  User, Star, BookOpen,
+  ChevronRight, MapPin, Award, Zap, Lock, Shield,
   CheckCircle, TrendingUp,
 } from 'lucide-react';
 import { DossieCard } from '@/components/DossieCard';
+import { DoctorHomeBlocks } from '@/components/doctor-home';
 
 // ── Constants ──────────────────────────────────────────────────────────────────
 
@@ -159,44 +160,9 @@ function PriorityBanner({ hasPriority }: { hasPriority: boolean }) {
 export default function DashboardPage() {
   const { user } = useAuth();
   const [stats, setStats] = useState<Stats | null>(null);
-  const [shifts, setShifts] = useState<ScheduleSlot[]>([]);
-  const [shiftsLoading, setShiftsLoading] = useState(false);
-
-  // Fetch plantões
-  useEffect(() => {
-    if (user?.role !== 'doctor') {
-      setShifts([]);
-      setShiftsLoading(false);
-      return;
-    }
-
-    const controller = new AbortController();
-    let isActive = true;
-
-    setShiftsLoading(true);
-    scheduleApi
-      .getMyShifts({ signal: controller.signal })
-      .then((data) => {
-        if (isActive) setShifts(data);
-      })
-      .catch((err) => {
-        if ((err as { name?: string })?.name !== 'AbortError') {
-          console.error('Erro ao carregar plantões:', err);
-        }
-      })
-      .finally(() => {
-        if (isActive) setShiftsLoading(false);
-      });
-
-    return () => {
-      isActive = false;
-      controller.abort();
-    };
-  }, [user?.id, user?.role]);
-
   // Fetch stats for Dossiê
   useEffect(() => {
-    if (!user) {
+    if (!user || user.role !== 'doctor') {
       setStats(null);
       return;
     }
@@ -250,8 +216,10 @@ export default function DashboardPage() {
   );
 
   return (
-    <DashboardLayout>
+    <DashboardLayout requiredRole="doctor">
       <div className="max-w-7xl mx-auto space-y-10 pb-24">
+        {user?.role === 'doctor' && <DoctorHomeBlocks />}
+
         {/* S5.4 — Elite Performance Dossier */}
         <DossieCard />
 
@@ -474,83 +442,6 @@ export default function DashboardPage() {
               </div>
             )}
           </motion.div>
-        </div>
-
-        {/* Study + Shifts */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-          <div className="space-y-6">
-            <h3 className="text-sm font-black text-[#041329] dark:text-white uppercase tracking-[0.2em] ml-2">Protocolos de Estudo</h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <Link href="/tracks" className="group bg-white dark:bg-[#0d1c32] rounded-[2rem] p-8 shadow-[0_10px_20px_-10px_rgba(4,19,41,0.02)] border border-transparent dark:border-white/5 hover:border-[#f2f4f6] dark:hover:border-[#00dce5]/30 transition-all flex flex-col justify-between h-56">
-                <div className="w-12 h-12 bg-[#f7f9fb] dark:bg-[#041329] rounded-xl flex items-center justify-center group-hover:scale-110 transition-transform">
-                  <BookOpen size={20} strokeWidth={2.5} className="text-[#041329] dark:text-[#00dce5]" />
-                </div>
-                <div>
-                  <h4 className="text-lg font-black text-[#041329] dark:text-white mb-2">Trilhas Clínicas</h4>
-                  <p className="text-xs font-semibold text-[#76849f] dark:text-slate-400">Ver todas as diretrizes disponíveis</p>
-                </div>
-              </Link>
-              <Link href="/doubts" className="group bg-white dark:bg-[#0d1c32] rounded-[2rem] p-8 shadow-[0_10px_20px_-10px_rgba(4,19,41,0.02)] border border-transparent dark:border-white/5 hover:border-[#f2f4f6] dark:hover:border-[#E9C349]/30 transition-all flex flex-col justify-between h-56">
-                <div className="w-12 h-12 bg-[#f7f9fb] dark:bg-[#041329] rounded-xl flex items-center justify-center group-hover:scale-110 transition-transform">
-                  <MessageSquare size={20} strokeWidth={2.5} className="text-[#041329] dark:text-[#E9C349]" />
-                </div>
-                <div>
-                  <h4 className="text-lg font-black text-[#041329] dark:text-white mb-2">Casos & Dúvidas</h4>
-                  <p className="text-xs font-semibold text-[#76849f] dark:text-slate-400">Canal direto com coordenação</p>
-                </div>
-              </Link>
-            </div>
-          </div>
-
-          <div className="space-y-6">
-            <h3 className="text-sm font-black text-[#041329] dark:text-white uppercase tracking-[0.2em] ml-2">Radar de Plantão</h3>
-            <div className="bg-white dark:bg-[#0d1c32] rounded-[2.5rem] p-8 shadow-[0_20px_40px_-15px_rgba(4,19,41,0.04)] dark:shadow-none border border-transparent dark:border-white/5 min-h-[224px] flex flex-col">
-              {user?.role === 'doctor' ? (
-                <div className="flex-1">
-                  {shiftsLoading ? (
-                    <div className="animate-pulse space-y-4">
-                      <div className="h-12 bg-[#f2f4f6] dark:bg-[#041329] rounded-xl" />
-                      <div className="h-12 bg-[#f2f4f6] dark:bg-[#041329] rounded-xl" />
-                    </div>
-                  ) : shifts.length > 0 ? (
-                    <div className="space-y-3">
-                      {shifts.slice(0, 3).map((shift) => (
-                        <div key={shift.id} className="flex items-center justify-between p-4 bg-[#f7f9fb] dark:bg-[#041329] rounded-2xl group hover:bg-[#00dce5]/5 dark:hover:bg-[#00dce5]/10 transition-colors">
-                          <div className="flex items-center gap-4">
-                            <div className="w-10 h-10 bg-white dark:bg-[#0d1c32] rounded-xl flex items-center justify-center shadow-sm">
-                              <Calendar size={18} className="text-[#041329] dark:text-white" />
-                            </div>
-                            <div>
-                              <p className="text-sm font-black text-[#041329] dark:text-white capitalize">
-                                {new Date(shift.slotDate).toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: 'short' })}
-                              </p>
-                              <p className="text-[10px] font-bold text-[#E9C349] uppercase tracking-wider">{shift.shift}</p>
-                            </div>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="h-full flex flex-col items-center justify-center text-center">
-                      <div className="w-16 h-16 bg-[#f7f9fb] dark:bg-[#041329] rounded-3xl flex items-center justify-center mb-4">
-                        <Clock size={24} className="text-[#76849f] dark:text-slate-500" />
-                      </div>
-                      <p className="text-sm font-black text-[#041329] dark:text-white mb-1">Nenhum plantão próximo</p>
-                      <p className="text-xs text-[#76849f] dark:text-slate-400">Sua escala atual está livre.</p>
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <div className="h-full flex flex-col items-center justify-center text-center opacity-50">
-                  <div className="w-16 h-16 bg-[#f7f9fb] dark:bg-[#041329] rounded-3xl flex items-center justify-center mb-4">
-                    <Clock size={24} className="text-[#041329] dark:text-slate-400" />
-                  </div>
-                  <p className="text-sm font-black text-[#041329] dark:text-white mb-1">Acesso Restrito</p>
-                  <p className="text-xs text-[#76849f] dark:text-slate-400">Disponível apenas no perfil médico.</p>
-                </div>
-              )}
-            </div>
-          </div>
         </div>
 
       </div>

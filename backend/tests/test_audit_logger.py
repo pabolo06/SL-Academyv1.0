@@ -7,13 +7,10 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-import hashlib
-import hmac
-import json
-from datetime import datetime
-from unittest.mock import MagicMock, patch
-
-import pytest
+import hashlib  # noqa: E402
+import hmac  # noqa: E402
+import json  # noqa: E402
+from unittest.mock import MagicMock, patch  # noqa: E402
 
 
 def _make_logger():
@@ -204,4 +201,6 @@ def test_verify_normalizes_timezone_suffix():
         mD.get_client.return_value = mock_db
         result = logger.verify("log-5")
 
-    assert result is True, "verify() must normalize '+00:00' suffix before HMAC comparison"
+    assert (
+        result is True
+    ), "verify() must normalize '+00:00' suffix before HMAC comparison"

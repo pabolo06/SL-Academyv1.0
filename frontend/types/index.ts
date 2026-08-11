@@ -36,7 +36,6 @@ export interface Track {
   title: string;
   description?: string;
   lesson_count?: number;
-  is_active: boolean;
   created_at: string;
   updated_at: string;
   deleted_at?: string;
@@ -83,8 +82,15 @@ export interface ScheduleSlot {
   id: string;
   scheduleId: string;
   doctorId: string;
+  teamId: string | null;
+  teamName?: string | null;
+  sectorId?: string | null;
+  sectorName?: string | null;
+  shiftType: ShiftType;
+  isUnclassified: boolean;
   doctorEmail: string;
   slotDate: string; // YYYY-MM-DD
+  /** @deprecated Use shiftType. Kept only for legacy components during migration. */
   shift: ShiftType;
   notes?: string;
   createdAt: string;
@@ -103,9 +109,16 @@ export interface Schedule {
 
 export interface ScheduleSlotCreate {
   doctorId: string;
+  teamId: string;
   slotDate: string; // YYYY-MM-DD
-  shift: ShiftType;
+  shiftType: ShiftType;
   notes?: string;
+}
+
+export interface ScheduleSlotUpdate extends ScheduleSlotCreate {}
+
+export interface ScheduleSlotTeamUpdate {
+  teamId: string;
 }
 
 export interface DoctorApi {
@@ -118,9 +131,15 @@ export interface ScheduleSlotApi {
   id: string;
   schedule_id: string;
   doctor_id: string;
+  team_id?: string | null;
+  team_name?: string | null;
+  sector_id?: string | null;
+  sector_name?: string | null;
+  is_unclassified?: boolean;
   doctor_email?: string | null;
   slot_date: string;
-  shift: ShiftType;
+  shift_type: ShiftType;
+  shift?: ShiftType;
   notes?: string | null;
   created_at: string;
 }
@@ -138,9 +157,14 @@ export interface ScheduleApi {
 
 export interface ScheduleSlotCreateApi {
   doctor_id: string;
+  team_id: string;
   slot_date: string;
-  shift: ShiftType;
+  shift_type: ShiftType;
   notes?: string;
+}
+
+export interface ScheduleSlotTeamUpdateApi {
+  team_id: string;
 }
 
 // Question and Test Types
@@ -367,6 +391,10 @@ export interface WatcherAlert {
 
 // Shift Swap Types
 export type SwapStatus =
+  | 'pending'
+  | 'approved'
+  | 'rejected'
+  | 'cancelled'
   | 'PENDING_PEER'
   | 'PENDING_MANAGER'
   | 'APPROVED_MANUAL'
@@ -394,6 +422,40 @@ export interface SwapConstraintsResultApi {
 
 export type BatchSwapConstraintsResultApi = Record<string, SwapConstraintsResultApi>;
 
+export interface SwapCandidate {
+  doctorId: string;
+  doctorName: string;
+  role: string;
+  eligible: boolean;
+  isAvailable: boolean;
+  blockedReason?: string | null;
+}
+
+export interface SwapCandidateApi {
+  doctor_id: string;
+  doctor_name: string;
+  role?: string | null;
+  eligible: boolean;
+  is_available: boolean;
+  blocked_reason?: string | null;
+}
+
+export interface SwapCandidatesResponse {
+  slotId: string;
+  teamId: string;
+  teamName: string;
+  sectorName: string;
+  candidates: SwapCandidate[];
+}
+
+export interface SwapCandidatesResponseApi {
+  slot_id: string;
+  team_id: string;
+  team_name: string;
+  sector_name: string;
+  candidates: SwapCandidateApi[];
+}
+
 export interface ShiftSwapRequest {
   id: string;
   hospitalId: string;
@@ -402,14 +464,22 @@ export interface ShiftSwapRequest {
   slotId: string;
   reason?: string;
   status: SwapStatus;
-  reviewedBy?: string;
-  reviewedAt?: string;
+  decidedBy?: string;
+  decidedAt?: string;
   autoApprovedReason?: Record<string, unknown> | null;
   createdAt: string;
+  updatedAt?: string;
   requesterName?: string | null;
   targetName?: string | null;
   slotDate?: string | null;
   slotShift?: ShiftType | null;
+  shiftType?: ShiftType | null;
+  teamId?: string | null;
+  teamName?: string | null;
+  sectorId?: string | null;
+  sectorName?: string | null;
+  isUnclassified: boolean;
+  newDoctorId?: string | null;
 }
 
 export interface ShiftSwapRequestApi {
@@ -420,14 +490,24 @@ export interface ShiftSwapRequestApi {
   slot_id: string;
   reason?: string | null;
   status: SwapStatus;
+  decided_by?: string | null;
+  decided_at?: string | null;
   reviewed_by?: string | null;
   reviewed_at?: string | null;
   auto_approved_reason?: Record<string, unknown> | null;
   created_at: string;
+  updated_at?: string | null;
   requester_name?: string | null;
   target_name?: string | null;
   slot_date?: string | null;
   slot_shift?: ShiftType | null;
+  shift_type?: ShiftType | null;
+  team_id?: string | null;
+  team_name?: string | null;
+  sector_id?: string | null;
+  sector_name?: string | null;
+  is_unclassified?: boolean;
+  new_doctor_id?: string | null;
 }
 
 export interface RosteringChatMessage {
@@ -472,6 +552,8 @@ export interface CdssTaskStatus {
 }
 
 // User Management Types
+export type ActivationStatus = 'active' | 'pending';
+
 export interface User {
   id: string;
   email?: string;
@@ -480,8 +562,44 @@ export interface User {
   is_focal_point: boolean;
   hospital_id?: string;
   primary_team?: PrimaryTeamRef | null;
+  activation_status?: ActivationStatus;
+  activated_at?: string | null;
   created_at: string;
   deleted_at?: string;
+}
+
+export interface AdminUser extends User {
+  email: string;
+  activation_status: ActivationStatus;
+  activated_at: string | null;
+}
+
+export interface ResendInviteResponse {
+  user_id: string;
+  email: string;
+  status: 'resent';
+  invite_link: string;
+}
+
+export interface ResendInviteViewModel {
+  userId: string;
+  email: string;
+  status: 'resent';
+  inviteLink: string;
+}
+
+export type ResendInviteStatus = 'released' | 'processing' | 'completed' | 'ambiguous';
+
+export interface ResendInviteStatusResponse {
+  user_id: string;
+  status: ResendInviteStatus;
+  invite_link: string | null;
+}
+
+export interface ResendInviteStatusViewModel {
+  userId: string;
+  status: ResendInviteStatus;
+  inviteLink: string | null;
 }
 
 export interface CreateUserRequest {
@@ -494,6 +612,7 @@ export interface CreateUserRequest {
 
 export type RiskLevel = 'Alto' | 'Medio' | 'Baixo';
 export type ManagerRiskLevel = RiskLevel;
+type LegacyRiskLevel = RiskLevel;
 export type Criticality = 'Critica' | 'Alta' | 'Media' | 'Baixa';
 export type OperationalStatus = 'Dentro do SLA' | 'SLA estourado' | 'Recorrente';
 export type ManagerAISourceType =
@@ -517,42 +636,328 @@ export interface ManagerRef {
   name: string;
 }
 
-export interface HospitalTeam {
+export type TeamAssignmentRole = 'member' | 'lead' | 'supervisor' | 'support';
+
+export interface HospitalSector {
   id: string;
-  hospital_id: string;
   name: string;
   description?: string | null;
-  is_active: boolean;
-  created_by?: string | null;
-  updated_by?: string | null;
-  created_at: string;
-  updated_at: string;
+  isActive: boolean;
+}
+
+export interface HospitalSectorCreate {
+  name: string;
+  description?: string | null;
+}
+
+export interface HospitalTeam {
+  id: string;
+  sectorId?: string | null;
+  sectorName?: string | null;
+  name: string;
+  description?: string | null;
+  isActive: boolean;
+  activeDoctorsCount: number;
+  members: HospitalTeamMember[];
 }
 
 export interface HospitalTeamListItem extends HospitalTeam {
-  active_doctors_count: number;
+}
+
+export interface HospitalTeamMember {
+  assignmentId: string;
+  doctorId: string;
+  doctorName: string;
+  role: TeamAssignmentRole;
+  isPrimary: boolean;
+  startedAt: string;
 }
 
 export interface HospitalTeamCreate {
   name: string;
+  sectorId?: string | null;
+  newSectorName?: string | null;
   description?: string | null;
 }
 
 export interface HospitalTeamUpdate {
   name?: string;
+  sectorId?: string | null;
+  newSectorName?: string | null;
   description?: string | null;
-  is_active?: boolean;
+  isActive?: boolean;
 }
 
 export interface DoctorTeamAssignment {
   id: string;
-  hospital_id: string;
-  doctor_id: string;
-  team_id: string;
-  is_primary: boolean;
-  assigned_by?: string | null;
-  created_at: string;
-  ended_at?: string | null;
+  hospitalId: string;
+  doctorId: string;
+  teamId: string;
+  role: TeamAssignmentRole;
+  isPrimary: boolean;
+  assignedBy?: string | null;
+  startedAt: string;
+  endedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DoctorTeamAssignmentCreate {
+  doctorId: string;
+  role: TeamAssignmentRole;
+  isPrimary: boolean;
+}
+
+export interface DoctorTeamAssignmentUpdate {
+  role?: TeamAssignmentRole;
+  isPrimary?: boolean;
+}
+
+export interface MyTeamMember {
+  doctorId: string;
+  doctorName: string;
+  role: TeamAssignmentRole;
+  isPrimary: boolean;
+  todayStatus: 'on_shift' | 'off_shift';
+}
+
+export interface MyTeamSlot {
+  id: string;
+  doctorId: string;
+  doctorName: string;
+  slotDate: string;
+  shift: string;
+  shiftType: string;
+  startTime?: string | null;
+  endTime?: string | null;
+}
+
+export interface MyTeamItem {
+  id: string;
+  name: string;
+  sectorId?: string | null;
+  sectorName?: string | null;
+  description?: string | null;
+  myRole: TeamAssignmentRole;
+  isPrimary: boolean;
+  members: MyTeamMember[];
+  todaySlots: MyTeamSlot[];
+}
+
+export interface MyTeamResponse {
+  date: string;
+  teams: MyTeamItem[];
+}
+
+// Doctor home and mandatory-learning domain contracts. API payloads are
+// snake_case and are normalized by the API adapters before reaching UI code.
+export type CampaignStatus = 'draft' | 'active' | 'archived';
+export type CampaignOverrideAction = 'include' | 'exclude';
+export type LessonCompletionMethod = 'post_test' | 'lesson_marker';
+
+export interface MandatoryCampaignTeamScope {
+  teamId: string;
+  teamName: string;
+}
+
+export interface MandatoryCampaignSectorScope {
+  sectorId: string;
+  sectorName: string;
+}
+
+export interface MandatoryCampaignDoctorOverride {
+  doctorId: string;
+  action: CampaignOverrideAction;
+}
+
+export interface MandatoryCampaignAssignmentSummary {
+  currentCount: number;
+  completedCount: number;
+  pendingCount: number;
+  exitedCount: number;
+}
+
+export interface MandatoryCampaignScope {
+  teams: MandatoryCampaignTeamScope[];
+  sectors: MandatoryCampaignSectorScope[];
+  doctorOverrides: MandatoryCampaignDoctorOverride[];
+}
+
+export interface MandatoryCampaignListItem {
+  id: string;
+  trackId: string;
+  trackTitle: string;
+  status: CampaignStatus;
+  originalDueDate?: string | null;
+  currentDueDate?: string | null;
+  activatedAt?: string | null;
+  activatedBy?: string | null;
+  archivedAt?: string | null;
+  createdBy?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MandatoryCampaignResponse extends MandatoryCampaignListItem {
+  hospitalId: string;
+}
+
+export interface MandatoryCampaign extends MandatoryCampaignListItem {
+  teamScopes: MandatoryCampaignTeamScope[];
+  sectorScopes: MandatoryCampaignSectorScope[];
+  doctorOverrides: MandatoryCampaignDoctorOverride[];
+  assignmentSummary: MandatoryCampaignAssignmentSummary;
+}
+
+export type Campaign = MandatoryCampaign;
+export type CampaignListResponse = MandatoryCampaignListResponse;
+
+export interface MandatoryCampaignListResponse {
+  items: MandatoryCampaignListItem[];
+  nextCursor?: string | null;
+}
+
+export interface MandatoryCampaignCreate {
+  trackId: string;
+}
+
+export interface MandatoryCampaignScopeReplace {
+  teamIds: string[];
+  sectorIds: string[];
+  doctorOverrides: MandatoryCampaignDoctorOverride[];
+}
+
+export interface MandatoryCampaignActivate {
+  currentDueDate: string;
+}
+
+export interface MandatoryCampaignDueDateUpdate {
+  currentDueDate: string;
+}
+
+export interface MandatoryCampaignStatusResponse {
+  id: string;
+  status: CampaignStatus;
+  activatedAt?: string | null;
+  archivedAt?: string | null;
+  originalDueDate?: string | null;
+  currentDueDate?: string | null;
+  assignmentSummary?: MandatoryCampaignAssignmentSummary | null;
+}
+
+export interface MandatoryNextLesson {
+  lesson: {
+    id: string;
+    trackId: string;
+    title: string;
+    description?: string | null;
+    videoUrl: string;
+    durationSeconds: number;
+    position: number;
+  };
+  track: {
+    id: string;
+    title: string;
+  };
+  campaignId: string;
+  applicableDueDate: string;
+  activatedAt: string;
+  isOverdue: boolean;
+  completionMethod: LessonCompletionMethod;
+  startUrl: string;
+}
+
+export interface MandatoryNoNextLesson {
+  lesson: null;
+}
+
+export type MandatoryNextLessonResponse = MandatoryNextLesson | MandatoryNoNextLesson;
+
+export interface LessonCompletionInput {
+  completionMethod: LessonCompletionMethod;
+  testAttemptId?: string;
+  completedAt?: string;
+}
+
+export interface LessonCompletion {
+  id: string;
+  hospitalId: string;
+  doctorId: string;
+  lessonId: string;
+  completionMethod: LessonCompletionMethod;
+  testAttemptId?: string | null;
+  completedAt: string;
+  createdAt: string;
+}
+
+export interface NextShiftTeam {
+  id?: string | null;
+  name?: string | null;
+}
+
+export interface NextShiftSector {
+  id?: string | null;
+  name?: string | null;
+}
+
+export interface NextShiftSlot {
+  id: string;
+  slotDate: string;
+  shift: string;
+  team: NextShiftTeam;
+  sector: NextShiftSector;
+}
+
+export interface NextShiftResponse {
+  slot: NextShiftSlot | null;
+}
+
+export interface MyTeamSummaryItem {
+  id: string;
+  name: string;
+  sectorId?: string | null;
+  sectorName?: string | null;
+  myRole: TeamAssignmentRole;
+  isPrimary: boolean;
+}
+
+export interface MyTeamSummary {
+  teams: MyTeamSummaryItem[];
+}
+
+export type ApiRiskLevel = 'high' | 'medium' | 'low';
+
+export interface CockpitDomainFilters {
+  riskLevel?: RiskLevel | null;
+  teamId?: string | null;
+  trackId?: string | null;
+  doubtStatus?: DoubtStatus | null;
+  hasScheduleExposure?: boolean | null;
+}
+
+export interface EducationalInterventionDomain {
+  id: string;
+  hospitalId: string;
+  teamId: string;
+  teamName?: string | null;
+  doctorId?: string | null;
+  doctorName?: string | null;
+  trackId?: string | null;
+  doubtId?: string | null;
+  originType?: string | null;
+  originFactor?: string | null;
+  riskFactorType?: RiskFactorType | null;
+  title: string;
+  description?: string | null;
+  status: InterventionStatus;
+  responsibleId?: string | null;
+  dueDate?: string | null;
+  resultNote?: string | null;
+  isOverdue: boolean;
+  createdBy?: string | null;
+  updatedBy?: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface PrimaryTeamRef {
@@ -564,15 +969,80 @@ export interface RiskEvidence {
   source: string;
   label: string;
   value?: string | null;
-  reference_id?: string | null;
-  occurred_at?: string | null;
+  referenceId?: string | null;
+  occurredAt?: string | null;
 }
 
-export interface CockpitRiskFactor {
+export interface ManagerCockpitRiskFactor {
   type: RiskFactorType;
   label: string;
   score: number;
   evidences: RiskEvidence[];
+}
+
+export interface ManagerCockpitRiskCounters {
+  doctorsCount: number;
+  pendingDoubtsCount: number;
+  criticalDoubtsCount: number;
+  delayedTracksCount: number;
+  lowTestScoreCount: number;
+  inactiveDoctorsCount: number;
+  openInterventionsCount: number;
+  overdueInterventionsCount: number;
+  scheduleExposuresCount: number;
+}
+
+export interface ManagerCockpitAction {
+  type: string;
+  label: string;
+  href: string;
+  enabled?: boolean;
+  evidenceIds?: string[];
+  disabledReason?: string | null;
+}
+
+export interface ManagerCockpitItem {
+  team: ManagerRef;
+  riskLevel: RiskLevel;
+  riskFactors: ManagerCockpitRiskFactor[];
+  counters: ManagerCockpitRiskCounters;
+  actions: ManagerCockpitAction[];
+  partialData: boolean;
+  partialDataReason?: string | null;
+}
+
+export interface ManagerCockpitFilters {
+  riskLevel?: RiskLevel | null;
+  teamId?: string | null;
+  trackId?: string | null;
+  doubtStatus?: 'pending' | 'answered' | null;
+  hasScheduleExposure?: boolean | null;
+  cursor?: string | null;
+}
+
+export interface ManagerCockpitResponse {
+  filters: ManagerCockpitFilters;
+  availableFilters: { teams: ManagerRef[] };
+  items: ManagerCockpitItem[];
+  generatedAt: string;
+  nextCursor?: string | null;
+}
+
+// Kept for legacy tests and screens that still model the transport response.
+// New API clients must return ManagerCockpitResponse instead.
+export interface CockpitRiskFactor {
+  type: RiskFactorType;
+  label: string;
+  score: number;
+  evidences: LegacyRiskEvidence[];
+}
+
+interface LegacyRiskEvidence {
+  source: string;
+  label: string;
+  value?: string | null;
+  reference_id?: string | null;
+  occurred_at?: string | null;
 }
 
 export interface CockpitRiskCounters {
@@ -591,19 +1061,23 @@ export interface CockpitAction {
   type: string;
   label: string;
   href: string;
+  enabled?: boolean;
+  evidence_ids?: string[];
+  disabled_reason?: string | null;
 }
 
 export interface CockpitItem {
   team: ManagerRef;
-  risk_level: ManagerRiskLevel;
+  risk_level: LegacyRiskLevel;
   risk_factors: CockpitRiskFactor[];
   counters: CockpitRiskCounters;
   actions: CockpitAction[];
-  partial_data: string[];
+  partial_data: boolean;
+  partial_data_reason?: string | null;
 }
 
 export interface CockpitFilters {
-  risk_level?: ManagerRiskLevel | null;
+  risk_level?: ApiRiskLevel | null;
   team_id?: string | null;
   track_id?: string | null;
   doubt_status?: 'pending' | 'answered' | null;
@@ -615,13 +1089,12 @@ export interface CockpitResponse {
   available_filters: { teams: ManagerRef[] };
   items: CockpitItem[];
   generated_at: string;
+  next_cursor?: string | null;
 }
-
-export type ManagerCockpitResponse = CockpitResponse;
 
 export interface DoctorRiskSummary {
   doctor: ManagerRef;
-  risk_level: RiskLevel;
+  risk_level: ApiRiskLevel;
   risk_factors: CockpitRiskFactor[];
   counters: CockpitRiskCounters;
 }
@@ -663,7 +1136,7 @@ export interface ScheduleSignal {
 
 export interface TeamDossier {
   team: ManagerRef;
-  risk_level: RiskLevel;
+  risk_level: ApiRiskLevel;
   risk_factors: CockpitRiskFactor[];
   doctors: DoctorRiskSummary[];
   critical_tracks: TrackDossierSummary[];
@@ -691,7 +1164,7 @@ export interface DoctorEngagementSummary {
 export interface DoctorDossier {
   doctor: ManagerRef;
   primary_team?: ManagerRef | null;
-  risk_level: RiskLevel;
+  risk_level: ApiRiskLevel;
   risk_factors: CockpitRiskFactor[];
   tracks: DoctorTrackDossierSummary[];
   doubts: DoubtDossierSummary[];
@@ -791,59 +1264,38 @@ export interface DoubtCriticalityUpdate {
 
 export type InterventionStatus = 'open' | 'in_progress' | 'completed' | 'cancelled';
 
-export interface EducationalIntervention {
-  id: string;
-  hospital_id: string;
-  team_id: string;
-  team_name?: string | null;
-  doctor_id?: string | null;
-  doctor_name?: string | null;
-  track_id?: string | null;
-  doubt_id?: string | null;
-  origin_type?: string | null;
-  origin_factor?: string | null;
-  title: string;
-  description?: string | null;
-  status: InterventionStatus;
-  responsible_id?: string | null;
-  due_date?: string | null;
-  result_note?: string | null;
-  is_overdue: boolean;
-  created_by?: string | null;
-  updated_by?: string | null;
-  created_at: string;
-  updated_at: string;
-}
+export type EducationalIntervention = EducationalInterventionDomain;
 
 export interface InterventionCreate {
-  team_id: string;
-  doctor_id?: string;
-  track_id?: string;
-  doubt_id?: string;
-  origin_type?: string;
-  origin_factor?: string;
+  teamId: string;
+  doctorId?: string;
+  trackId?: string;
+  doubtId?: string;
+  originType?: string;
+  originFactor?: string;
+  riskFactorType?: RiskFactorType;
   title: string;
   description?: string;
-  responsible_id?: string;
-  due_date?: string;
+  responsibleId?: string;
+  dueDate?: string;
 }
 
 export interface InterventionUpdate {
   title?: string;
   description?: string;
   status?: InterventionStatus;
-  responsible_id?: string;
-  due_date?: string;
-  result_note?: string;
+  responsibleId?: string;
+  dueDate?: string;
+  resultNote?: string;
 }
 
 export interface InterventionFilters {
-  team_id?: string | null;
-  doctor_id?: string | null;
-  track_id?: string | null;
-  doubt_id?: string | null;
+  teamId?: string | null;
+  doctorId?: string | null;
+  trackId?: string | null;
+  doubtId?: string | null;
   status?: InterventionStatus | null;
-  is_overdue?: boolean | null;
+  isOverdue?: boolean | null;
 }
 
 export interface ManagerAIQueuedResponse {
@@ -885,11 +1337,251 @@ export interface ManagerAIPatternSummaryResult {
   factors_used: string[];
 }
 
-export type ManagerAITaskStatusValue = 'queued' | 'running' | 'completed' | 'failed';
+export type ManagerAITaskStatusValue = 'PENDING' | 'STARTED' | 'SUCCESS' | 'FAILURE' | 'REVOKED';
 
 export interface ManagerAITaskStatus<T = unknown> {
   task_id: string;
   status: ManagerAITaskStatusValue;
   result?: T | null;
   error?: string | null;
+}
+
+// ── PA Results Types ─────────────────────────────────────────────────────────
+
+export type PACampaignStatus = 'draft' | 'active' | 'archived';
+export type PASelectionSource = 'effective_scope' | 'explicit_inclusion' | 'history' | 't0';
+export type PAVersionType = 'initial' | 'correction' | 'void' | 'reopen';
+export type PAEntryStatus = 'active' | 'void';
+export type PAAnalysisWindowDays = 30 | 60 | 90;
+export type PAAnalysisAvailability = 'available' | 'missing' | 'void' | 'excluded';
+export type PAAnalysisRateState = 'available' | 'not_applicable';
+export type PAAnalysisComparisonState =
+  | 'available'
+  | 't0_pending'
+  | 'window_incomplete'
+  | 'inactive_context';
+export type PAT0Status = 'fixed' | 'pending';
+export type PAT0PendingReason = 'no_eligible_doctors' | 'completion_below_threshold';
+
+export interface PACampaign {
+  id: string;
+  trackTitle: string;
+  status: PACampaignStatus;
+  isActive: boolean;
+  hasHistory: boolean;
+  hasT0: boolean;
+}
+
+export interface PASector {
+  id: string;
+  name: string;
+  isActive: boolean;
+  selectionSources: PASelectionSource[];
+  hasHistory: boolean;
+  hasT0: boolean;
+}
+
+export interface PAInsurancePlan {
+  id: string;
+  displayName: string;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PAInsurancePlanStatus {
+  id: string;
+  isActive: boolean;
+  updatedAt: string;
+}
+
+export interface PACounters {
+  paVisits: number;
+  paOriginatedAdmissions: number;
+  wardOriginatedRequests: number;
+  wardDenials: number;
+  icuOriginatedRequests: number;
+  icuAsWardCases: number;
+}
+
+export interface PACountersNullable {
+  paVisits: number | null;
+  paOriginatedAdmissions: number | null;
+  wardOriginatedRequests: number | null;
+  wardDenials: number | null;
+  icuOriginatedRequests: number | null;
+  icuAsWardCases: number | null;
+}
+
+export interface PAEntry extends PACountersNullable {
+  entryId: string;
+  sectorId: string;
+  insurancePlanId: string;
+  competenceMonth: string;
+  currentVersionId: string | null;
+  status: PAEntryStatus;
+  versionType: PAVersionType;
+  reason: string | null;
+  createdBy: string;
+  createdByName: string;
+  createdAt: string;
+}
+
+export interface PAChangedField {
+  field: string;
+  previousValue: unknown;
+  newValue: unknown;
+}
+
+export interface PAVersion extends PACountersNullable {
+  entryId: string;
+  versionId: string;
+  versionType: PAVersionType;
+  status: PAEntryStatus;
+  sectorId: string;
+  insurancePlanId: string;
+  competenceMonth: string;
+  previousVersionId: string | null;
+  reason: string | null;
+  createdBy: string;
+  createdByName: string;
+  createdAt: string;
+  changedFields: PAChangedField[];
+}
+
+export interface PAListResponse<T> {
+  items: T[];
+  nextCursor: string | null;
+}
+
+export interface PAEntryFilters {
+  cursor?: string | null;
+  limit?: number;
+  sectorId?: string | null;
+  insurancePlanId?: string | null;
+  competenceFrom?: string | null;
+  competenceTo?: string | null;
+  includeVoid?: boolean;
+}
+
+export interface PAHistoryFilters {
+  sectorId: string;
+  insurancePlanId: string;
+  competenceMonth?: string | null;
+  versionType?: PAVersionType | null;
+  status?: PAEntryStatus | null;
+  entryId?: string | null;
+  versionId?: string | null;
+  cursor?: string | null;
+  limit?: number;
+}
+
+export interface PAInsurancePlanStatusUpdate {
+  isActive: boolean;
+  campaignId?: string | null;
+  sectorId?: string | null;
+  reason: string;
+}
+
+export interface PAEntryCreate extends PACounters {
+  sectorId: string;
+  competenceMonth: string;
+  insurancePlanId: string;
+}
+
+export interface PAEntryCorrection extends PACounters {
+  expectedVersionId: string;
+  reason: string;
+}
+
+export interface PAEntryVoid {
+  expectedVersionId: string;
+  reason: string;
+}
+
+export interface PAEntryReopen extends PACounters {
+  expectedVersionId: string;
+  reason: string;
+}
+
+export interface PAAnalysisRate {
+  numerator: number | null;
+  denominator: number | null;
+  percentage: number | null;
+  state: PAAnalysisRateState;
+}
+
+export interface PAAnalysisRates {
+  paConversion: PAAnalysisRate;
+  wardDenial: PAAnalysisRate;
+  icuReclassification: PAAnalysisRate;
+}
+
+export interface PAAnalysisT0 {
+  status: PAT0Status;
+  pendingReason: PAT0PendingReason | null;
+  effectiveAt: string | null;
+  fixedAt: string | null;
+  eligibleCount: number;
+  completedCount: number;
+  adherenceState: PAAnalysisRateState;
+  adherencePercentage: number | null;
+}
+
+export interface PAAnalysisMonthly extends PACountersNullable {
+  competenceMonth: string;
+  availability: PAAnalysisAvailability;
+  rates: PAAnalysisRates;
+}
+
+export interface PAConsolidatedPeriod extends PACounters {
+  rates: PAAnalysisRates;
+}
+
+export interface PAAnalysisPeriod {
+  months: string[];
+  consolidated: PAConsolidatedPeriod | null;
+}
+
+export interface PAAbsoluteDifferences extends PACounters {}
+
+export interface PAPercentagePointDifferences {
+  paConversion: number | null;
+  wardDenial: number | null;
+  icuReclassification: number | null;
+}
+
+export interface PAAnalysisComparison {
+  state: PAAnalysisComparisonState;
+  before: PAAnalysisPeriod;
+  after: PAAnalysisPeriod;
+  absoluteDifferences: PAAbsoluteDifferences | null;
+  percentagePointDifferences: PAPercentagePointDifferences | null;
+  label: string;
+}
+
+export interface PAAnalysisContext {
+  campaignId: string;
+  sectorId: string;
+  insurancePlanId: string;
+  windowDays: PAAnalysisWindowDays;
+  campaignActive: boolean;
+  sectorActive: boolean;
+  insurancePlanActive: boolean;
+}
+
+export interface PAAnalysis {
+  context: PAAnalysisContext;
+  t0: PAAnalysisT0;
+  monthly: PAAnalysisMonthly[];
+  comparison: PAAnalysisComparison;
+  pendingCompetences: string[];
+  voidCompetences: string[];
+}
+
+export interface PAContext {
+  campaignId: string;
+  sectorId: string;
+  insurancePlanId: string;
+  windowDays: PAAnalysisWindowDays;
 }

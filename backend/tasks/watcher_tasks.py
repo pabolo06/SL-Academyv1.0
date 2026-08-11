@@ -27,7 +27,10 @@ def weekly_watcher(self):
     try:
         db = Database.get_client()
         tracks_resp = (
-            db.table("tracks").select("id, title, hospital_id").is_("deleted_at", "null").execute()
+            db.table("tracks")
+            .select("id, title, hospital_id")
+            .is_("deleted_at", "null")
+            .execute()
         )
         tracks = tracks_resp.data or []
         if not tracks:

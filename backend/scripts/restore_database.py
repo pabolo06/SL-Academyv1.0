@@ -12,7 +12,9 @@ from datetime import datetime
 from pathlib import Path
 
 # Configure logging
-logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
+logging.basicConfig(
+    level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s"
+)
 logger = logging.getLogger(__name__)
 
 # Configuration
@@ -37,7 +39,12 @@ def list_available_backups(backup_path: Path):
         file_size = backup_file.stat().st_size / (1024 * 1024)  # MB
 
         backups.append(
-            {"file": backup_file, "name": backup_file.name, "date": file_time, "size_mb": file_size}
+            {
+                "file": backup_file,
+                "name": backup_file.name,
+                "date": file_time,
+                "size_mb": file_size,
+            }
         )
 
     # Sort by date (newest first)
@@ -63,7 +70,10 @@ def decompress_backup(backup_file: Path) -> Path:
         logger.info(f"Decompressing backup: {backup_file}")
 
         result = subprocess.run(
-            ["gzip", "-d", "-k", str(backup_file)], capture_output=True, text=True, timeout=300
+            ["gzip", "-d", "-k", str(backup_file)],
+            capture_output=True,
+            text=True,
+            timeout=300,
         )
 
         if result.returncode == 0:
@@ -180,7 +190,9 @@ def main():
 
     # Get user selection
     try:
-        selection = input(f"Select backup to restore (1-{len(backups)}) or 'q' to quit: ")
+        selection = input(
+            f"Select backup to restore (1-{len(backups)}) or 'q' to quit: "
+        )
 
         if selection.lower() == "q":
             logger.info("Restore cancelled")

@@ -13,8 +13,6 @@ import sys
 from typing import Any, Optional
 from unittest.mock import MagicMock, patch
 
-import pytest
-
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 for _key, _value in {
@@ -99,6 +97,12 @@ class _Query:
     def lt(self, field: str, value: Any):
         return self
 
+    def gte(self, field: str, value: Any):
+        return self
+
+    def lte(self, field: str, value: Any):
+        return self
+
     def order(self, *_args, **_kw):
         return self
 
@@ -181,7 +185,11 @@ class _FakeDb:
                 {**team_row, "id": OTHER_TEAM_ID, "hospital_id": OTHER_HOSPITAL_ID}
             )
             doctors.append(
-                {**doctor_row, "id": OTHER_DOCTOR_PROFILE_ID, "hospital_id": OTHER_HOSPITAL_ID}
+                {
+                    **doctor_row,
+                    "id": OTHER_DOCTOR_PROFILE_ID,
+                    "hospital_id": OTHER_HOSPITAL_ID,
+                }
             )
 
         self.rows = {
@@ -210,8 +218,11 @@ def _client() -> TestClient:
 
 def _auth_patches(user: dict):
     return (
-        patch("middleware.auth.session_manager.get_session", return_value=user),
-        patch("utils.session.session_manager.get_session", return_value=user),
+        patch("middleware.auth.session_manager.get_session", return_value=None),
+        patch(
+            "middleware.auth.SessionValidationMiddleware._get_session_from_bearer",
+            return_value=user,
+        ),
     )
 
 
@@ -243,7 +254,9 @@ class TestDoctorCannotAccessManagerEndpoints:
 
     def test_doctor_doctor_dossier_returns_403(self) -> None:
         with _auth_patches(MOCK_DOCTOR)[0], _auth_patches(MOCK_DOCTOR)[1]:
-            response = _client().get(f"/api/manager/doctors/{DOCTOR_PROFILE_ID}/dossier")
+            response = _client().get(
+                f"/api/manager/doctors/{DOCTOR_PROFILE_ID}/dossier"
+            )
         assert response.status_code == 403
 
     def test_doctor_track_indicators_returns_403(self) -> None:
@@ -385,7 +398,8 @@ class TestCrossTenantIsolation:
         patches = _auth_patches(MOCK_MANAGER)
         with patches[0], patches[1]:
             with patch(
-                "services.educational_intervention_service.get_admin_db", return_value=db
+                "services.educational_intervention_service.get_admin_db",
+                return_value=db,
             ):
                 response = _client().get("/api/manager/interventions")
 
@@ -400,7 +414,8 @@ class TestCrossTenantIsolation:
         patches = _auth_patches(MOCK_MANAGER)
         with patches[0], patches[1]:
             with patch(
-                "services.educational_intervention_service.get_admin_db", return_value=db
+                "services.educational_intervention_service.get_admin_db",
+                return_value=db,
             ):
                 response = _client().patch(
                     f"/api/manager/interventions/{INTERVENTION_ID}",
@@ -416,7 +431,8 @@ class TestCrossTenantIsolation:
         patches = _auth_patches(MOCK_MANAGER)
         with patches[0], patches[1]:
             with patch(
-                "services.educational_intervention_service.get_admin_db", return_value=db
+                "services.educational_intervention_service.get_admin_db",
+                return_value=db,
             ):
                 response = _client().get(
                     f"/api/manager/interventions?doctor_id={OTHER_DOCTOR_PROFILE_ID}"
@@ -432,7 +448,8 @@ class TestCrossTenantIsolation:
         patches = _auth_patches(MOCK_MANAGER)
         with patches[0], patches[1]:
             with patch(
-                "services.educational_intervention_service.get_admin_db", return_value=db
+                "services.educational_intervention_service.get_admin_db",
+                return_value=db,
             ):
                 response = _client().get(
                     "/api/manager/interventions"
@@ -449,7 +466,8 @@ class TestCrossTenantIsolation:
         patches = _auth_patches(MOCK_MANAGER)
         with patches[0], patches[1]:
             with patch(
-                "services.educational_intervention_service.get_admin_db", return_value=db
+                "services.educational_intervention_service.get_admin_db",
+                return_value=db,
             ):
                 response = _client().get(
                     "/api/manager/interventions"
@@ -468,7 +486,10 @@ class TestCrossTenantIsolation:
             with patch("services.team_service.get_admin_db", return_value=db):
                 response = _client().post(
                     f"/api/manager/teams/{TEAM_ID}/doctors/{DOCTOR_PROFILE_ID}",
-                    headers={"Idempotency-Key": "idem-cross-assign"},
+                    headers={
+                        "Idempotency-Key": "idem-cross-assign",
+                        "Origin": "http://localhost:3000",
+                    },
                 )
 
         assert response.status_code in (404, 500)
@@ -481,7 +502,10 @@ class TestCrossTenantIsolation:
             with patch("services.team_service.get_admin_db", return_value=db):
                 response = _client().delete(
                     f"/api/manager/teams/{TEAM_ID}/doctors/{DOCTOR_PROFILE_ID}",
-                    headers={"Idempotency-Key": "idem-cross-remove"},
+                    headers={
+                        "Idempotency-Key": "idem-cross-remove",
+                        "Origin": "http://localhost:3000",
+                    },
                 )
 
         assert response.status_code in (404, 500)
@@ -628,4 +652,6 @@ class TestIdempotencyKeyRequired:
         with patches[0], patches[1]:
             response = _client().post("/api/manager/interventions", json=payload)
         assert response.status_code == 400
-        assert "Idempotency-Key" in response.json().get("detail", "")
+        detail = response.json()["detail"]
+        assert detail["code"] == "REQUEST_VALIDATION_ERROR"
+        assert "Idempotency-Key" in detail["message"]

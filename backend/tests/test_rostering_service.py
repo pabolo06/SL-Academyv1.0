@@ -11,9 +11,9 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, patch  # noqa: E402
 
-import pytest
+import pytest  # noqa: E402
 
 
 def _clear_service():
@@ -75,7 +75,9 @@ def _table_select_eq_single(data):
     """Chain: .select().eq().single().execute()"""
     t = MagicMock()
     ex = _mk_exec(data)
-    (t.select.return_value.eq.return_value.single.return_value.execute.return_value) = ex
+    (
+        t.select.return_value.eq.return_value.single.return_value.execute.return_value
+    ) = ex
     return t
 
 
@@ -247,7 +249,11 @@ async def test_request_shift_swap_valid():
     # 2. schedule_slots — full slot for cred check (.select().eq().single().execute())
     # 3. shift_swap_requests — existing pending (.select().eq().eq().execute())
     # 4. shift_swap_requests — insert (.insert().execute())
-    slot_data = {"id": "slot-1", "doctor_id": "doc-1", "schedules": {"hospital_id": "hosp-1"}}
+    slot_data = {
+        "id": "slot-1",
+        "doctor_id": "doc-1",
+        "schedules": {"hospital_id": "hosp-1"},
+    }
     slot_full = {"schedules": {"id": "sched-1", "required_track_id": None}}
 
     mock_db = MagicMock()
@@ -280,7 +286,11 @@ async def test_request_shift_swap_valid():
 @pytest.mark.asyncio
 async def test_request_shift_swap_invalid_slot():
     """request_shift_swap returns error when slot doesn't belong to requester."""
-    slot_data = {"id": "slot-1", "doctor_id": "doc-99", "schedules": {"hospital_id": "hosp-1"}}
+    slot_data = {
+        "id": "slot-1",
+        "doctor_id": "doc-99",
+        "schedules": {"hospital_id": "hosp-1"},
+    }
 
     mock_db = MagicMock()
     mock_db.table.side_effect = [_table_select_eq_single(slot_data)]
@@ -304,7 +314,11 @@ async def test_request_shift_swap_invalid_slot():
 @pytest.mark.asyncio
 async def test_request_shift_swap_duplicate_pending():
     """request_shift_swap returns error when a pending swap already exists."""
-    slot_data = {"id": "slot-1", "doctor_id": "doc-1", "schedules": {"hospital_id": "hosp-1"}}
+    slot_data = {
+        "id": "slot-1",
+        "doctor_id": "doc-1",
+        "schedules": {"hospital_id": "hosp-1"},
+    }
     slot_full = {"schedules": {"id": "sched-1", "required_track_id": None}}
 
     mock_db = MagicMock()

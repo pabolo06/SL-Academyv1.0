@@ -11,6 +11,10 @@ from supabase import Client
 logger = logging.getLogger(__name__)
 
 
+class PurgeDependencyUnavailable(RuntimeError):
+    """Raised when the database cannot complete a purge query."""
+
+
 class PurgeService:
     """Service for permanently purging soft-deleted records"""
 
@@ -58,7 +62,9 @@ class PurgeService:
             Dict with table_name, count, and status
         """
         try:
-            hospital_filter_column = "id" if table_name == "hospitals" else "hospital_id"
+            hospital_filter_column = (
+                "id" if table_name == "hospitals" else "hospital_id"
+            )
 
             # First, count records to be purged
             count_response = (
@@ -81,7 +87,9 @@ class PurgeService:
                 return {"table": table_name, "count": 0, "status": "no_records"}
 
             if dry_run:
-                logger.info(f"[DRY RUN] Would purge {record_count} records from {table_name}")
+                logger.info(
+                    f"[DRY RUN] Would purge {record_count} records from {table_name}"
+                )
                 return {"table": table_name, "count": record_count, "status": "dry_run"}
 
             # Permanently delete records
@@ -100,12 +108,19 @@ class PurgeService:
 
             return {"table": table_name, "count": deleted_count, "status": "success"}
 
-        except Exception as e:
-            logger.error(f"Error purging {table_name}: {str(e)}")
-            return {"table": table_name, "count": 0, "status": "error", "error": str(e)}
+        except Exception as exc:
+            logger.error(
+                "Purge query failed.",
+                extra={"table": table_name, "error_type": type(exc).__name__},
+            )
+            raise PurgeDependencyUnavailable(
+                f"Purge query unavailable for table {table_name}"
+            ) from exc
 
     @staticmethod
-    async def purge_all_tables(db: Client, hospital_id: str, dry_run: bool = False) -> dict:
+    async def purge_all_tables(
+        db: Client, hospital_id: str, dry_run: bool = False
+    ) -> dict:
         """
         Purge soft-deleted records from all tables
 
@@ -141,7 +156,12 @@ class PurgeService:
             if result["status"] == "success" or result["status"] == "dry_run":
                 total_purged += result["count"]
             elif result["status"] == "error":
-                errors.append({"table": table_name, "error": result.get("error")})
+                errors.append(
+                    {
+                        "table": table_name,
+                        "error_code": result.get("error_code", "PURGE_FAILED"),
+                    }
+                )
 
         summary = {
             "cutoff_date": cutoff_date,
@@ -149,6 +169,7 @@ class PurgeService:
             "total_purged": total_purged,
             "tables_processed": len(results),
             "results": results,
+            "purged_by_table": {item["table"]: item["count"] for item in results},
             "errors": errors,
         }
 

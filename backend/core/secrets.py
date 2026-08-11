@@ -67,7 +67,9 @@ def _get_secrets_from_aws() -> Dict[str, Any]:
 
             if error_code == "ResourceNotFoundException":
                 logger.error(f"Secret not found: {secret_name}")
-                raise RuntimeError(f"Secret {secret_name} not found in AWS Secrets Manager")
+                raise RuntimeError(
+                    f"Secret {secret_name} not found in AWS Secrets Manager"
+                )
             elif error_code == "InvalidRequestException":
                 logger.error(f"Invalid request for secret: {secret_name}")
                 raise RuntimeError(f"Invalid request for secret {secret_name}")

@@ -75,12 +75,15 @@ async def upload_image(
 
         try:
             svc.storage.from_("images").upload(
-                path=storage_path, file=file_content, file_options={"content-type": mime_type}
+                path=storage_path,
+                file=file_content,
+                file_options={"content-type": mime_type},
             )
         except Exception as e:
             logger.error(f"Supabase storage upload failed: {str(e)}")
             raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to upload image"
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to upload image",
             )
 
         # Log file upload
@@ -153,24 +156,32 @@ async def create_video_presigned_upload(
     Bypasses RLS entirely — service client generates the signed URL.
     """
     if current_user.get("role") != "manager":
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Managers only")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Managers only"
+        )
     try:
         from core.database import Database
 
         svc = Database.get_client()
-        storage_path = _hospital_scoped_video_path(body.path, current_user["hospital_id"])
+        storage_path = _hospital_scoped_video_path(
+            body.path, current_user["hospital_id"]
+        )
         result = svc.storage.from_("videos").create_signed_upload_url(storage_path)
         # storage3 v0.9.0 returns TypedDict with snake_case keys: path, signed_url, token
         # Older versions may use camelCase signedURL — check both
         token = result.get("token")
-        signed_url = result.get("signedURL") or result.get("signed_url") or result.get("url")
+        signed_url = (
+            result.get("signedURL") or result.get("signed_url") or result.get("url")
+        )
         if not token:
             # Extract token from signed_url as fallback
             if signed_url and "token=" in signed_url:
                 token = signed_url.split("token=")[-1]
         if not token:
             logger.error(f"create_signed_upload_url returned no token: {result}")
-            raise HTTPException(status_code=500, detail="Failed to generate presigned URL")
+            raise HTTPException(
+                status_code=500, detail="Failed to generate presigned URL"
+            )
         # Return token + path so frontend can construct the URL itself
         # (avoids double-slash bug in storage3 httpx base_url construction)
         return {"token": token, "path": storage_path}
@@ -191,12 +202,16 @@ async def sign_video_url(
     Uses service client to bypass RLS on storage.objects.
     """
     if current_user.get("role") != "manager":
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Managers only")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Managers only"
+        )
     try:
         from core.database import Database
 
         svc = Database.get_client()
-        storage_path = _hospital_scoped_video_path(body.path, current_user["hospital_id"])
+        storage_path = _hospital_scoped_video_path(
+            body.path, current_user["hospital_id"]
+        )
         response = svc.storage.from_("videos").create_signed_url(
             path=storage_path,
             expires_in=31536000,
@@ -214,7 +229,9 @@ async def sign_video_url(
 
 @router.post("/spreadsheet")
 async def upload_spreadsheet(
-    request: Request, file: UploadFile = File(...), current_user: dict = Depends(get_current_user)
+    request: Request,
+    file: UploadFile = File(...),
+    current_user: dict = Depends(get_current_user),
 ):
     """
     Upload and parse spreadsheet file

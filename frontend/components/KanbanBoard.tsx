@@ -1,305 +1,74 @@
 'use client';
 
-import React, { useState, useCallback, useRef, useEffect, memo } from 'react';
+import React, { memo, useMemo, useRef, useState } from 'react';
 import {
   DndContext,
+  DragEndEvent,
   DragOverlay,
+  DragOverEvent,
+  DragStartEvent,
   PointerSensor,
+  useDraggable,
+  useDroppable,
   useSensor,
   useSensors,
-  useDroppable,
-  useDraggable,
-  DragStartEvent,
-  DragEndEvent,
-  DragOverEvent,
 } from '@dnd-kit/core';
-import { motion, AnimatePresence } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
-  X,
-  UserPlus,
-  GripVertical,
-  CheckCircle2,
   AlertCircle,
-  Pencil,
-  Trash2,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  GripVertical,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+  UserPlus,
+  X,
 } from 'lucide-react';
-import { CustomShift, Doctor, Schedule, ScheduleSlot } from '@/types';
+import {
+  CustomShift,
+  Doctor,
+  HospitalTeamListItem,
+  Schedule,
+  ScheduleSlot,
+  ShiftType,
+} from '@/types';
 import { scheduleApi } from '@/lib/api';
-import { isShiftType } from '@/lib/schedule-utils';
 
-// ── Default shifts ─────────────────────────────────────────────────────────────
 const DEFAULT_SHIFTS: CustomShift[] = [
-  { id: 'morning',   label: 'Manhã',  startTime: '06:00', endTime: '14:00', color: 'amber'  },
-  { id: 'afternoon', label: 'Tarde',  startTime: '14:00', endTime: '22:00', color: 'blue'   },
-  { id: 'night',     label: 'Noite',  startTime: '22:00', endTime: '06:00', color: 'violet' },
+  { id: 'morning', label: 'Manhã', startTime: '06:00', endTime: '14:00', color: 'amber' },
+  { id: 'afternoon', label: 'Tarde', startTime: '14:00', endTime: '22:00', color: 'blue' },
+  { id: 'night', label: 'Noite', startTime: '22:00', endTime: '06:00', color: 'violet' },
 ];
 
-const SHIFT_COLORS: Record<string, { bg: string; border: string; badge: string; dot: string }> = {
-  amber:   { bg: 'bg-[#E9C349]/10', border: 'border-[#E9C349]/30', badge: 'bg-[#E9C349]/20 text-[#E9C349]',   dot: 'bg-[#E9C349]'   },
-  blue:    { bg: 'bg-[#00dce5]/10', border: 'border-[#00dce5]/30', badge: 'bg-[#00dce5]/20 text-[#00dce5]',   dot: 'bg-[#00dce5]'   },
-  violet:  { bg: 'bg-violet-500/10', border: 'border-violet-500/30', badge: 'bg-violet-500/20 text-violet-400', dot: 'bg-violet-400'  },
-  emerald: { bg: 'bg-emerald-500/10', border: 'border-emerald-500/30', badge: 'bg-emerald-500/20 text-emerald-400', dot: 'bg-emerald-400' },
-  rose:    { bg: 'bg-rose-500/10', border: 'border-rose-500/30', badge: 'bg-rose-500/20 text-rose-400',       dot: 'bg-rose-400'    },
-  cyan:    { bg: 'bg-cyan-500/10', border: 'border-cyan-500/30', badge: 'bg-cyan-500/20 text-cyan-400',       dot: 'bg-cyan-400'    },
+const SHIFT_COLORS: Record<CustomShift['color'], { bg: string; border: string; text: string; dot: string }> = {
+  amber: { bg: 'bg-[#E9C349]/10', border: 'border-[#E9C349]/30', text: 'text-[#E9C349]', dot: 'bg-[#E9C349]' },
+  blue: { bg: 'bg-[#00dce5]/10', border: 'border-[#00dce5]/30', text: 'text-[#00dce5]', dot: 'bg-[#00dce5]' },
+  violet: { bg: 'bg-violet-500/10', border: 'border-violet-500/30', text: 'text-violet-300', dot: 'bg-violet-400' },
+  emerald: { bg: 'bg-emerald-500/10', border: 'border-emerald-500/30', text: 'text-emerald-300', dot: 'bg-emerald-400' },
+  rose: { bg: 'bg-rose-500/10', border: 'border-rose-500/30', text: 'text-rose-300', dot: 'bg-rose-400' },
+  cyan: { bg: 'bg-cyan-500/10', border: 'border-cyan-500/30', text: 'text-cyan-300', dot: 'bg-cyan-400' },
 };
 
-interface DragPayload {
-  type?: 'sidebar' | 'slot';
-  doctorId?: string;
-  doctorName?: string;
-  slotId?: string;
+interface SlotEditorState {
+  mode: 'create' | 'edit' | 'classify';
+  slot?: ScheduleSlot;
+  slotDate: string;
+  shiftType: ShiftType;
+  initialDoctorId?: string;
+  initialTeamId?: string;
 }
 
-function getErrorMessage(error: unknown, fallback: string) {
-  return error instanceof Error ? error.message : fallback;
+interface SlotFormState {
+  doctorId: string;
+  teamId: string;
+  slotDate: string;
+  shiftType: ShiftType;
+  notes: string;
 }
 
-// ── Doctor pill (draggable from sidebar) ───────────────────────────────────────
-const DoctorPill = memo(({ doctor }: { doctor: Doctor }) => {
-  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
-    id: `sidebar::${doctor.id}`,
-    data: { type: 'sidebar', doctorId: doctor.id, doctorName: doctor.fullName },
-  });
-  const initials = doctor.fullName.split(' ').slice(0, 2).map((n: string) => n[0]).join('').toUpperCase();
-  return (
-    <div
-      ref={setNodeRef}
-      {...listeners}
-      {...attributes}
-      className={`flex items-center gap-3 px-4 py-3 rounded-xl border border-white/5 bg-white/5 cursor-grab active:cursor-grabbing select-none transition-all ${isDragging ? 'opacity-30' : 'hover:bg-white/10 hover:border-white/15'}`}
-    >
-      <div className="w-7 h-7 rounded-full bg-[#E9C349]/20 border border-[#E9C349]/30 flex items-center justify-center text-[9px] font-black text-[#E9C349] flex-shrink-0">
-        {initials}
-      </div>
-      <span className="text-[11px] font-bold text-white truncate flex-1">{doctor.fullName}</span>
-      <GripVertical size={12} className="text-white/20 flex-shrink-0" />
-    </div>
-  );
-});
-DoctorPill.displayName = 'DoctorPill';
-
-// ── Slot card (draggable from cell) ────────────────────────────────────────────
-const SlotCard = memo(({
-  slot, doctorName, shiftColor, onRemove, isPublished,
-}: {
-  slot: ScheduleSlot;
-  doctorName: string;
-  shiftColor: typeof SHIFT_COLORS[string];
-  onRemove: (id: string) => void;
-  isPublished?: boolean;
-}) => {
-  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
-    id: `slot::${slot.id}`,
-    data: { type: 'slot', slotId: slot.id, doctorId: slot.doctorId, doctorName },
-  });
-  const initials = doctorName.split(' ').slice(0, 2).map((n: string) => n[0]).join('').toUpperCase();
-  return (
-    <motion.div
-      ref={setNodeRef}
-      layout
-      initial={{ opacity: 0, scale: 0.92 }}
-      animate={{ opacity: isDragging ? 0.3 : 1, scale: 1 }}
-      exit={{ opacity: 0, scale: 0.92 }}
-      className={`flex items-center gap-2 px-3 py-2 rounded-lg border ${shiftColor.bg} ${shiftColor.border} group cursor-grab active:cursor-grabbing select-none relative`}
-      {...listeners}
-      {...attributes}
-    >
-      {isPublished && (
-        <div className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-[#00dce5] border border-[#0a1628]" title="Publicado" />
-      )}
-      <div className={`w-5 h-5 rounded-full ${shiftColor.badge} flex items-center justify-center text-[8px] font-black flex-shrink-0`}>
-        {initials}
-      </div>
-      <span className="text-[10px] font-bold text-white truncate flex-1">{doctorName}</span>
-      <button
-        onPointerDown={(e) => e.stopPropagation()}
-        onClick={(e) => { e.stopPropagation(); onRemove(slot.id); }}
-        className="opacity-0 group-hover:opacity-100 transition-opacity text-white/40 hover:text-rose-400 flex-shrink-0"
-      >
-        <X size={10} />
-      </button>
-    </motion.div>
-  );
-});
-SlotCard.displayName = 'SlotCard';
-
-// ── Droppable cell ─────────────────────────────────────────────────────────────
-const DropCell = memo(({
-  cellId, slots, doctors, shift, onRemove, isOver, isPublished, onTapToAssign,
-}: {
-  cellId: string;
-  slots: ScheduleSlot[];
-  doctors: Doctor[];
-  shift: CustomShift;
-  onRemove: (id: string) => void;
-  isOver: boolean;
-  isPublished?: boolean;
-  onTapToAssign?: () => void;
-}) => {
-  const { setNodeRef } = useDroppable({ id: cellId });
-  const color = SHIFT_COLORS[shift.color];
-  const isEmpty = slots.length === 0;
-  return (
-    <div
-      ref={setNodeRef}
-      className={`min-h-[110px] p-2.5 rounded-xl border transition-all duration-150 space-y-1.5 ${
-        isOver
-          ? `${color.bg} ${color.border} border-dashed`
-          : isEmpty
-            ? 'border-white/[0.04] hover:border-white/10 hover:bg-white/[0.02]'
-            : 'border-transparent hover:border-white/5 hover:bg-white/[0.02]'
-      }`}
-    >
-      <AnimatePresence>
-        {slots.map((slot) => {
-          const doctor = doctors.find((d) => d.id === slot.doctorId);
-          return (
-            <SlotCard
-              key={slot.id}
-              slot={slot}
-              doctorName={doctor?.fullName || slot.doctorEmail || 'Dr.'}
-              shiftColor={color}
-              onRemove={onRemove}
-              isPublished={isPublished}
-            />
-          );
-        })}
-      </AnimatePresence>
-      {isEmpty && (
-        <div
-          onClick={onTapToAssign}
-          className={`flex items-center justify-center h-10 rounded-lg transition-all duration-150 ${
-            onTapToAssign
-              ? 'cursor-pointer hover:bg-white/5 hover:text-white/30 active:scale-95'
-              : ''
-          } ${
-            isOver
-              ? `border border-dashed ${color.border} ${color.badge.split(' ')[1]} text-[9px] font-black uppercase tracking-widest`
-              : 'text-[8px] text-white/10 font-bold uppercase tracking-widest'
-          }`}
-        >
-          {isOver ? 'Soltar aqui' : onTapToAssign ? '+ Adicionar Médico' : '+ Soltar médico'}
-        </div>
-      )}
-    </div>
-  );
-});
-DropCell.displayName = 'DropCell';
-
-// ── Shift config modal ─────────────────────────────────────────────────────────
-function ShiftModal({
-  shift,
-  onSave,
-  onClose,
-}: {
-  shift?: CustomShift;
-  onSave: (s: CustomShift) => void;
-  onClose: () => void;
-}) {
-  const [label, setLabel] = useState(shift?.label ?? '');
-  const [startTime, setStartTime] = useState(shift?.startTime ?? '00:00');
-  const [endTime, setEndTime] = useState(shift?.endTime ?? '08:00');
-  const [color, setColor] = useState<CustomShift['color']>(shift?.color ?? 'emerald');
-
-  const colors: CustomShift['color'][] = ['amber', 'blue', 'violet', 'emerald', 'rose', 'cyan'];
-
-  return (
-    <motion.div
-      initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
-      onClick={onClose}
-    >
-      <motion.div
-        initial={{ scale: 0.94, y: 10 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.94, y: 10 }}
-        transition={{ type: 'spring', stiffness: 300, damping: 28 }}
-        className="bg-[#0d1c32] border border-white/10 rounded-2xl p-8 w-full max-w-sm shadow-2xl space-y-6"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div>
-          <p className="text-[9px] font-black text-white/30 uppercase tracking-[0.3em] mb-1">
-            {shift ? 'Editar Turno' : 'Novo Turno'}
-          </p>
-          <h3 className="text-xl font-black text-white tracking-tight">Configurar Turno</h3>
-        </div>
-
-        <div className="space-y-4">
-          <div>
-            <label className="text-[9px] font-black text-white/40 uppercase tracking-widest block mb-1.5">Nome</label>
-            <input
-              value={label}
-              onChange={(e) => setLabel(e.target.value)}
-              className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-xl text-sm font-bold text-white placeholder:text-white/20 focus:outline-none focus:border-[#E9C349]/50"
-              placeholder="Ex: Plantão Extra"
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="text-[9px] font-black text-white/40 uppercase tracking-widest block mb-1.5">Início</label>
-              <input
-                type="time"
-                value={startTime}
-                onChange={(e) => setStartTime(e.target.value)}
-                className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-xl text-sm font-bold text-white focus:outline-none focus:border-[#E9C349]/50"
-              />
-            </div>
-            <div>
-              <label className="text-[9px] font-black text-white/40 uppercase tracking-widest block mb-1.5">Fim</label>
-              <input
-                type="time"
-                value={endTime}
-                onChange={(e) => setEndTime(e.target.value)}
-                className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-xl text-sm font-bold text-white focus:outline-none focus:border-[#E9C349]/50"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="text-[9px] font-black text-white/40 uppercase tracking-widest block mb-2">Cor</label>
-            <div className="flex gap-2">
-              {colors.map((c) => (
-                <button
-                  key={c}
-                  onClick={() => setColor(c)}
-                  className={`w-7 h-7 rounded-full transition-all ${SHIFT_COLORS[c].dot} ${color === c ? 'ring-2 ring-white ring-offset-2 ring-offset-[#0d1c32] scale-110' : 'opacity-50 hover:opacity-80'}`}
-                />
-              ))}
-            </div>
-          </div>
-        </div>
-
-        <div className="flex gap-3">
-          <button
-            onClick={onClose}
-            className="flex-1 px-4 py-3 bg-white/5 border border-white/10 rounded-xl text-[10px] font-black text-white uppercase tracking-widest hover:bg-white/10 transition-all"
-          >
-            Cancelar
-          </button>
-          <button
-            onClick={() => {
-              if (!label.trim()) return;
-              if (!shift) return;
-              onSave({
-                id: shift.id,
-                label: label.trim(),
-                startTime,
-                endTime,
-                color,
-              });
-            }}
-            className="flex-[2] px-4 py-3 bg-[#E9C349] text-[#041329] rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-[#f0d47a] transition-all active:scale-[0.98]"
-          >
-            Salvar
-          </button>
-        </div>
-      </motion.div>
-    </motion.div>
-  );
-}
-
-// ── Main KanbanBoard ───────────────────────────────────────────────────────────
 interface KanbanBoardProps {
   schedule: Schedule;
   onSlotRemoved: (slotId: string) => void;
@@ -309,8 +78,544 @@ interface KanbanBoardProps {
   onPreviousWeek: () => void;
   onNextWeek: () => void;
   isLoading?: boolean;
-  /** Pass doctors from the parent to avoid a waterfall fetch on mount */
   initialDoctors?: Doctor[];
+  teams: HospitalTeamListItem[];
+}
+
+interface DragPayload {
+  type: 'doctor' | 'slot';
+  doctorId: string;
+  doctorName: string;
+  slotId?: string;
+}
+
+interface DropTarget {
+  slotDate: string;
+  shiftType: ShiftType;
+}
+
+function getDateStr(date: Date) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function getErrorMessage(error: unknown, fallback: string) {
+  return error instanceof Error ? error.message : fallback;
+}
+
+function getDoctorName(doctors: Doctor[], slot: ScheduleSlot) {
+  return doctors.find((doctor) => doctor.id === slot.doctorId)?.fullName || slot.doctorEmail || 'Médico';
+}
+
+function getShiftLabel(shiftType: ShiftType) {
+  return DEFAULT_SHIFTS.find((shift) => shift.id === shiftType)?.label ?? shiftType;
+}
+
+const DoctorPill = memo(
+  ({
+    doctor,
+    teamLabel,
+    disabled,
+  }: {
+    doctor: Doctor;
+    teamLabel: string;
+    disabled: boolean;
+  }) => {
+    const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
+      id: `doctor::${doctor.id}`,
+      data: {
+        type: 'doctor',
+        doctorId: doctor.id,
+        doctorName: doctor.fullName,
+      } satisfies DragPayload,
+      disabled,
+    });
+    const initials = doctor.fullName
+      .split(' ')
+      .slice(0, 2)
+      .map((name) => name[0])
+      .join('')
+      .toUpperCase();
+
+    return (
+      <button
+        ref={setNodeRef}
+        type="button"
+        {...listeners}
+        {...attributes}
+        disabled={disabled}
+        className={`flex w-full cursor-grab items-center gap-3 rounded-xl border border-white/5 bg-white/5 px-3 py-3 text-left transition active:cursor-grabbing disabled:cursor-not-allowed disabled:opacity-40 ${
+          isDragging ? 'opacity-30' : 'hover:border-white/15 hover:bg-white/10'
+        }`}
+      >
+        <span className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full border border-[#E9C349]/30 bg-[#E9C349]/20 text-[9px] font-black text-[#E9C349]">
+          {initials}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[11px] font-black text-white">{doctor.fullName}</span>
+          <span className="mt-0.5 block truncate text-[8px] font-bold uppercase tracking-widest text-white/30">
+            {teamLabel}
+          </span>
+        </span>
+        <GripVertical size={13} className="flex-shrink-0 text-white/20" />
+      </button>
+    );
+  }
+);
+DoctorPill.displayName = 'DoctorPill';
+
+const DesktopSlotCard = memo(
+  ({
+    slot,
+    doctorName,
+    shift,
+    disabled,
+    onEdit,
+    onClassify,
+    onRemove,
+  }: {
+    slot: ScheduleSlot;
+    doctorName: string;
+    shift: CustomShift;
+    disabled: boolean;
+    onEdit: () => void;
+    onClassify: () => void;
+    onRemove: () => void;
+  }) => {
+    const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
+      id: `slot::${slot.id}`,
+      data: {
+        type: 'slot',
+        doctorId: slot.doctorId,
+        doctorName,
+        slotId: slot.id,
+      } satisfies DragPayload,
+      disabled,
+    });
+    const color = SHIFT_COLORS[shift.color];
+
+    return (
+      <article
+        ref={setNodeRef}
+        className={`group rounded-lg border ${color.border} ${color.bg} p-2.5 transition ${
+          isDragging ? 'opacity-30' : ''
+        }`}
+      >
+        <div className="flex items-start gap-2">
+          <button
+            type="button"
+            {...listeners}
+            {...attributes}
+            disabled={disabled}
+            aria-label={`Mover plantão de ${doctorName}`}
+            className="mt-0.5 cursor-grab text-white/25 transition hover:text-white/60 active:cursor-grabbing disabled:cursor-not-allowed"
+          >
+            <GripVertical size={13} />
+          </button>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-[10px] font-black text-white">{doctorName}</p>
+            <p className="mt-1 truncate text-[8px] font-bold uppercase tracking-widest text-white/35">
+              {slot.teamName ?? 'Sem equipe'}
+            </p>
+          </div>
+          {slot.isUnclassified && (
+            <span className="rounded-full bg-[#E9C349]/15 px-1.5 py-1 text-[7px] font-black uppercase text-[#E9C349]">
+              Pendente
+            </span>
+          )}
+        </div>
+
+        <div className="mt-2 flex justify-end gap-1">
+          <button
+            type="button"
+            onClick={slot.isUnclassified ? onClassify : onEdit}
+            aria-label={slot.isUnclassified ? 'Classificar plantão' : 'Editar plantão'}
+            className="rounded-md p-1.5 text-white/30 transition hover:bg-white/10 hover:text-white"
+          >
+            <Pencil size={11} />
+          </button>
+          <button
+            type="button"
+            onClick={onRemove}
+            aria-label="Remover plantão"
+            className="rounded-md p-1.5 text-white/30 transition hover:bg-rose-500/10 hover:text-rose-300"
+          >
+            <Trash2 size={11} />
+          </button>
+        </div>
+      </article>
+    );
+  }
+);
+DesktopSlotCard.displayName = 'DesktopSlotCard';
+
+const DropCell = memo(
+  ({
+    slotDate,
+    shift,
+    slots,
+    doctors,
+    isOver,
+    disabled,
+    onEdit,
+    onClassify,
+    onRemove,
+    onCreate,
+  }: {
+    slotDate: string;
+    shift: CustomShift;
+    slots: ScheduleSlot[];
+    doctors: Doctor[];
+    isOver: boolean;
+    disabled: boolean;
+    onEdit: (slot: ScheduleSlot) => void;
+    onClassify: (slot: ScheduleSlot) => void;
+    onRemove: (slotId: string) => void;
+    onCreate: () => void;
+  }) => {
+    const cellId = `cell::${slotDate}::${shift.id}`;
+    const { setNodeRef } = useDroppable({
+      id: cellId,
+      data: { slotDate, shiftType: shift.id } satisfies DropTarget,
+      disabled,
+    });
+    const color = SHIFT_COLORS[shift.color];
+
+    return (
+      <div
+        ref={setNodeRef}
+        data-testid={cellId}
+        className={`min-h-[132px] space-y-2 rounded-xl border p-2 transition ${
+          isOver
+            ? `${color.border} ${color.bg} border-dashed`
+            : 'border-white/[0.04] hover:border-white/10'
+        }`}
+      >
+        {slots.map((slot) => (
+          <DesktopSlotCard
+            key={slot.id}
+            slot={slot}
+            doctorName={getDoctorName(doctors, slot)}
+            shift={shift}
+            disabled={disabled}
+            onEdit={() => onEdit(slot)}
+            onClassify={() => onClassify(slot)}
+            onRemove={() => onRemove(slot.id)}
+          />
+        ))}
+        <button
+          type="button"
+          onClick={onCreate}
+          className={`flex min-h-9 w-full items-center justify-center gap-2 rounded-lg border border-dashed text-[8px] font-black uppercase tracking-widest transition ${
+            isOver
+              ? `${color.border} ${color.text}`
+              : 'border-white/10 text-white/20 hover:border-[#E9C349]/30 hover:bg-[#E9C349]/10 hover:text-[#E9C349]'
+          }`}
+        >
+          <Plus size={11} />
+          {isOver ? 'Soltar aqui' : 'Novo plantão'}
+        </button>
+      </div>
+    );
+  }
+);
+DropCell.displayName = 'DropCell';
+
+function SlotCard({
+  slot,
+  doctorName,
+  shift,
+  onEdit,
+  onClassify,
+  onRemove,
+}: {
+  slot: ScheduleSlot;
+  doctorName: string;
+  shift: CustomShift;
+  onEdit: () => void;
+  onClassify: () => void;
+  onRemove: () => void;
+}) {
+  const color = SHIFT_COLORS[shift.color];
+
+  return (
+    <article className={`rounded-xl border ${color.border} ${color.bg} p-3 space-y-3`}>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="truncate text-sm font-black text-white">{doctorName}</p>
+          <p className="mt-1 text-[10px] font-bold uppercase tracking-widest text-white/35">
+            {slot.slotDate} · {getShiftLabel(slot.shiftType)}
+          </p>
+        </div>
+        {slot.isUnclassified && (
+          <span className="rounded-full border border-[#E9C349]/30 bg-[#E9C349]/15 px-2 py-1 text-[8px] font-black uppercase tracking-widest text-[#E9C349]">
+            Pendente
+          </span>
+        )}
+      </div>
+
+      <dl className="grid grid-cols-1 gap-2 text-[10px] font-bold text-white/55">
+        <div>
+          <dt className="uppercase tracking-widest text-white/25">Equipe</dt>
+          <dd className="mt-0.5 text-white">{slot.teamName ?? 'Sem equipe'}</dd>
+        </div>
+        <div>
+          <dt className="uppercase tracking-widest text-white/25">Setor</dt>
+          <dd className="mt-0.5 text-white">{slot.sectorName ?? 'Sem setor'}</dd>
+        </div>
+        <div>
+          <dt className="uppercase tracking-widest text-white/25">Horário</dt>
+          <dd className="mt-0.5 text-white">
+            {shift.startTime}–{shift.endTime}
+          </dd>
+        </div>
+        <div>
+          <dt className="uppercase tracking-widest text-white/25">Notas</dt>
+          <dd className="mt-0.5 text-white">{slot.notes?.trim() || 'Sem notas'}</dd>
+        </div>
+      </dl>
+
+      {slot.isUnclassified && (
+        <p className="rounded-lg border border-[#E9C349]/20 bg-[#E9C349]/10 p-2 text-[10px] font-bold text-[#E9C349]">
+          Este plantão precisa ser classificado com uma equipe antes de permitir troca.
+        </p>
+      )}
+
+      <div className="flex flex-wrap gap-2">
+        {slot.isUnclassified ? (
+          <button
+            type="button"
+            onClick={onClassify}
+            className="inline-flex items-center gap-2 rounded-lg bg-[#E9C349] px-3 py-2 text-[9px] font-black uppercase tracking-widest text-[#041329] transition hover:bg-[#f0d47a]"
+          >
+            <Pencil size={12} />
+            Classificar
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={onEdit}
+            className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-[9px] font-black uppercase tracking-widest text-white transition hover:bg-white/10"
+          >
+            <Pencil size={12} />
+            Editar
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={onRemove}
+          className="inline-flex items-center gap-2 rounded-lg border border-rose-500/20 bg-rose-500/10 px-3 py-2 text-[9px] font-black uppercase tracking-widest text-rose-300 transition hover:bg-rose-500/15"
+        >
+          <Trash2 size={12} />
+          Remover
+        </button>
+      </div>
+    </article>
+  );
+}
+
+function SlotEditor({
+  state,
+  doctors,
+  teams,
+  onClose,
+  onSave,
+  isSaving,
+}: {
+  state: SlotEditorState;
+  doctors: Doctor[];
+  teams: HospitalTeamListItem[];
+  onClose: () => void;
+  onSave: (form: SlotFormState) => void;
+  isSaving: boolean;
+}) {
+  const [form, setForm] = useState<SlotFormState>({
+    doctorId: state.slot?.doctorId ?? state.initialDoctorId ?? '',
+    teamId: state.slot?.teamId ?? state.initialTeamId ?? '',
+    slotDate: state.slotDate,
+    shiftType: state.shiftType,
+    notes: state.slot?.notes ?? '',
+  });
+  const [validationError, setValidationError] = useState<string | null>(null);
+  const activeTeams = teams.filter((team) => team.isActive || team.id === state.slot?.teamId);
+  const isClassify = state.mode === 'classify';
+
+  const submit = () => {
+    if (!form.teamId) {
+      setValidationError('Selecione uma equipe antes de salvar o plantão.');
+      return;
+    }
+    if (!isClassify && !form.doctorId) {
+      setValidationError('Selecione um médico antes de salvar o plantão.');
+      return;
+    }
+    onSave(form);
+  };
+
+  return (
+    <>
+      <motion.div
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        onClick={onClose}
+        className="fixed inset-0 z-40 bg-black/70 backdrop-blur-sm"
+      />
+      <motion.aside
+        initial={{ x: '100%' }}
+        animate={{ x: 0 }}
+        exit={{ x: '100%' }}
+        transition={{ type: 'spring', stiffness: 360, damping: 34 }}
+        className="fixed inset-0 z-50 flex flex-col bg-[#0d1c32] md:left-auto md:w-[460px] md:border-l md:border-white/10"
+      >
+        <header className="flex items-start justify-between gap-4 border-b border-white/10 p-5">
+          <div>
+            <p className="text-[9px] font-black uppercase tracking-[0.3em] text-white/30">
+              {isClassify ? 'Classificar plantão' : state.mode === 'edit' ? 'Editar plantão' : 'Novo plantão'}
+            </p>
+            <h2 className="mt-1 text-xl font-black text-white">
+              {state.slotDate} · {getShiftLabel(state.shiftType)}
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/5 text-white/50 transition hover:bg-white/10 hover:text-white"
+          >
+            <X size={16} />
+          </button>
+        </header>
+
+        <div className="flex-1 space-y-5 overflow-y-auto p-5">
+          {validationError && (
+            <div className="flex items-start gap-2 rounded-xl border border-rose-500/20 bg-rose-500/10 p-3 text-[10px] font-black uppercase tracking-widest text-rose-300">
+              <AlertCircle size={14} className="mt-0.5 flex-shrink-0" />
+              {validationError}
+            </div>
+          )}
+
+          {!isClassify && (
+            <label className="block space-y-2">
+              <span className="text-[9px] font-black uppercase tracking-[0.3em] text-white/35">
+                Médico
+              </span>
+              <select
+                value={form.doctorId}
+                onChange={(event) => setForm((prev) => ({ ...prev, doctorId: event.target.value }))}
+                className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm font-bold text-white [color-scheme:dark] outline-none transition focus:border-[#E9C349]/50"
+              >
+                <option value="" className="bg-[#0d1c32] text-white">
+                  Selecione um médico
+                </option>
+                {doctors.map((doctor) => (
+                  <option
+                    key={doctor.id}
+                    value={doctor.id}
+                    className="bg-[#0d1c32] text-white"
+                  >
+                    {doctor.fullName}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+
+          {state.mode === 'edit' && (
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <label className="block space-y-2">
+                <span className="text-[9px] font-black uppercase tracking-[0.3em] text-white/35">
+                  Data do plantão
+                </span>
+                <input
+                  type="date"
+                  value={form.slotDate}
+                  onChange={(event) =>
+                    setForm((prev) => ({ ...prev, slotDate: event.target.value }))
+                  }
+                  className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm font-bold text-white [color-scheme:dark] outline-none transition focus:border-[#E9C349]/50"
+                />
+              </label>
+
+              <label className="block space-y-2">
+                <span className="text-[9px] font-black uppercase tracking-[0.3em] text-white/35">
+                  Turno
+                </span>
+                <select
+                  value={form.shiftType}
+                  onChange={(event) =>
+                    setForm((prev) => ({ ...prev, shiftType: event.target.value as ShiftType }))
+                  }
+                  className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm font-bold text-white [color-scheme:dark] outline-none transition focus:border-[#E9C349]/50"
+                >
+                  {DEFAULT_SHIFTS.map((shift) => (
+                    <option key={shift.id} value={shift.id} className="bg-[#0d1c32] text-white">
+                      {shift.label} ({shift.startTime}–{shift.endTime})
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          )}
+
+          <label className="block space-y-2">
+            <span className="text-[9px] font-black uppercase tracking-[0.3em] text-white/35">
+              Equipe
+            </span>
+            <select
+              value={form.teamId}
+              onChange={(event) => setForm((prev) => ({ ...prev, teamId: event.target.value }))}
+              className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm font-bold text-white [color-scheme:dark] outline-none transition focus:border-[#E9C349]/50"
+            >
+              <option value="" className="bg-[#0d1c32] text-white">
+                Selecione uma equipe
+              </option>
+              {activeTeams.map((team) => (
+                <option key={team.id} value={team.id} className="bg-[#0d1c32] text-white">
+                  {team.name}
+                  {team.sectorName ? ` · ${team.sectorName}` : ''}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          {!isClassify && (
+            <label className="block space-y-2">
+              <span className="text-[9px] font-black uppercase tracking-[0.3em] text-white/35">
+                Notas
+              </span>
+              <textarea
+                value={form.notes}
+                onChange={(event) => setForm((prev) => ({ ...prev, notes: event.target.value }))}
+                rows={5}
+                className="w-full resize-none rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm font-semibold text-white outline-none transition placeholder:text-white/20 focus:border-[#E9C349]/50"
+                placeholder="Observações operacionais do plantão"
+              />
+            </label>
+          )}
+        </div>
+
+        <footer className="flex gap-3 border-t border-white/10 p-5">
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex-1 rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-[10px] font-black uppercase tracking-widest text-white transition hover:bg-white/10"
+          >
+            Cancelar
+          </button>
+          <button
+            type="button"
+            onClick={submit}
+            disabled={isSaving}
+            className="flex-[2] rounded-xl bg-[#E9C349] px-4 py-3 text-[10px] font-black uppercase tracking-widest text-[#041329] transition hover:bg-[#f0d47a] disabled:opacity-50"
+          >
+            {isSaving ? 'Salvando...' : isClassify ? 'Classificar' : 'Salvar plantão'}
+          </button>
+        </footer>
+      </motion.aside>
+    </>
+  );
 }
 
 export default function KanbanBoard({
@@ -323,266 +628,267 @@ export default function KanbanBoard({
   onNextWeek,
   isLoading,
   initialDoctors,
+  teams,
 }: KanbanBoardProps) {
-  const [shifts, setShifts] = useState<CustomShift[]>(DEFAULT_SHIFTS);
-  const [doctors, setDoctors] = useState<Doctor[]>(initialDoctors ?? []);
+  const doctors = useMemo(() => initialDoctors ?? [], [initialDoctors]);
+  const [editor, setEditor] = useState<SlotEditorState | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
   const [doctorSearch, setDoctorSearch] = useState('');
   const [activeId, setActiveId] = useState<string | null>(null);
   const [overId, setOverId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const busyRef = useRef(false); // ref-based lock to block concurrent drags
-  // Authoritative slots mirror — updated synchronously so duplicate checks
-  // never read a stale prop between busyRef release and React re-render
-  const slotsRef = useRef<ScheduleSlot[]>(schedule.slots);
-  const [shiftModal, setShiftModal] = useState<{ open: boolean; editing?: CustomShift }>({ open: false });
-  const slotSnapshot = useRef<ScheduleSlot[] | null>(null);
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const [canScrollLeft, setCanScrollLeft] = useState(false);
-  const [canScrollRight, setCanScrollRight] = useState(false);
-  const [scrollProgress, setScrollProgress] = useState(0);
-  const [activeMobileDayIdx, setActiveMobileDayIdx] = useState(0);
-  const [activeSlotForAssignment, setActiveSlotForAssignment] = useState<string | null>(null);
-  const [drawerDoctorSearch, setDrawerDoctorSearch] = useState('');
+  const busyRef = useRef(false);
+  const sensors = useSensors(
+    useSensor(PointerSensor, {
+      activationConstraint: { distance: 6 },
+    })
+  );
 
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
-
-  // Keep slotsRef in sync with incoming schedule prop
-  useEffect(() => {
-    slotsRef.current = schedule.slots;
-  }, [schedule.slots]);
-
-  // Fetch doctors only if parent didn't supply them
-  useEffect(() => {
-    if (initialDoctors && initialDoctors.length > 0) return;
-    scheduleApi.getDoctors().then(setDoctors).catch(() => {});
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // Track horizontal scroll state
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    const update = () => {
-      const { scrollLeft, scrollWidth, clientWidth } = el;
-      const maxScroll = scrollWidth - clientWidth;
-      setCanScrollLeft(scrollLeft > 4);
-      setCanScrollRight(scrollLeft < maxScroll - 4);
-      setScrollProgress(maxScroll > 0 ? scrollLeft / maxScroll : 0);
-    };
-    update();
-    el.addEventListener('scroll', update, { passive: true });
-    const ro = new ResizeObserver(update);
-    ro.observe(el);
-    return () => { el.removeEventListener('scroll', update); ro.disconnect(); };
-  }, []);
-
-  // Derive days from weekStart
-  const dayDates: Date[] = Array.from({ length: 7 }, (_, i) => {
-    const d = new Date(weekStart);
-    d.setDate(d.getDate() + i);
-    return d;
-  });
+  const dayDates = useMemo(
+    () =>
+      Array.from({ length: 7 }, (_, index) => {
+        const date = new Date(weekStart);
+        date.setDate(date.getDate() + index);
+        return date;
+      }),
+    [weekStart]
+  );
+  const weekEnd = dayDates[6];
   const dayLabels = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
 
-  const getDateStr = (d: Date) => {
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    return `${y}-${m}-${day}`;
+  const slotsByCell = useMemo(() => {
+    const map = new Map<string, ScheduleSlot[]>();
+    for (const slot of schedule.slots) {
+      const key = `${slot.slotDate}::${slot.shiftType}`;
+      map.set(key, [...(map.get(key) ?? []), slot]);
+    }
+    return map;
+  }, [schedule.slots]);
+
+  const activeTeams = useMemo(() => teams.filter((team) => team.isActive), [teams]);
+  const filteredDoctors = useMemo(() => {
+    const query = doctorSearch.trim().toLocaleLowerCase('pt-BR');
+    if (!query) return doctors;
+    return doctors.filter((doctor) => doctor.fullName.toLocaleLowerCase('pt-BR').includes(query));
+  }, [doctorSearch, doctors]);
+
+  const getDoctorTeams = (doctorId: string) =>
+    activeTeams.filter((team) => team.members.some((member) => member.doctorId === doctorId));
+
+  const inferTeamId = (doctorId: string) => {
+    if (activeTeams.length === 1) return activeTeams[0].id;
+    const doctorTeams = getDoctorTeams(doctorId);
+    return doctorTeams.length === 1 ? doctorTeams[0].id : undefined;
   };
 
-  const getSlotsFor = useCallback((dateStr: string, shiftId: string) =>
-    schedule.slots.filter(
-      (s) => s.slotDate === dateStr && s.shift === shiftId
-    ), [schedule.slots]);
+  const getDoctorTeamLabel = (doctorId: string) => {
+    const doctorTeams = getDoctorTeams(doctorId);
+    if (doctorTeams.length === 1) return doctorTeams[0].name;
+    if (doctorTeams.length > 1) return `${doctorTeams.length} equipes · escolher ao soltar`;
+    if (activeTeams.length === 1) return activeTeams[0].name;
+    return 'Escolher equipe ao soltar';
+  };
 
-  const rollback = useCallback(() => {
-    if (slotSnapshot.current) {
-      slotsRef.current = slotSnapshot.current;
-      if (onSlotsChanged) onSlotsChanged(slotSnapshot.current);
-    }
-    slotSnapshot.current = null;
-  }, [onSlotsChanged]);
+  const replaceSlot = (updatedSlot: ScheduleSlot) => {
+    const nextSlots = schedule.slots.map((slot) => (slot.id === updatedSlot.id ? updatedSlot : slot));
+    onSlotsChanged?.(nextSlots);
+  };
 
-  const handleRemoveSlot = async (slotId: string) => {
+  const closeEditor = () => setEditor(null);
+
+  const openCreateEditor = (
+    slotDate: string,
+    shiftType: ShiftType,
+    initialDoctorId?: string,
+    initialTeamId?: string
+  ) => {
+    setEditor({
+      mode: 'create',
+      slotDate,
+      shiftType,
+      initialDoctorId,
+      initialTeamId,
+    });
+  };
+
+  const openEditEditor = (
+    slot: ScheduleSlot,
+    slotDate = slot.slotDate,
+    shiftType = slot.shiftType
+  ) => {
+    setEditor({
+      mode: 'edit',
+      slot,
+      slotDate,
+      shiftType,
+    });
+  };
+
+  const openClassifyEditor = (slot: ScheduleSlot) => {
+    setEditor({
+      mode: 'classify',
+      slot,
+      slotDate: slot.slotDate,
+      shiftType: slot.shiftType,
+    });
+  };
+
+  const handleSave = async (form: SlotFormState) => {
+    if (!editor) return;
+    setIsSaving(true);
+    setError(null);
+    setSuccess(null);
+
     try {
-      setError(null);
+      if (editor.mode === 'classify' && editor.slot) {
+        const updatedSlot = await scheduleApi.classifySlotTeam(editor.slot.id, { teamId: form.teamId });
+        replaceSlot(updatedSlot);
+        setSuccess('Plantão classificado com equipe.');
+      } else if (editor.mode === 'edit' && editor.slot) {
+        const updatedSlot = await scheduleApi.updateSlot(editor.slot.id, {
+          doctorId: form.doctorId,
+          teamId: form.teamId,
+          slotDate: form.slotDate,
+          shiftType: form.shiftType,
+          notes: form.notes,
+        });
+        replaceSlot(updatedSlot);
+        setSuccess('Plantão atualizado.');
+      } else {
+        const newSlot = await scheduleApi.addSlot(schedule.id, {
+          doctorId: form.doctorId,
+          teamId: form.teamId,
+          slotDate: editor.slotDate,
+          shiftType: editor.shiftType,
+          notes: form.notes,
+        });
+        onSlotAdded(newSlot);
+        setSuccess('Plantão criado.');
+      }
+      closeEditor();
+    } catch (saveError: unknown) {
+      setError(getErrorMessage(saveError, 'Erro ao salvar plantão'));
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleRemove = async (slotId: string) => {
+    setError(null);
+    setSuccess(null);
+    try {
       await scheduleApi.removeSlot(slotId);
       onSlotRemoved(slotId);
-    } catch (err: unknown) {
-      setError(getErrorMessage(err, 'Erro ao remover médico'));
+    } catch (removeError: unknown) {
+      setError(getErrorMessage(removeError, 'Erro ao remover plantão'));
     }
   };
 
-  // ── Tap-to-Assign (mobile) — mesma lógica do DnD, sem evento de drag ──────
-  const handleTapAssign = async (doctorId: string, doctorName: string, cellId: string) => {
-    const [dateStr, shiftId] = cellId.split('::');
-    if (!dateStr || !shiftId) return;
-    if (!isShiftType(shiftId)) return;
-    if (busyRef.current) return;
-
-    const alreadyScheduled = slotsRef.current.some(
-      (s) => s.doctorId === doctorId && s.slotDate === dateStr && s.shift === shiftId
-    );
-    if (alreadyScheduled) return;
-
-    busyRef.current = true;
-    setError(null);
-    setBusy(true);
-
-    const currentSlots = [...slotsRef.current];
-    slotSnapshot.current = currentSlots;
-
-    const tempSlot: ScheduleSlot = {
-      id: `temp-${Date.now()}`,
-      scheduleId: schedule.id,
-      doctorId,
-      doctorEmail: doctorName,
-      slotDate: dateStr,
-      shift: shiftId,
-      createdAt: new Date().toISOString(),
-    };
-    const optimistic = [...currentSlots, tempSlot];
-    slotsRef.current = optimistic;
-    if (onSlotsChanged) onSlotsChanged(optimistic);
-
-    // Fecha a gaveta imediatamente para UX ágil
-    setActiveSlotForAssignment(null);
-    setDrawerDoctorSearch('');
-
-    try {
-      const newSlot = await scheduleApi.addSlot(schedule.id, {
-        doctorId,
-        slotDate: dateStr,
-        shift: shiftId,
-        notes: '',
-      });
-      onSlotAdded(newSlot);
-      const final = optimistic.filter((s) => s.id !== tempSlot.id).concat(newSlot);
-      slotsRef.current = final;
-      if (onSlotsChanged) onSlotsChanged(final);
-      slotSnapshot.current = null;
-    } catch (err: unknown) {
-      setError(getErrorMessage(err, 'Erro ao atribuir médico'));
-      rollback();
-    } finally {
-      busyRef.current = false;
-      setBusy(false);
-    }
+  const handleDragStart = (event: DragStartEvent) => {
+    setActiveId(String(event.active.id));
+    setSuccess(null);
   };
 
-  // ── Drag handlers ──────────────────────────────────────────────────────────
-  const handleDragStart = (e: DragStartEvent) => {
-    setActiveId(String(e.active.id));
+  const handleDragOver = (event: DragOverEvent) => {
+    setOverId(event.over ? String(event.over.id) : null);
   };
 
-  const handleDragOver = (e: DragOverEvent) => {
-    setOverId(e.over ? String(e.over.id) : null);
-  };
-
-  const handleDragEnd = async (e: DragEndEvent) => {
+  const handleDragEnd = async (event: DragEndEvent) => {
     setActiveId(null);
     setOverId(null);
 
-    if (!e.over) return;
+    const target = event.over?.data.current as DropTarget | undefined;
+    const payload = event.active.data.current as DragPayload | undefined;
+    if (!target || !payload || busyRef.current) return;
 
-    // Block concurrent API calls — ref-based to avoid stale closure
-    if (busyRef.current) return;
-
-    const cellId = String(e.over.id); // "dateStr::shiftId"
-    const [dateStr, shiftId] = cellId.split('::');
-    if (!dateStr || !shiftId) return;
-    if (!isShiftType(shiftId)) return;
-
-    const activeData = e.active.data.current as DragPayload | undefined;
-    const doctorId = activeData?.doctorId;
-    const doctorName = activeData?.doctorName || '';
-    const isSidebar = activeData?.type === 'sidebar';
-    const existingSlotId: string | undefined = activeData?.slotId;
-
-    if (!doctorId) return;
-
-    // Use slotsRef (not the prop) — always reflects current state synchronously
-    const alreadyScheduled = slotsRef.current.some(
-      (s) => s.doctorId === doctorId && s.slotDate === dateStr && s.shift === shiftId
-        && s.id !== existingSlotId
+    const duplicate = schedule.slots.some(
+      (slot) =>
+        slot.doctorId === payload.doctorId &&
+        slot.slotDate === target.slotDate &&
+        slot.shiftType === target.shiftType &&
+        slot.id !== payload.slotId
     );
-    if (alreadyScheduled) return;
+    if (duplicate) {
+      setError('Este médico já está escalado neste dia e turno.');
+      return;
+    }
+
+    if (payload.type === 'doctor') {
+      const teamId = inferTeamId(payload.doctorId);
+      if (!teamId) {
+        openCreateEditor(target.slotDate, target.shiftType, payload.doctorId);
+        return;
+      }
+
+      busyRef.current = true;
+      setIsSaving(true);
+      setError(null);
+      try {
+        const newSlot = await scheduleApi.addSlot(schedule.id, {
+          doctorId: payload.doctorId,
+          teamId,
+          slotDate: target.slotDate,
+          shiftType: target.shiftType,
+          notes: '',
+        });
+        onSlotAdded(newSlot);
+        setSuccess('Plantão criado por arrastar e soltar.');
+      } catch (dragError: unknown) {
+        setError(getErrorMessage(dragError, 'Erro ao criar plantão'));
+      } finally {
+        busyRef.current = false;
+        setIsSaving(false);
+      }
+      return;
+    }
+
+    const slot = schedule.slots.find((item) => item.id === payload.slotId);
+    if (!slot || (slot.slotDate === target.slotDate && slot.shiftType === target.shiftType)) return;
+
+    if (!slot.teamId) {
+      setError('Classifique o plantão com uma equipe antes de movê-lo.');
+      openClassifyEditor(slot);
+      return;
+    }
 
     busyRef.current = true;
+    setIsSaving(true);
     setError(null);
-    setBusy(true);
-
-    const currentSlots = [...slotsRef.current];
-    slotSnapshot.current = currentSlots;
-
-    // Optimistic — update slotsRef immediately so the next drag sees the new state
-    let optimistic = [...currentSlots];
-    if (!isSidebar && existingSlotId) {
-      optimistic = optimistic.filter((s) => s.id !== existingSlotId);
-    }
-    const tempSlot: ScheduleSlot = {
-      id: `temp-${Date.now()}`,
-      scheduleId: schedule.id,
-      doctorId,
-      doctorEmail: doctorName,
-      slotDate: dateStr,
-      shift: shiftId,
-      createdAt: new Date().toISOString(),
-    };
-    optimistic.push(tempSlot);
-    slotsRef.current = optimistic; // sync ref before any await
-    if (onSlotsChanged) onSlotsChanged(optimistic);
-
     try {
-      if (!isSidebar && existingSlotId) {
-        await scheduleApi.removeSlot(existingSlotId);
-        onSlotRemoved(existingSlotId);
-      }
-      const newSlot = await scheduleApi.addSlot(schedule.id, {
-        doctorId,
-        slotDate: dateStr,
-        shift: shiftId,
-        notes: '',
+      const updatedSlot = await scheduleApi.updateSlot(slot.id, {
+        doctorId: slot.doctorId,
+        teamId: slot.teamId,
+        slotDate: target.slotDate,
+        shiftType: target.shiftType,
+        notes: slot.notes,
       });
-      onSlotAdded(newSlot);
-      const final = optimistic.filter((s) => s.id !== tempSlot.id).concat(newSlot);
-      slotsRef.current = final; // replace temp with real slot
-      if (onSlotsChanged) onSlotsChanged(final);
-      slotSnapshot.current = null;
-    } catch (err: unknown) {
-      setError(getErrorMessage(err, 'Erro ao mover médico'));
-      rollback();
+      replaceSlot(updatedSlot);
+      setSuccess('Plantão movido.');
+    } catch (dragError: unknown) {
+      setError(getErrorMessage(dragError, 'Erro ao mover plantão'));
     } finally {
       busyRef.current = false;
-      setBusy(false);
+      setIsSaving(false);
     }
   };
 
-  // Active drag ghost data
-  const activeData = activeId
-    ? (() => {
-        if (activeId.startsWith('sidebar::')) {
-          const doctorId = activeId.replace('sidebar::', '');
-          const doctor = doctors.find((d) => d.id === doctorId);
-          return { name: doctor?.fullName || 'Dr.', shiftId: null };
-        }
-        const slotId = activeId.replace('slot::', '');
-        const slot = schedule.slots.find((s) => s.id === slotId);
-        const doctor = slot ? doctors.find((d) => d.id === slot.doctorId) : null;
-        return { name: doctor?.fullName || slot?.doctorEmail || 'Dr.', shiftId: slot?.shift };
-      })()
-    : null;
+  const handleDragCancel = () => {
+    setActiveId(null);
+    setOverId(null);
+  };
 
-  const filteredDoctors = doctors.filter((d) =>
-    d.fullName.toLowerCase().includes(doctorSearch.toLowerCase())
-  );
+  const activeDrag = activeId
+    ? activeId.startsWith('doctor::')
+      ? doctors.find((doctor) => `doctor::${doctor.id}` === activeId)?.fullName
+      : (() => {
+          const slot = schedule.slots.find((item) => `slot::${item.id}` === activeId);
+          return slot ? getDoctorName(doctors, slot) : undefined;
+        })()
+    : undefined;
 
-  const weekEnd = new Date(weekStart);
-  weekEnd.setDate(weekEnd.getDate() + 6);
-  const fmtDate = (d: Date) =>
-    d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+  const fmtDate = (date: Date) =>
+    date.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
 
   return (
     <DndContext
@@ -590,436 +896,281 @@ export default function KanbanBoard({
       onDragStart={handleDragStart}
       onDragOver={handleDragOver}
       onDragEnd={handleDragEnd}
+      onDragCancel={handleDragCancel}
     >
-      <div className="flex flex-col lg:flex-row gap-4 lg:gap-6">
-
-        {/* ── Sidebar: doctors ─────────────────────────────────────────────── */}
-        <div className="w-full lg:w-56 lg:flex-shrink-0 flex flex-col gap-4">
-
-          {/* Week nav */}
-          <div className="bg-[#0d1c32] border border-white/5 rounded-2xl p-4 space-y-3">
-            <p className="text-[9px] font-black text-white/30 uppercase tracking-[0.3em]">Período</p>
-            <div className="flex items-center justify-between gap-2">
+    <div className="space-y-5">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[240px_minmax(0,1fr)]">
+        <aside className="space-y-4">
+          <div className="rounded-2xl border border-white/5 bg-[#0d1c32] p-4">
+            <p className="text-[9px] font-black uppercase tracking-[0.3em] text-white/30">Período</p>
+            <div className="mt-3 flex items-center justify-between gap-2">
               <button
+                type="button"
                 onClick={onPreviousWeek}
                 disabled={isLoading}
-                className="w-7 h-7 flex items-center justify-center rounded-lg bg-white/5 hover:bg-white/10 transition-all disabled:opacity-30 text-white"
+                className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/5 text-white transition hover:bg-white/10 disabled:opacity-30"
               >
                 <ChevronLeft size={14} />
               </button>
-              <span className="text-[10px] font-black text-white text-center">
-                {fmtDate(weekStart)} — {fmtDate(weekEnd)}
+              <span className="text-center text-[10px] font-black text-white">
+                {fmtDate(weekStart)} - {fmtDate(weekEnd)}
               </span>
               <button
+                type="button"
                 onClick={onNextWeek}
                 disabled={isLoading}
-                className="w-7 h-7 flex items-center justify-center rounded-lg bg-white/5 hover:bg-white/10 transition-all disabled:opacity-30 text-white"
+                className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/5 text-white transition hover:bg-white/10 disabled:opacity-30"
               >
                 <ChevronRight size={14} />
               </button>
             </div>
           </div>
 
-          {/* Doctor pool — oculto no mobile (substituído pelo Bottom Sheet) */}
-          <div className="hidden lg:flex bg-[#0d1c32] border border-white/5 rounded-2xl p-4 flex-col gap-3 lg:flex-1 lg:min-h-0">
-            <div className="flex items-center justify-between">
-              <p className="text-[9px] font-black text-white/30 uppercase tracking-[0.3em]">Médicos</p>
-              <span className="text-[9px] font-black text-white/20">{doctors.length}</span>
+          <div className="hidden rounded-2xl border border-white/5 bg-[#0d1c32] p-4 lg:block">
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-[9px] font-black uppercase tracking-[0.3em] text-white/30">
+                Médicos
+              </p>
+              <span className="text-[9px] font-black text-white/20">{filteredDoctors.length}</span>
             </div>
-            <input
-              value={doctorSearch}
-              onChange={(e) => setDoctorSearch(e.target.value)}
-              placeholder="Buscar..."
-              className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-lg text-[11px] font-medium text-white placeholder:text-white/20 focus:outline-none focus:border-[#E9C349]/40"
-            />
-            <div className="space-y-1.5 overflow-y-auto lg:flex-1 max-h-36 lg:max-h-none">
+            <p className="mt-2 text-[9px] font-semibold leading-relaxed text-white/35">
+              Arraste um médico até o dia e turno desejados.
+            </p>
+            <label className="relative mt-3 block">
+              <Search
+                size={12}
+                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-white/25"
+              />
+              <span className="sr-only">Buscar médico</span>
+              <input
+                value={doctorSearch}
+                onChange={(event) => setDoctorSearch(event.target.value)}
+                placeholder="Buscar médico"
+                className="w-full rounded-xl border border-white/10 bg-white/5 py-2.5 pl-8 pr-3 text-[10px] font-bold text-white outline-none placeholder:text-white/20 focus:border-[#E9C349]/40"
+              />
+            </label>
+            <div className="mt-3 max-h-[620px] space-y-2 overflow-y-auto pr-1">
               {filteredDoctors.length === 0 ? (
-                <p className="text-[10px] text-white/20 text-center py-4">Nenhum médico encontrado</p>
+                <p className="rounded-xl border border-dashed border-white/10 p-3 text-center text-[10px] font-bold text-white/30">
+                  Nenhum médico encontrado
+                </p>
               ) : (
                 filteredDoctors.map((doctor) => (
-                  <DoctorPill key={doctor.id} doctor={doctor} />
+                  <DoctorPill
+                    key={doctor.id}
+                    doctor={doctor}
+                    teamLabel={getDoctorTeamLabel(doctor.id)}
+                    disabled={Boolean(isLoading || isSaving || activeTeams.length === 0)}
+                  />
                 ))
               )}
             </div>
-            <p className="text-[9px] text-white/20 text-center">Arraste para a escala</p>
+            {activeTeams.length === 0 && (
+              <p className="mt-3 rounded-lg border border-[#E9C349]/20 bg-[#E9C349]/10 p-2 text-[9px] font-bold text-[#E9C349]">
+                Selecione uma equipe ativa para criar novos plantões.
+              </p>
+            )}
           </div>
-        </div>
+        </aside>
 
-        {/* ── Main board ───────────────────────────────────────────────────── */}
-        <div className="flex-1 min-w-0 flex flex-col gap-4">
-
-          {/* Error banner */}
+        <section className="min-w-0 space-y-4">
           <AnimatePresence>
             {error && (
               <motion.div
-                initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }}
-                className="flex items-center gap-3 px-5 py-3 bg-rose-500/10 border border-rose-500/20 rounded-xl text-[10px] font-black text-rose-400 uppercase tracking-widest"
+                initial={{ opacity: 0, y: -6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                className="flex items-center gap-3 rounded-xl border border-rose-500/20 bg-rose-500/10 px-5 py-3 text-[10px] font-black uppercase tracking-widest text-rose-300"
               >
                 <AlertCircle size={14} />
-                {error}
-                <button onClick={() => setError(null)} className="ml-auto"><X size={12} /></button>
+                <span className="flex-1">{error}</span>
+                <button type="button" onClick={() => setError(null)}>
+                  <X size={12} />
+                </button>
+              </motion.div>
+            )}
+            {success && (
+              <motion.div
+                initial={{ opacity: 0, y: -6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                className="flex items-center gap-3 rounded-xl border border-[#00dce5]/20 bg-[#00dce5]/10 px-5 py-3 text-[10px] font-black uppercase tracking-widest text-[#00dce5]"
+              >
+                <CheckCircle2 size={14} />
+                {success}
               </motion.div>
             )}
           </AnimatePresence>
 
-          {/* Busy indicator */}
-          {busy && (
-            <div className="flex items-center gap-2 text-[9px] font-black text-[#E9C349] uppercase tracking-widest">
-              <div className="w-1.5 h-1.5 rounded-full bg-[#E9C349] animate-pulse" />
-              Atualizando escala...
-            </div>
-          )}
-
-          {/* Shift config toolbar */}
-          <div className="flex items-center gap-2 flex-wrap">
-            {schedule.status === 'published' && (
-              <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#00dce5]/10 border border-[#00dce5]/20">
-                <CheckCircle2 size={10} className="text-[#00dce5]" />
-                <span className="text-[9px] font-black text-[#00dce5] uppercase tracking-widest">Publicada — edições são salvas automaticamente</span>
-              </div>
-            )}
-            {shifts.map((shift) => {
-              const c = SHIFT_COLORS[shift.color];
+          <div className="flex flex-wrap gap-2">
+            {DEFAULT_SHIFTS.map((shift) => {
+              const color = SHIFT_COLORS[shift.color];
               return (
-                <div key={shift.id} className={`flex items-center gap-2 px-3 py-1.5 rounded-lg border ${c.bg} ${c.border} group`}>
-                  <div className={`w-1.5 h-1.5 rounded-full ${c.dot}`} />
+                <div
+                  key={shift.id}
+                  className={`flex items-center gap-2 rounded-lg border px-3 py-2 ${color.bg} ${color.border}`}
+                >
+                  <div className={`h-1.5 w-1.5 rounded-full ${color.dot}`} />
                   <span className="text-[10px] font-black text-white">{shift.label}</span>
-                  <span className="text-[9px] text-white/30">{shift.startTime}–{shift.endTime}</span>
-                  <button
-                    onClick={() => setShiftModal({ open: true, editing: shift })}
-                    className="opacity-0 group-hover:opacity-100 transition-opacity text-white/30 hover:text-white ml-1"
-                  >
-                    <Pencil size={10} />
-                  </button>
-                  {shifts.length > 1 && (
-                    <button
-                      onClick={() => setShifts((s) => s.filter((x) => x.id !== shift.id))}
-                      className="opacity-0 group-hover:opacity-100 transition-opacity text-white/30 hover:text-rose-400"
-                    >
-                      <Trash2 size={10} />
-                    </button>
-                  )}
+                  <span className="text-[9px] font-bold text-white/35">
+                    {shift.startTime}-{shift.endTime}
+                  </span>
                 </div>
               );
             })}
           </div>
 
-          {/* ── Mobile Day Tabs ──────────────────────────────────────────── */}
-          <div className="md:hidden">
-            {/* Tab bar */}
-            <div className="flex overflow-x-auto gap-2 pb-3 mb-3 border-b border-white/10"
-              style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}>
-              {dayDates.map((date, i) => {
-                const isToday = getDateStr(date) === getDateStr(new Date());
-                const isActive = activeMobileDayIdx === i;
+          <div className="hidden lg:block">
+            <div className="mb-3 flex items-center gap-2 rounded-xl border border-white/5 bg-white/[0.03] px-4 py-3">
+              <GripVertical size={13} className="text-[#E9C349]" />
+              <p className="text-[9px] font-bold uppercase tracking-widest text-white/40">
+                Arraste médicos para criar plantões ou mova os cartões entre dia e turno.
+              </p>
+            </div>
+          <div className="overflow-x-auto pb-3">
+            <div
+              className="grid min-w-[1160px] overflow-hidden rounded-2xl border border-white/5 bg-white/5"
+              style={{ gridTemplateColumns: '150px repeat(7, minmax(140px, 1fr))' }}
+            >
+              <div className="bg-[#0d1c32] p-3 text-[9px] font-black uppercase tracking-widest text-white/25">
+                Turno
+              </div>
+              {dayDates.map((date, index) => (
+                <div key={date.toISOString()} className="bg-[#0d1c32] p-3 text-center">
+                  <p className="text-[9px] font-black uppercase tracking-widest text-white/30">
+                    {dayLabels[index]}
+                  </p>
+                  <p className="mt-1 text-sm font-black text-white">{date.getDate()}</p>
+                </div>
+              ))}
+
+              {DEFAULT_SHIFTS.map((shift) => {
+                const color = SHIFT_COLORS[shift.color];
                 return (
-                  <button
-                    key={i}
-                    onClick={() => setActiveMobileDayIdx(i)}
-                    className={`flex-shrink-0 flex flex-col items-center gap-0.5 px-4 py-2 rounded-xl transition-all ${
-                      isActive
-                        ? 'bg-[#E9C349] text-[#041329]'
-                        : isToday
-                          ? 'bg-white/10 text-[#E9C349]'
-                          : 'bg-white/5 text-white/50 hover:bg-white/10 hover:text-white'
-                    }`}
-                  >
-                    <span className="text-[9px] font-black uppercase tracking-widest">{dayLabels[i]}</span>
-                    <span className="text-sm font-black">{date.getDate()}</span>
-                  </button>
+                  <React.Fragment key={shift.id}>
+                    <div className="border-t border-white/5 bg-[#0a1628] p-3">
+                      <div className="flex items-center gap-2">
+                        <span className={`h-1.5 w-1.5 rounded-full ${color.dot}`} />
+                        <span className="text-[10px] font-black text-white">{shift.label}</span>
+                      </div>
+                      <p className="mt-1 text-[9px] font-bold text-white/25">
+                        {shift.startTime}-{shift.endTime}
+                      </p>
+                    </div>
+                    {dayDates.map((date) => {
+                      const slotDate = getDateStr(date);
+                      const cellSlots = slotsByCell.get(`${slotDate}::${shift.id}`) ?? [];
+                      const cellId = `cell::${slotDate}::${shift.id}`;
+                      return (
+                        <div key={`${slotDate}-${shift.id}`} className="border-t border-white/5 bg-[#0a1628] p-2">
+                          <DropCell
+                            slotDate={slotDate}
+                            shift={shift}
+                            slots={cellSlots}
+                            doctors={doctors}
+                            isOver={overId === cellId}
+                            disabled={Boolean(isLoading || isSaving)}
+                            onEdit={openEditEditor}
+                            onClassify={openClassifyEditor}
+                            onRemove={handleRemove}
+                            onCreate={() => openCreateEditor(slotDate, shift.id)}
+                          />
+                        </div>
+                      );
+                    })}
+                  </React.Fragment>
                 );
               })}
             </div>
-
-            {/* Shifts for active day */}
-            {isLoading ? (
-              <div className="space-y-3">
-                {Array.from({ length: 3 }).map((_, i) => (
-                  <div key={i} className="h-24 rounded-xl bg-white/5 animate-pulse" />
-                ))}
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {shifts.map((shift) => {
-                  const c = SHIFT_COLORS[shift.color];
-                  const dateStr = getDateStr(dayDates[activeMobileDayIdx]);
-                  const cellId = `${dateStr}::${shift.id}`;
-                  const slots = getSlotsFor(dateStr, shift.id);
-                  return (
-                    <div key={shift.id} className={`rounded-xl border ${c.bg} ${c.border} p-3 space-y-2`}>
-                      <div className="flex items-center gap-2">
-                        <div className={`w-2 h-2 rounded-full ${c.dot}`} />
-                        <span className="text-[11px] font-black text-white">{shift.label}</span>
-                        <span className="text-[9px] text-white/30 ml-auto">{shift.startTime}–{shift.endTime}</span>
-                      </div>
-                      <DropCell
-                        cellId={cellId}
-                        slots={slots}
-                        doctors={doctors}
-                        shift={shift}
-                        onRemove={handleRemoveSlot}
-                        isOver={overId === cellId}
-                        isPublished={schedule.status === 'published'}
-                        onTapToAssign={() => {
-                          setDrawerDoctorSearch('');
-                          setActiveSlotForAssignment(cellId);
-                        }}
-                      />
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+            </div>
           </div>
 
-          {/* ── Desktop Grid ─────────────────────────────────────────────── */}
-          <div className="hidden md:block">
-          {/* Grid */}
-          {isLoading ? (
-            <div className="grid gap-3" style={{ gridTemplateColumns: `190px repeat(7, 210px)`, minWidth: '1660px' }}>
-              {Array.from({ length: (shifts.length + 1) * 8 }).map((_, i) => (
-                <div key={i} className="h-10 rounded-lg bg-white/5 animate-pulse" />
-              ))}
-            </div>
-          ) : (
-            <div className="relative">
-              {/* Left fade + arrow */}
-              {canScrollLeft && (
-                <div className="absolute left-0 top-0 bottom-6 z-10 flex items-center pointer-events-none">
-                  <div className="w-12 h-full bg-gradient-to-r from-[#041329] to-transparent" />
-                  <button
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onClick={() => scrollRef.current?.scrollBy({ left: -200, behavior: 'smooth' })}
-                    className="absolute left-1 pointer-events-auto w-7 h-7 flex items-center justify-center rounded-lg bg-[#0d1c32] border border-white/10 text-white/60 hover:text-[#E9C349] hover:border-[#E9C349]/30 transition-all shadow-lg"
-                  >
-                    <ChevronLeft size={14} />
-                  </button>
-                </div>
-              )}
-
-              {/* Right fade + arrow */}
-              {canScrollRight && (
-                <div className="absolute right-0 top-0 bottom-6 z-10 flex items-center pointer-events-none">
-                  <div className="w-12 h-full bg-gradient-to-l from-[#041329] to-transparent" />
-                  <button
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onClick={() => scrollRef.current?.scrollBy({ left: 200, behavior: 'smooth' })}
-                    className="absolute right-1 pointer-events-auto w-7 h-7 flex items-center justify-center rounded-lg bg-[#0d1c32] border border-white/10 text-white/60 hover:text-[#E9C349] hover:border-[#E9C349]/30 transition-all shadow-lg"
-                  >
-                    <ChevronRight size={14} />
-                  </button>
-                </div>
-              )}
-
-              <div ref={scrollRef} className="overflow-x-auto kanban-scroll pb-3">
-              <div
-                className="grid gap-px bg-white/5 rounded-2xl overflow-hidden border border-white/5"
-                style={{ gridTemplateColumns: `190px repeat(7, 210px)`, minWidth: '1660px' }}
-              >
-                {/* Header: turno label + days */}
-                <div className="bg-[#0d1c32] px-4 py-3 flex items-center">
-                  <span className="text-[9px] font-black text-white/20 uppercase tracking-widest">Turno</span>
-                </div>
-                {dayDates.map((date, i) => {
-                  const isToday = getDateStr(date) === getDateStr(new Date());
-                  return (
-                    <div key={i} className={`bg-[#0d1c32] px-3 py-3 text-center ${isToday ? 'bg-[#E9C349]/5' : ''}`}>
-                      <p className={`text-[9px] font-black uppercase tracking-widest ${isToday ? 'text-[#E9C349]' : 'text-white/30'}`}>{dayLabels[i]}</p>
-                      <p className={`text-sm font-black mt-0.5 ${isToday ? 'text-[#E9C349]' : 'text-white'}`}>{date.getDate()}</p>
-                      <p className="text-[8px] text-white/20">{date.toLocaleDateString('pt-BR', { month: 'short' })}</p>
-                    </div>
-                  );
-                })}
-
-                {/* Rows: one per shift */}
-                {shifts.map((shift) => {
-                  const c = SHIFT_COLORS[shift.color];
-                  return (
-                    <React.Fragment key={shift.id}>
-                      {/* Shift label */}
-                      <div className="bg-[#0a1628] px-4 py-3 flex flex-col justify-center gap-0.5">
-                        <div className="flex items-center gap-2">
-                          <div className={`w-1.5 h-1.5 rounded-full ${c.dot}`} />
-                          <span className="text-[10px] font-black text-white">{shift.label}</span>
-                        </div>
-                        <span className="text-[8px] text-white/20 ml-3.5">{shift.startTime} – {shift.endTime}</span>
-                      </div>
-
-                      {/* Cells */}
-                      {dayDates.map((date, dayIdx) => {
-                        const dateStr = getDateStr(date);
-                        const cellId = `${dateStr}::${shift.id}`;
-                        const slots = getSlotsFor(dateStr, shift.id);
-                        return (
-                          <div key={dayIdx} className="bg-[#0a1628] p-1.5">
-                            <DropCell
-                              cellId={cellId}
-                              slots={slots}
-                              doctors={doctors}
-                              shift={shift}
-                              onRemove={handleRemoveSlot}
-                              isOver={overId === cellId}
-                              isPublished={schedule.status === 'published'}
-                            />
+          <div className="space-y-3 lg:hidden">
+            <p className="rounded-xl border border-white/5 bg-white/[0.03] px-4 py-3 text-[10px] font-semibold text-white/45">
+              No celular, escolha o dia e o turno e toque em novo plantão.
+            </p>
+            {dayDates.map((date, dayIndex) => {
+              const slotDate = getDateStr(date);
+              return (
+                <section
+                  key={slotDate}
+                  className="overflow-hidden rounded-2xl border border-white/5 bg-[#0d1c32]"
+                >
+                  <header className="flex items-center justify-between border-b border-white/5 px-4 py-3">
+                    <p className="text-[10px] font-black uppercase tracking-widest text-white/40">
+                      {dayLabels[dayIndex]}
+                    </p>
+                    <p className="text-sm font-black text-white">{fmtDate(date)}</p>
+                  </header>
+                  <div className="divide-y divide-white/5">
+                    {DEFAULT_SHIFTS.map((shift) => {
+                      const color = SHIFT_COLORS[shift.color];
+                      const cellSlots = slotsByCell.get(`${slotDate}::${shift.id}`) ?? [];
+                      return (
+                        <div key={shift.id} className="space-y-3 p-3">
+                          <div className="flex items-center justify-between gap-3">
+                            <div className="flex items-center gap-2">
+                              <span className={`h-1.5 w-1.5 rounded-full ${color.dot}`} />
+                              <span className="text-[10px] font-black text-white">
+                                {shift.label}
+                              </span>
+                            </div>
+                            <span className="text-[9px] font-bold text-white/30">
+                              {shift.startTime}-{shift.endTime}
+                            </span>
                           </div>
-                        );
-                      })}
-                    </React.Fragment>
-                  );
-                })}
-              </div>
-              </div>
-
-              {/* Scroll progress bar */}
-              {(canScrollLeft || canScrollRight) && (
-                <div className="mt-2 h-0.5 bg-white/5 rounded-full overflow-hidden">
-                  <div
-                    className="h-full bg-[#E9C349]/40 rounded-full transition-all duration-150"
-                    style={{ width: '30%', marginLeft: `${scrollProgress * 70}%` }}
-                  />
-                </div>
-              )}
-            </div>
-          )}
-          </div>{/* end desktop grid wrapper */}
-        </div>
+                          {cellSlots.map((slot) => (
+                            <SlotCard
+                              key={slot.id}
+                              slot={slot}
+                              doctorName={getDoctorName(doctors, slot)}
+                              shift={shift}
+                              onEdit={() => openEditEditor(slot)}
+                              onClassify={() => openClassifyEditor(slot)}
+                              onRemove={() => handleRemove(slot.id)}
+                            />
+                          ))}
+                          <button
+                            type="button"
+                            onClick={() => openCreateEditor(slotDate, shift.id)}
+                            className="flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border border-dashed border-white/10 text-[9px] font-black uppercase tracking-widest text-white/30 transition hover:border-[#E9C349]/30 hover:bg-[#E9C349]/10 hover:text-[#E9C349]"
+                          >
+                            <Plus size={12} />
+                            Novo plantão
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              );
+            })}
+          </div>
+        </section>
       </div>
 
-      {/* Drag overlay ghost */}
       <DragOverlay dropAnimation={null}>
-        {activeId && activeData && (
-          <div className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#E9C349] text-[#041329] text-[10px] font-black shadow-xl shadow-[#E9C349]/30 rotate-1">
+        {activeDrag && (
+          <div className="flex items-center gap-2 rounded-xl bg-[#E9C349] px-4 py-2.5 text-[10px] font-black text-[#041329] shadow-xl shadow-[#E9C349]/30">
             <UserPlus size={12} />
-            {activeData.name}
+            {activeDrag}
           </div>
         )}
       </DragOverlay>
 
-      {/* Shift modal */}
       <AnimatePresence>
-        {shiftModal.open && (
-          <ShiftModal
-            shift={shiftModal.editing}
-            onClose={() => setShiftModal({ open: false })}
-            onSave={(s) => {
-              setShifts((prev) =>
-                shiftModal.editing
-                  ? prev.map((x) => (x.id === s.id ? s : x))
-                  : [...prev, s]
-              );
-              setShiftModal({ open: false });
-            }}
+        {editor && (
+          <SlotEditor
+            state={editor}
+            doctors={doctors}
+            teams={teams}
+            onClose={closeEditor}
+            onSave={handleSave}
+            isSaving={isSaving}
           />
         )}
       </AnimatePresence>
-
-      {/* ── Mobile Bottom Sheet: Tap-to-Assign ─────────────────────────────── */}
-      <AnimatePresence>
-        {activeSlotForAssignment !== null && (
-          <>
-            {/* Backdrop */}
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => { setActiveSlotForAssignment(null); setDrawerDoctorSearch(''); }}
-              className="fixed inset-0 z-40 bg-black/70 backdrop-blur-sm md:hidden"
-            />
-
-            {/* Bottom Sheet */}
-            <motion.div
-              initial={{ y: '100%' }}
-              animate={{ y: 0 }}
-              exit={{ y: '100%' }}
-              transition={{ type: 'spring', stiffness: 380, damping: 34 }}
-              className="fixed bottom-0 left-0 right-0 z-50 md:hidden flex flex-col bg-[#0d1c32] border-t border-white/10 rounded-t-3xl"
-              style={{ maxHeight: '82vh' }}
-            >
-              {/* Handle bar */}
-              <div className="flex justify-center pt-3 pb-1 flex-shrink-0">
-                <div className="w-10 h-1 rounded-full bg-white/20" />
-              </div>
-
-              {/* Header */}
-              <div className="flex items-center justify-between px-5 py-4 border-b border-white/[0.06] flex-shrink-0">
-                <div>
-                  <p className="text-[9px] font-black text-white/30 uppercase tracking-[0.3em]">Atribuir ao Plantão</p>
-                  <p className="text-sm font-black text-white mt-0.5">
-                    {(() => {
-                      const [, shiftId] = activeSlotForAssignment.split('::');
-                      const s = shifts.find((x) => x.id === shiftId);
-                      return s ? `${s.label} · ${s.startTime}–${s.endTime}` : '';
-                    })()}
-                  </p>
-                </div>
-                <button
-                  onClick={() => { setActiveSlotForAssignment(null); setDrawerDoctorSearch(''); }}
-                  className="w-8 h-8 flex items-center justify-center rounded-xl bg-white/5 text-white/40 hover:bg-white/10 hover:text-white transition-colors"
-                >
-                  <X size={14} />
-                </button>
-              </div>
-
-              {/* Search */}
-              <div className="px-5 pt-4 pb-2 flex-shrink-0">
-                <input
-                  value={drawerDoctorSearch}
-                  onChange={(e) => setDrawerDoctorSearch(e.target.value)}
-                  placeholder="Buscar médico..."
-                  autoFocus
-                  className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-xl text-sm font-medium text-white placeholder:text-white/20 focus:outline-none focus:border-[#E9C349]/40"
-                />
-              </div>
-
-              {/* Doctor list */}
-              <div className="flex-1 overflow-y-auto px-5 pb-10 pt-2 space-y-2">
-                {(() => {
-                  const [dateStr, shiftId] = activeSlotForAssignment.split('::');
-                  const filtered = doctors.filter((d) =>
-                    d.fullName.toLowerCase().includes(drawerDoctorSearch.toLowerCase())
-                  );
-                  if (filtered.length === 0) {
-                    return (
-                      <p className="text-[10px] text-white/20 text-center py-10">Nenhum médico encontrado</p>
-                    );
-                  }
-                  return filtered.map((doctor) => {
-                    const initials = doctor.fullName
-                      .split(' ').slice(0, 2).map((n: string) => n[0]).join('').toUpperCase();
-                    const alreadyIn = slotsRef.current.some(
-                      (s) => s.doctorId === doctor.id && s.slotDate === dateStr && s.shift === shiftId
-                    );
-                    return (
-                      <button
-                        key={doctor.id}
-                        disabled={alreadyIn || busy}
-                        onClick={() => handleTapAssign(doctor.id, doctor.fullName, activeSlotForAssignment)}
-                        className={`w-full flex items-center gap-4 px-4 py-3.5 rounded-xl border transition-all text-left ${
-                          alreadyIn
-                            ? 'border-white/5 bg-white/[0.02] opacity-40 cursor-not-allowed'
-                            : 'border-white/5 bg-white/5 hover:bg-white/10 hover:border-[#E9C349]/20 active:scale-[0.97] cursor-pointer'
-                        }`}
-                      >
-                        <div className="w-10 h-10 rounded-full bg-[#E9C349]/20 border border-[#E9C349]/30 flex items-center justify-center text-[10px] font-black text-[#E9C349] flex-shrink-0">
-                          {initials}
-                        </div>
-                        <span className="text-sm font-bold text-white flex-1 truncate">
-                          {doctor.fullName}
-                        </span>
-                        {alreadyIn && (
-                          <span className="text-[9px] font-black text-[#00dce5] uppercase tracking-widest flex-shrink-0">
-                            Escalado
-                          </span>
-                        )}
-                      </button>
-                    );
-                  });
-                })()}
-              </div>
-            </motion.div>
-          </>
-        )}
-      </AnimatePresence>
+    </div>
     </DndContext>
   );
 }

@@ -12,7 +12,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, patch  # noqa: E402
 
 # ── App import (patch DB so create_client is never called) ───────────────────
 
@@ -22,8 +22,8 @@ with patch("core.database.Database") as _mD:
     from fastapi.testclient import TestClient
     from main import app
 
-from core.database import get_db
-from utils.session import get_current_user
+from core.database import get_db  # noqa: E402
+from utils.session import get_current_user  # noqa: E402
 
 # ── Fake session users ────────────────────────────────────────────────────────
 
@@ -50,8 +50,11 @@ MOCK_MANAGER = {
 
 def _auth_patches(user: dict):
     return [
-        patch("middleware.auth.session_manager.get_session", return_value=user),
-        patch("utils.session.session_manager.get_session", return_value=user),
+        patch("middleware.auth.session_manager.get_session", return_value=None),
+        patch(
+            "middleware.auth.SessionValidationMiddleware._get_session_from_bearer",
+            return_value=user,
+        ),
     ]
 
 
@@ -121,46 +124,18 @@ class TestIdempotencyOnApprove:
         _clear_overrides()
 
     def test_idempotency_on_approve_cached(self):
-        """PATCH .../approve with Idempotency-Key returns 200 with cached body, no real logic."""
-        cached_body = {
-            "swap_id": "00000000-0000-0000-0000-000000000010",
-            "status": "approved",
-            "auto_approved": False,
-        }
-
-        mock_db = MagicMock()
+        """The legacy approval alias returns 410 before idempotency processing."""
         _override_user(MOCK_MANAGER)
-        _override_db(mock_db)
-
-        # Fetch swap (needed before idempotency check in the route)
-        swap_data = {
-            "id": "00000000-0000-0000-0000-000000000010",
-            "status": "PENDING_MANAGER",
-            "slot_id": "00000000-0000-0000-0000-000000000001",
-            "target_id": "00000000-0000-0000-0000-000000000002",
-            "requester_id": "doc-1",
-            "hospital_id": "hosp-1",
-        }
-        fetch_exec = MagicMock()
-        fetch_exec.data = swap_data
-        mock_db.table.return_value.select.return_value.eq.return_value.single.return_value.execute.return_value = (
-            fetch_exec
-        )
+        _override_db()
 
         patches = _auth_patches(MOCK_MANAGER)
         with patches[0], patches[1]:
-            with patch(
-                "services.idempotency_service.IdempotencyService.check_and_execute",
-                return_value=cached_body,
-            ):
-                with patch("api.routes.rostering._compute_has_priority", return_value=False):
-                    resp = client.patch(
-                        "/api/rostering/swaps/00000000-0000-0000-0000-000000000010/approve",
-                        headers={"Idempotency-Key": "idem-key-abc"},
-                    )
+            resp = client.patch(
+                "/api/rostering/swaps/00000000-0000-0000-0000-000000000010/approve",
+                headers={"Idempotency-Key": "idem-key-abc"},
+            )
 
-        assert resp.status_code == 200
-        assert resp.json() == cached_body
+        assert resp.status_code == 410
 
 
 # ── S2.2.3 — Auth refresh returns ok ─────────────────────────────────────────
@@ -177,7 +152,9 @@ class TestAuthRefresh:
         """POST /api/auth/refresh with valid session returns 200 {"ok": True}."""
         patches = _auth_patches(MOCK_DOCTOR)
         with patches[0], patches[1]:
-            with patch("utils.session.session_manager.refresh_session", return_value=True):
+            with patch(
+                "utils.session.session_manager.refresh_session", return_value=True
+            ), patch("api.routes.auth.issue_csrf_token", return_value="csrf-test"):
                 resp = client.post("/api/auth/refresh")
 
         assert resp.status_code == 200
@@ -189,6 +166,19 @@ class TestAuthRefresh:
             resp = client.post("/api/auth/refresh")
 
         assert resp.status_code == 401
+
+
+class TestLoginValidation:
+    def test_login_aliases_return_400_for_invalid_payload(self):
+        for path in (
+            "/api/auth/login",
+            "/api/auth/login/medico",
+            "/api/auth/login/gestor",
+        ):
+            response = client.post(path, json={})
+
+            assert response.status_code == 400
+            assert response.json()["detail"]["code"] == "REQUEST_VALIDATION_ERROR"
 
 
 # ── S2.2.5 — Update profile endpoint ─────────────────────────────────────────
@@ -204,8 +194,8 @@ class TestUpdateProfile:
     def test_update_profile_endpoint(self):
         """PATCH /api/auth/profile with display_name returns 200 {"ok": True}."""
         mock_db = MagicMock()
-        mock_db.table.return_value.update.return_value.eq.return_value.execute.return_value = (
-            MagicMock(data=[{}])
+        mock_db.table.return_value.update.return_value.eq.return_value.execute.return_value = MagicMock(
+            data=[{}]
         )
         _override_user(MOCK_DOCTOR)
         _override_db(mock_db)

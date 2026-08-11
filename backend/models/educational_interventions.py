@@ -8,7 +8,7 @@ from enum import Enum
 from typing import Optional
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 def _strip_html(value: str) -> str:
@@ -20,6 +20,16 @@ class InterventionStatus(str, Enum):
     IN_PROGRESS = "in_progress"
     COMPLETED = "completed"
     CANCELLED = "cancelled"
+
+
+class RiskFactorType(str, Enum):
+    DOUBT = "doubt"
+    TRACK = "track"
+    TEST = "test"
+    ENGAGEMENT = "engagement"
+    INACTIVITY = "inactivity"
+    SCHEDULE = "schedule"
+    INTERVENTION = "intervention"
 
 
 class InterventionReference(BaseModel):
@@ -34,6 +44,7 @@ class EducationalInterventionCreate(BaseModel):
     doubt_id: Optional[UUID] = None
     origin_type: Optional[str] = Field(default=None, max_length=80)
     origin_factor: Optional[str] = Field(default=None, max_length=160)
+    risk_factor_type: Optional[RiskFactorType] = None
     title: str = Field(..., min_length=1, max_length=200)
     description: Optional[str] = Field(default=None, max_length=4000)
     responsible_id: Optional[UUID] = None
@@ -56,6 +67,30 @@ class EducationalInterventionCreate(BaseModel):
             return None
         normalized = _strip_html(value).strip()
         return normalized or None
+
+    @model_validator(mode="after")
+    def normalize_traceable_origin(self) -> "EducationalInterventionCreate":
+        if self.risk_factor_type is None:
+            if self.origin_type == "cockpit" and self.origin_factor:
+                try:
+                    RiskFactorType(self.origin_factor)
+                except ValueError as exc:
+                    raise ValueError("Invalid cockpit risk factor") from exc
+            return self
+
+        factor = self.risk_factor_type.value
+        if self.origin_factor and self.origin_factor != factor:
+            raise ValueError("origin_factor must match risk_factor_type")
+        if self.origin_type and self.origin_type != "cockpit":
+            raise ValueError("risk_factor_type is only valid for cockpit interventions")
+        if self.responsible_id is not None or self.due_date is not None:
+            raise ValueError(
+                "Traceable cockpit interventions do not accept responsible_id or due_date"
+            )
+
+        self.origin_type = "cockpit"
+        self.origin_factor = factor
+        return self
 
 
 class EducationalInterventionUpdate(BaseModel):
@@ -107,6 +142,7 @@ class EducationalInterventionResponse(BaseModel):
     doubt_id: Optional[UUID] = None
     origin_type: Optional[str] = None
     origin_factor: Optional[str] = None
+    risk_factor_type: Optional[RiskFactorType] = None
     title: str
     description: Optional[str] = None
     status: InterventionStatus

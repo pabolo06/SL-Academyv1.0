@@ -13,7 +13,9 @@ from datetime import datetime, timedelta
 from typing import Any, Dict
 
 # Configure logging
-logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
+logging.basicConfig(
+    level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s"
+)
 logger = logging.getLogger(__name__)
 
 # Configuration
@@ -103,7 +105,10 @@ def update_secrets(secrets: Dict[str, Any]) -> bool:
             SecretId=SECRET_NAME,
             Tags=[
                 {"Key": "LastRotated", "Value": datetime.now().isoformat()},
-                {"Key": "NextRotation", "Value": (datetime.now() + timedelta(days=90)).isoformat()},
+                {
+                    "Key": "NextRotation",
+                    "Value": (datetime.now() + timedelta(days=90)).isoformat(),
+                },
                 {"Key": "RotatedBy", "Value": "automated-script"},
             ],
         )
@@ -278,7 +283,9 @@ def main():
 
     # Confirm rotation (unless dry run)
     if not DRY_RUN:
-        print("\n⚠️  WARNING: This will rotate secrets and invalidate existing sessions")
+        print(
+            "\n⚠️  WARNING: This will rotate secrets and invalidate existing sessions"
+        )
         print("⚠️  Make sure to restart the application after rotation")
         response = input("\nProceed with rotation? (yes/no): ")
 

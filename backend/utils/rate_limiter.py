@@ -6,10 +6,12 @@ Redis-backed rate limiter for API endpoints
 import logging
 from typing import Callable, Tuple
 
-from fastapi import HTTPException, Request, status
+from fastapi import Depends, HTTPException, Request, status
 
 from core.config import settings
 from core.cache import get_redis_client
+from core.monitoring import metrics, security_dependency_unavailable_alert
+from middleware.auth import require_role
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +25,10 @@ return {current, ttl}
 """
 
 
+class RateLimiterUnavailable(RuntimeError):
+    """Raised when the shared rate-limit datastore cannot be consulted."""
+
+
 class RateLimiter:
     """Redis-backed fixed-window rate limiter."""
 
@@ -33,13 +39,25 @@ class RateLimiter:
         Check if request is within rate limit
         Returns: (is_allowed, retry_after_seconds)
         """
-        client = await get_redis_client()
-        if client is None:
+        try:
+            client = await get_redis_client()
+        except Exception as exc:
+            metrics.increment("rate_limiter_unavailable")
+            security_dependency_unavailable_alert("rate_limiter", exc)
+            if identifier.startswith("login:"):
+                metrics.increment("login_rate_limiter_unavailable")
             logger.warning(
-                "Rate limiter Redis backend unavailable; failing open.",
-                extra={"rate_limit_identifier": identifier},
+                "Rate limiter Redis client lookup failed; failing closed.",
+                extra={"error_type": type(exc).__name__},
             )
-            return True, 0
+            raise RateLimiterUnavailable("Rate limiter unavailable") from exc
+        if client is None:
+            metrics.increment("rate_limiter_unavailable")
+            security_dependency_unavailable_alert("rate_limiter", None)
+            if identifier.startswith("login:"):
+                metrics.increment("login_rate_limiter_unavailable")
+            logger.warning("Rate limiter Redis backend unavailable; failing closed.")
+            raise RateLimiterUnavailable("Rate limiter unavailable")
 
         key = f"rate_limit:{identifier}:{window_seconds}"
 
@@ -51,11 +69,15 @@ class RateLimiter:
                 window_seconds,
             )
         except Exception as exc:
+            metrics.increment("rate_limiter_unavailable")
+            security_dependency_unavailable_alert("rate_limiter", exc)
+            if identifier.startswith("login:"):
+                metrics.increment("login_rate_limiter_unavailable")
             logger.warning(
-                "Rate limiter Redis operation failed; failing open.",
-                extra={"rate_limit_identifier": identifier, "error": str(exc)},
+                "Rate limiter Redis operation failed; failing closed.",
+                extra={"error_type": type(exc).__name__},
             )
-            return True, 0
+            raise RateLimiterUnavailable("Rate limiter unavailable") from exc
 
         if int(current_count) > max_requests:
             retry_after = int(ttl)
@@ -118,9 +140,9 @@ def rate_limit(
         else:
             from utils.session import session_manager
 
-            session = getattr(request.state, "session", None) or session_manager.get_session(
-                request
-            )
+            session = getattr(
+                request.state, "session", None
+            ) or session_manager.get_session(request)
             if not session:
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
@@ -128,12 +150,76 @@ def rate_limit(
                 )
             identifier = f"{prefix}:{session['user_id']}"
 
+        try:
+            is_allowed, retry_after = await rate_limiter.check_rate_limit(
+                identifier=identifier,
+                max_requests=max_requests,
+                window_seconds=window_seconds,
+            )
+        except RateLimiterUnavailable as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=(
+                    "LOGIN_RATE_LIMIT_UNAVAILABLE"
+                    if prefix == "login"
+                    else "RATE_LIMIT_UNAVAILABLE"
+                ),
+                headers={
+                    "Retry-After": str(
+                        settings.rate_limit_unavailable_retry_after_seconds
+                    ),
+                },
+            ) from exc
+
+        if not is_allowed:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=default_message,
+                headers={"Retry-After": str(retry_after)},
+            )
+
+    return _dependency
+
+
+def rate_limit_by_user_and_hospital(
+    max_requests: int,
+    window_seconds: int,
+    prefix: str,
+    message: str = "",
+    user_dependency: Callable | None = None,
+) -> Callable:
+    """Create a manager-aware limiter keyed by user and hospital.
+
+    This is used by multi-tenant mutation domains where a user can belong to
+    more than one hospital over time. The session is the source of both
+    identifiers; request bodies and query strings are never used for scope.
+
+    ``user_dependency`` should be the same object the route depends on. FastAPI
+    caches dependencies by callable identity, so reusing it resolves the role
+    check once per request instead of running it again for the limiter.
+    """
+    default_message = message or "Too many requests. Please try again later."
+    resolve_user = user_dependency or require_role("manager")
+
+    async def _dependency(
+        current_user: dict = Depends(resolve_user),
+    ) -> None:
+        if not settings.rate_limit_enabled:
+            return
+
+        hospital_id = str(current_user.get("hospital_id") or "")
+        user_id = str(current_user.get("user_id") or "")
+        if not hospital_id or not user_id:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Not authenticated",
+            )
+
         is_allowed, retry_after = await rate_limiter.check_rate_limit(
-            identifier=identifier,
+            identifier=f"{prefix}:{hospital_id}:{user_id}",
             max_requests=max_requests,
             window_seconds=window_seconds,
         )
-
         if not is_allowed:
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,

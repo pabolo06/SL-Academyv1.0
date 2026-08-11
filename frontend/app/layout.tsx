@@ -5,6 +5,7 @@ import "./globals.css"
 import { AuthProvider } from "@/lib/contexts/AuthContext"
 import { ToastProvider } from "@/components/Toast"
 import { InviteHashRedirect } from "@/components/InviteHashRedirect"
+import { SystemGuidance } from "@/components/SystemGuidance"
 
 const geist = Inter({ subsets: ["latin"], variable: "--font-geist" })
 const geistMono = Space_Mono({ weight: ["400", "700"], subsets: ["latin"], variable: "--font-geist-mono" })
@@ -35,7 +36,7 @@ export default function RootLayout({
         {/* Apply saved theme before first paint to prevent flash */}
         <Script strategy="beforeInteractive" src="/theme-init.js" />
       </head>
-      <body className="font-sans"><AuthProvider><ToastProvider><InviteHashRedirect />{children}</ToastProvider></AuthProvider></body>
+      <body className="font-sans"><AuthProvider><ToastProvider><InviteHashRedirect />{children}<SystemGuidance /></ToastProvider></AuthProvider></body>
     </html>
   )
 }
