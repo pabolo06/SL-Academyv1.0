@@ -49,7 +49,7 @@ describe('cookie session API contract', () => {
     global.fetch = jest.fn()
       .mockResolvedValueOnce(response({ csrf_token: 'csrf-token-stale-123456' }))
       .mockResolvedValueOnce(response({
-        detail: { code: 'CSRF_REJECTED', message: 'CSRF token is invalid' },
+        detail: { code: 'CSRF_REJECTED', message: 'Access denied' },
       }, 403))
       .mockResolvedValueOnce(response({ csrf_token: 'csrf-token-fresh-123456' }))
       .mockResolvedValueOnce(response({ ok: true }));
@@ -67,11 +67,15 @@ describe('cookie session API contract', () => {
     expect(calls[3][1].headers.get('X-CSRF-Token')).toBe('csrf-token-fresh-123456');
   });
 
-  it('does not retry CSRF rejection caused by a disallowed origin', async () => {
+  it('retries CSRF rejection only once when the origin remains disallowed', async () => {
     global.fetch = jest.fn()
       .mockResolvedValueOnce(response({ csrf_token: 'csrf-token-origin-123456' }))
       .mockResolvedValueOnce(response({
-        detail: { code: 'CSRF_REJECTED', message: 'Request origin is not allowed' },
+        detail: { code: 'CSRF_REJECTED', message: 'Access denied' },
+      }, 403))
+      .mockResolvedValueOnce(response({ csrf_token: 'csrf-token-origin-654321' }))
+      .mockResolvedValueOnce(response({
+        detail: { code: 'CSRF_REJECTED', message: 'Access denied' },
       }, 403));
 
     await expect(fetchApi('/api/auth/profile', {
@@ -79,7 +83,7 @@ describe('cookie session API contract', () => {
       body: JSON.stringify({ display_name: 'A' }),
     })).rejects.toMatchObject({ status: 403, code: 'CSRF_REJECTED' });
 
-    expect(global.fetch).toHaveBeenCalledTimes(2);
+    expect(global.fetch).toHaveBeenCalledTimes(4);
   });
 
   it('preserves an idempotency key supplied by the caller on mutations', async () => {
