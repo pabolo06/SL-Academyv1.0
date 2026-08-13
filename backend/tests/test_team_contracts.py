@@ -7,6 +7,7 @@ from typing import Any, Optional
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import UUID
 
+import httpx
 import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -778,16 +779,12 @@ class TestAdminUsersPrimaryTeam:
 
 @pytest.mark.asyncio
 async def test_load_auth_users_scopes_supabase_auth_requests_to_profile_ids() -> None:
-    calls: list[tuple[str, dict[str, int] | None]] = []
-    users = [
-        {"id": "first"},
-        {"id": "second"},
-        {"id": "outside-hospital"},
-    ]
+    calls: list[str] = []
 
     class FakeResponse:
         def __init__(self, payload: dict[str, Any]) -> None:
             self.payload = payload
+            self.status_code = 200
 
         def raise_for_status(self) -> None:
             return None
@@ -803,8 +800,8 @@ async def test_load_auth_users_scopes_supabase_auth_requests_to_profile_ids() ->
             return None
 
         async def get(self, _url: str, **kwargs) -> FakeResponse:
-            calls.append((_url, kwargs.get("params")))
-            return FakeResponse({"users": users})
+            calls.append(_url)
+            return FakeResponse({"id": _url.rsplit("/", 1)[-1]})
 
     with (
         patch(
@@ -817,8 +814,59 @@ async def test_load_auth_users_scopes_supabase_auth_requests_to_profile_ids() ->
 
     assert set(result) == {"first", "second"}
     assert calls == [
-        (
-            f"{admin.settings.supabase_url}/auth/v1/admin/users",
-            {"page": 1, "per_page": 1000},
-        )
+        f"{admin.settings.supabase_url}/auth/v1/admin/users/first",
+        f"{admin.settings.supabase_url}/auth/v1/admin/users/second",
     ]
+
+
+@pytest.mark.asyncio
+async def test_load_auth_users_skips_an_isolated_broken_auth_record() -> None:
+    class FakeClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args) -> None:
+            return None
+
+        async def get(self, url: str, **_kwargs) -> httpx.Response:
+            status_code = 500 if url.endswith("/broken") else 200
+            payload = {"id": "healthy"} if status_code == 200 else None
+            return httpx.Response(
+                status_code,
+                json=payload,
+                request=httpx.Request("GET", url),
+            )
+
+    with (
+        patch(
+            "api.routes.admin.get_admin_supabase",
+            return_value=SimpleNamespace(supabase_key="key"),
+        ),
+        patch("api.routes.admin.httpx.AsyncClient", return_value=FakeClient()),
+    ):
+        result = await admin._load_auth_users_by_id(["broken", "healthy"])
+
+    assert result == {"healthy": {"id": "healthy"}}
+
+
+@pytest.mark.asyncio
+async def test_load_auth_users_raises_when_auth_is_entirely_unavailable() -> None:
+    class FakeClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args) -> None:
+            return None
+
+        async def get(self, url: str, **_kwargs) -> httpx.Response:
+            return httpx.Response(500, request=httpx.Request("GET", url))
+
+    with (
+        patch(
+            "api.routes.admin.get_admin_supabase",
+            return_value=SimpleNamespace(supabase_key="key"),
+        ),
+        patch("api.routes.admin.httpx.AsyncClient", return_value=FakeClient()),
+        pytest.raises(httpx.HTTPStatusError),
+    ):
+        await admin._load_auth_users_by_id(["first", "second"])

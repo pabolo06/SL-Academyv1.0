@@ -7,7 +7,7 @@ import json
 import logging
 from datetime import datetime, timezone
 from typing import Literal, Optional, Self
-from urllib.parse import parse_qs, urlencode, urlparse
+from urllib.parse import parse_qs, quote, urlencode, urlparse
 from uuid import UUID
 
 import httpx
@@ -299,35 +299,43 @@ async def _load_auth_users_by_id(user_ids: list[str]) -> dict[str, dict]:
     """Load Auth records for profiles already scoped to the manager's hospital."""
     admin_svc = get_admin_supabase()
     service_key = admin_svc.supabase_key
-    requested_ids = {str(user_id) for user_id in user_ids}
     auth_users: dict[str, dict] = {}
-    page = 1
-    per_page = 1000
+    server_errors: list[httpx.HTTPStatusError] = []
+    healthy_responses = 0
 
     async with httpx.AsyncClient(timeout=30.0) as client:
-        while requested_ids - auth_users.keys():
+        for user_id in dict.fromkeys(str(user_id) for user_id in user_ids):
             response = await client.get(
-                f"{settings.supabase_url}/auth/v1/admin/users",
+                f"{settings.supabase_url}/auth/v1/admin/users/{quote(user_id, safe='')}",
                 headers={
                     "apikey": service_key,
                     "Authorization": f"Bearer {service_key}",
                 },
-                params={"page": page, "per_page": per_page},
             )
+
+            if response.status_code == status.HTTP_404_NOT_FOUND:
+                healthy_responses += 1
+                continue
+            if response.status_code >= status.HTTP_500_INTERNAL_SERVER_ERROR:
+                try:
+                    response.raise_for_status()
+                except httpx.HTTPStatusError as exc:
+                    server_errors.append(exc)
+                continue
+
             response.raise_for_status()
-            body = response.json()
-            users = body.get("users", []) if isinstance(body, dict) else []
-            if not isinstance(users, list):
-                users = []
-            for user in users:
-                if not isinstance(user, dict):
-                    continue
-                user_id = str(user.get("id") or "")
-                if user_id in requested_ids:
-                    auth_users[user_id] = user
-            if len(users) < per_page:
-                break
-            page += 1
+            healthy_responses += 1
+            user = response.json()
+            if isinstance(user, dict):
+                auth_users[user_id] = user
+
+    if server_errors and healthy_responses == 0:
+        raise server_errors[0]
+    if server_errors:
+        logger.warning(
+            "Skipped unavailable individual Auth records during user listing.",
+            extra={"failed_count": len(server_errors)},
+        )
 
     return auth_users
 
