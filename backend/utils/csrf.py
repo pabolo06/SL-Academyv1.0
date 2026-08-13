@@ -146,6 +146,10 @@ def issue_csrf_token(
 
 def _raise_csrf(code: str, message: str) -> None:
     metrics.increment("csrf_rejected")
+    logger.warning(
+        "CSRF request rejected.",
+        extra={"csrf_code": code, "csrf_reason": message},
+    )
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
         detail={"code": code, "message": message},
