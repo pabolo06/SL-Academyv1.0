@@ -7,6 +7,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import Link from 'next/link';
 import { useAuth } from '@/lib/hooks/useAuth';
 import { useTheme } from '@/lib/hooks/useTheme';
+import { doubtApi } from '@/lib/api';
 import { DeleteAccountDialog } from '@/components/DeleteAccountDialog';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -32,13 +33,7 @@ interface DoubtApiItem {
 type Notif = DoubtNotif;
 
 async function fetchPendingDoubts(): Promise<DoubtApiItem[]> {
-  const response = await fetch('/api/doubts?status=pending', { credentials: 'include' });
-
-  if (!response.ok) {
-    throw new Error('Failed to load pending doubts');
-  }
-
-  const data: unknown = await response.json();
+  const data: unknown = await doubtApi.getAll('pending');
 
   if (!Array.isArray(data)) {
     throw new Error('Invalid pending doubts response');
