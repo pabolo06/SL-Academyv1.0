@@ -778,17 +778,21 @@ class TestAdminUsersPrimaryTeam:
 
 @pytest.mark.asyncio
 async def test_load_auth_users_scopes_supabase_auth_requests_to_profile_ids() -> None:
-    calls: list[str] = []
-    users = [{"id": "first"}, {"id": "second"}]
+    calls: list[tuple[str, dict[str, int] | None]] = []
+    users = [
+        {"id": "first"},
+        {"id": "second"},
+        {"id": "outside-hospital"},
+    ]
 
     class FakeResponse:
-        def __init__(self, payload: dict[str, str]) -> None:
+        def __init__(self, payload: dict[str, Any]) -> None:
             self.payload = payload
 
         def raise_for_status(self) -> None:
             return None
 
-        def json(self) -> dict[str, str]:
+        def json(self) -> dict[str, Any]:
             return self.payload
 
     class FakeClient:
@@ -799,8 +803,8 @@ async def test_load_auth_users_scopes_supabase_auth_requests_to_profile_ids() ->
             return None
 
         async def get(self, _url: str, **kwargs) -> FakeResponse:
-            calls.append(_url)
-            return FakeResponse(users.pop(0))
+            calls.append((_url, kwargs.get("params")))
+            return FakeResponse({"users": users})
 
     with (
         patch(
@@ -813,6 +817,8 @@ async def test_load_auth_users_scopes_supabase_auth_requests_to_profile_ids() ->
 
     assert set(result) == {"first", "second"}
     assert calls == [
-        f"{admin.settings.supabase_url}/auth/v1/admin/users/first",
-        f"{admin.settings.supabase_url}/auth/v1/admin/users/second",
+        (
+            f"{admin.settings.supabase_url}/auth/v1/admin/users",
+            {"page": 1, "per_page": 1000},
+        )
     ]

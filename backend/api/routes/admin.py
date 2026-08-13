@@ -7,7 +7,7 @@ import json
 import logging
 from datetime import datetime, timezone
 from typing import Literal, Optional, Self
-from urllib.parse import parse_qs, quote, urlencode, urlparse
+from urllib.parse import parse_qs, urlencode, urlparse
 from uuid import UUID
 
 import httpx
@@ -299,21 +299,35 @@ async def _load_auth_users_by_id(user_ids: list[str]) -> dict[str, dict]:
     """Load Auth records for profiles already scoped to the manager's hospital."""
     admin_svc = get_admin_supabase()
     service_key = admin_svc.supabase_key
+    requested_ids = {str(user_id) for user_id in user_ids}
     auth_users: dict[str, dict] = {}
+    page = 1
+    per_page = 1000
 
     async with httpx.AsyncClient(timeout=30.0) as client:
-        for user_id in user_ids:
+        while requested_ids - auth_users.keys():
             response = await client.get(
-                f"{settings.supabase_url}/auth/v1/admin/users/{quote(user_id)}",
+                f"{settings.supabase_url}/auth/v1/admin/users",
                 headers={
                     "apikey": service_key,
                     "Authorization": f"Bearer {service_key}",
                 },
+                params={"page": page, "per_page": per_page},
             )
             response.raise_for_status()
-            user = response.json()
-            if isinstance(user, dict) and user.get("id"):
-                auth_users[str(user["id"])] = user
+            body = response.json()
+            users = body.get("users", []) if isinstance(body, dict) else []
+            if not isinstance(users, list):
+                users = []
+            for user in users:
+                if not isinstance(user, dict):
+                    continue
+                user_id = str(user.get("id") or "")
+                if user_id in requested_ids:
+                    auth_users[user_id] = user
+            if len(users) < per_page:
+                break
+            page += 1
 
     return auth_users
 
