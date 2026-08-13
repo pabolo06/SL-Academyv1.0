@@ -7,7 +7,6 @@ import { ManagerAiActions } from '@/components/manager/ManagerAiActions';
 import { useTrackIndicators } from '@/lib/hooks/useManagerData';
 import type {
   InterventionCreate,
-  ManagerAIInterventionSuggestionResult,
   ManagerRef,
   TrackManagementIndicator,
 } from '@/types';
@@ -160,17 +159,6 @@ export function TrackManagementIndicatorsPanel() {
                         team_id: indicator.risk_teams[0].id,
                         track_id: indicator.track.id,
                       }}
-                      onSuggestionReady={(result: ManagerAIInterventionSuggestionResult) =>
-                        setInterventionDraft({
-                          teamId: result.team_id,
-                          doctorId: result.doctor_id ?? undefined,
-                          trackId: indicator.track.id,
-                          originType: result.origin_type,
-                          title: result.title,
-                          description: result.description,
-                          dueDate: result.due_date ?? undefined,
-                        })
-                      }
                     />
                   )}
 

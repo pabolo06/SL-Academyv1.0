@@ -16,7 +16,6 @@ import type {
   Criticality,
   DoubtStatus,
   InterventionCreate,
-  ManagerAIInterventionSuggestionResult,
   Lesson,
   ManagerialDoubtFilters,
   ManagerialDoubtGroup,
@@ -285,18 +284,6 @@ function DoubtItem({
               track_id: doubt.track.id,
               theme: doubt.theme ?? undefined,
             }}
-            onSuggestionReady={(result: ManagerAIInterventionSuggestionResult) =>
-              onCreateIntervention({
-                teamId: result.team_id,
-                doctorId: result.doctor_id ?? doubt.doctor.id,
-                trackId: doubt.track.id,
-                doubtId: doubt.id,
-                originType: result.origin_type,
-                title: result.title,
-                description: result.description,
-                dueDate: result.due_date ?? undefined,
-              })
-            }
           />
         </div>
       )}

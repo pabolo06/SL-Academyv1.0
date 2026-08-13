@@ -140,6 +140,8 @@ describe('Campaign editor', () => {
         is_focal_point: false,
         activation_status: 'active',
         activated_at: '2026-07-19T12:00:00Z',
+        last_sign_in_at: '2026-07-19T12:00:00Z',
+        is_active: true,
         created_at: '2026-07-19T12:00:00Z',
       },
     ]);

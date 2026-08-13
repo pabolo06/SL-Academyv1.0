@@ -78,14 +78,10 @@ class Settings(BaseSettings):
     def csrf_allowed_origins_list(self) -> List[str]:
         """Return the CSRF allowlist, falling back to the CORS allowlist."""
         raw = self.csrf_allowed_origins or self.cors_origins
-        return [
-            origin.strip().rstrip("/") for origin in raw.split(",") if origin.strip()
-        ]
+        return [origin.strip().rstrip("/") for origin in raw.split(",") if origin.strip()]
 
     # Session Configuration
-    session_secret_key: str = Field(
-        default="temporary_secret_key_change_me_in_production_32_chars"
-    )
+    session_secret_key: str = Field(default="temporary_secret_key_change_me_in_production_32_chars")
 
     # AI Configuration — OpenAI (embeddings/RAG) + Groq (LLM completions)
     openai_api_key: str = Field(default="")
@@ -170,9 +166,7 @@ class Settings(BaseSettings):
     def build_redis_url_from_host_fields(self):
         if not self.redis_url and self.redis_host:
             auth = f":{quote(self.redis_password)}@" if self.redis_password else ""
-            self.redis_url = (
-                f"redis://{auth}{self.redis_host}:{self.redis_port}/{self.redis_db}"
-            )
+            self.redis_url = f"redis://{auth}{self.redis_host}:{self.redis_port}/{self.redis_db}"
         return self
 
     @model_validator(mode="after")
@@ -207,30 +201,10 @@ class Settings(BaseSettings):
             ]
             if missing:
                 raise ValueError(
-                    "Production requires explicit JWT configuration: "
-                    + ", ".join(missing)
+                    "Production requires explicit JWT configuration: " + ", ".join(missing)
                 )
             if self.allow_remote_jwt_fallback:
-                raise ValueError(
-                    "ALLOW_REMOTE_JWT_FALLBACK must be false in production"
-                )
-        return self
-
-    @model_validator(mode="after")
-    def validate_invite_url_config(self) -> "Settings":
-        """Ensure at least one frontend URL is configured for invite link construction.
-
-        Raises:
-            ValueError: If neither ``FRONTEND_URL`` nor ``SITE_URL`` is set in the
-                environment.  The backend must not start without a valid base URL
-                for constructing invite and recovery links.
-        """
-        if not (self.frontend_url or self.site_url):
-            raise ValueError(
-                "At least one of FRONTEND_URL or SITE_URL must be configured. "
-                "These fields are required for constructing invite and recovery links. "
-                "Set FRONTEND_URL (e.g. https://sl-academy.vercel.app) in your environment."
-            )
+                raise ValueError("ALLOW_REMOTE_JWT_FALLBACK must be false in production")
         return self
 
 

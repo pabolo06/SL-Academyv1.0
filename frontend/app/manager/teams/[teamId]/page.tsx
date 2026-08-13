@@ -9,7 +9,7 @@ import { ManagerAiActions } from '@/components/manager/ManagerAiActions';
 import { useTeamDossier } from '@/lib/hooks/useManagerData';
 import { formatCriticality, formatRiskLevel } from '@/lib/domain-labels';
 import { useState } from 'react';
-import type { ApiRiskLevel, InterventionCreate, ManagerAIInterventionSuggestionResult, TeamDossier } from '@/types';
+import type { ApiRiskLevel, InterventionCreate, TeamDossier } from '@/types';
 
 const RISK_CLASS: Record<ApiRiskLevel, string> = {
   high: 'bg-red-50 text-red-700 ring-red-200',
@@ -100,16 +100,6 @@ function TeamDossierContent({
           team_id: dossier.team.id,
           factors: dossier.risk_factors,
         }}
-        onSuggestionReady={(result: ManagerAIInterventionSuggestionResult) =>
-          onCreate({
-            teamId: result.team_id,
-            doctorId: result.doctor_id ?? undefined,
-            originType: result.origin_type,
-            title: result.title,
-            description: result.description,
-            dueDate: result.due_date ?? undefined,
-          })
-        }
       />
 
       <div className="grid gap-5 lg:grid-cols-2">

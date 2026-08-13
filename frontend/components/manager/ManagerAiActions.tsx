@@ -8,6 +8,7 @@ import {
   useAiTask,
 } from '@/lib/hooks/useManagerData';
 import { useAuth } from '@/lib/hooks/useAuth';
+import { openManagerAiChat } from '@/lib/manager-ai-chat';
 import type {
   ManagerAIInterventionSuggestionRequest,
   ManagerAIInterventionSuggestionResult,
@@ -18,7 +19,6 @@ import type {
 interface ManagerAiActionsProps {
   suggestionRequest?: ManagerAIInterventionSuggestionRequest | null;
   summaryRequest?: ManagerAIPatternSummaryRequest | null;
-  onSuggestionReady?: (result: ManagerAIInterventionSuggestionResult) => void;
   idempotencyKey?: string;
   suggestionIdempotencyKey?: string;
   summaryIdempotencyKey?: string;
@@ -64,7 +64,6 @@ function RetryStatusButton({ onClick }: { onClick: () => void }) {
 export function ManagerAiActions({
   suggestionRequest,
   summaryRequest,
-  onSuggestionReady,
   idempotencyKey,
   suggestionIdempotencyKey,
   summaryIdempotencyKey,
@@ -93,11 +92,11 @@ export function ManagerAiActions({
 
     setDeliveredSuggestionTask(suggestionTask.task_id);
     if (suggestionTask.result && hasSuggestionContent(suggestionTask.result)) {
-      onSuggestionReady?.(suggestionTask.result);
+      openManagerAiChat(suggestionTask.result);
     } else {
       setSuggestionResultEmpty(true);
     }
-  }, [deliveredSuggestionTask, onSuggestionReady, suggestionTask]);
+  }, [deliveredSuggestionTask, suggestionTask]);
 
   useEffect(() => {
     if (summaryTask?.status !== 'SUCCESS' || summaryTask.task_id === deliveredSummaryTask) {

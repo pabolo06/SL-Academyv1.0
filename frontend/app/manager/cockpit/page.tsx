@@ -2,7 +2,6 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { InterventionDrawer as SharedInterventionDrawer } from '@/components/manager/InterventionDrawer';
 import { ManagerAiActions } from '@/components/manager/ManagerAiActions';
 import {
   AlertTriangle,
@@ -31,8 +30,6 @@ import type {
   ManagerCockpitItem,
   ManagerCockpitRiskFactor,
   EducationalIntervention,
-  InterventionCreate,
-  ManagerAIInterventionSuggestionResult,
   InterventionFilters,
   ManagerRef,
   RiskLevel,
@@ -334,11 +331,9 @@ function QuickActionBar({
 function TeamRiskCard({
   item,
   onCreateIntervention,
-  onAiSuggestion,
 }: {
   item: ManagerCockpitItem;
   onCreateIntervention: (draft: InterventionDraft) => void;
-  onAiSuggestion: (draft: InterventionCreate) => void;
 }) {
   const team = item.team as TeamWithStatus;
   const isActive = team.is_active ?? team.active ?? true;
@@ -427,15 +422,6 @@ function TeamRiskCard({
             factors: item.riskFactors,
           }}
           disabled={item.partialData}
-          onSuggestionReady={(result: ManagerAIInterventionSuggestionResult) =>
-            onAiSuggestion({
-              teamId: result.team_id,
-              doctorId: result.doctor_id ?? undefined,
-              originType: result.origin_type,
-              title: result.title,
-              description: result.description,
-            })
-          }
         />
       </div>
 
@@ -835,7 +821,6 @@ export default function ManagerCockpitPage() {
   const { createIntervention, refresh: refreshInterventions } =
     useInterventions(OPEN_INTERVENTIONS_FILTER);
   const [draft, setDraft] = useState<InterventionDraft | null>(null);
-  const [aiDraft, setAiDraft] = useState<InterventionCreate | null>(null);
   const [createdIntervention, setCreatedIntervention] = useState<EducationalIntervention | null>(null);
   const [drawerError, setDrawerError] = useState<string | null>(null);
   const [isSubmittingIntervention, setIsSubmittingIntervention] = useState(false);
@@ -1011,7 +996,6 @@ export default function ManagerCockpitPage() {
                   setCreatedIntervention(null);
                   setDraft(nextDraft);
                 }}
-                onAiSuggestion={setAiDraft}
               />
             ))}
           </section>
@@ -1055,13 +1039,6 @@ export default function ManagerCockpitPage() {
         onSubmit={handleCreateIntervention}
         isSubmitting={isSubmittingIntervention}
         error={drawerError}
-      />
-      <SharedInterventionDrawer
-        isOpen={Boolean(aiDraft)}
-        title="Intervenção sugerida por IA"
-        draft={aiDraft}
-        allowDueDate={false}
-        onClose={() => setAiDraft(null)}
       />
     </DashboardLayout>
   );

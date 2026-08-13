@@ -27,6 +27,8 @@ const baseUser: AdminUser = {
   is_focal_point: false,
   activation_status: 'pending',
   activated_at: null,
+  last_sign_in_at: null,
+  is_active: true,
   created_at: '2026-08-10T10:00:00Z',
 };
 
@@ -48,10 +50,43 @@ describe('UsersTable invite resend workflow', () => {
       { ...baseUser, id: 'null', full_name: 'Status Nulo', activation_status: null as unknown as User['activation_status'], activated_at: null } as unknown as AdminUser,
     ]);
 
-    expect(await screen.findByRole('button', { name: 'Reenviar convite para Pessoa Pendente' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Reenviar convite para Pessoa Ativa' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Reenviar convite para Status Desconhecido' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Reenviar convite para Status Nulo' })).not.toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Criar convite para Pessoa Pendente' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Criar convite para Pessoa Ativa' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Criar convite para Status Desconhecido' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Criar convite para Status Nulo' })).not.toBeInTheDocument();
+  });
+
+  it('separates login completion from active system status', async () => {
+    renderTable([
+      baseUser,
+      {
+        ...baseUser,
+        id: 'logged-in',
+        full_name: 'Pessoa com Login',
+        activation_status: 'active',
+        activated_at: '2026-08-10T11:00:00Z',
+        last_sign_in_at: '2026-08-13T14:00:00Z',
+      },
+      {
+        ...baseUser,
+        id: 'inactive-pending',
+        full_name: 'Pessoa Inativa',
+        is_active: false,
+        deleted_at: '2026-08-12T10:00:00Z',
+      },
+    ]);
+
+    expect(await screen.findByText('Pessoa com Login')).toBeInTheDocument();
+    expect(screen.getAllByText('Login realizado').length).toBeGreaterThan(1);
+    expect(screen.getAllByText('Login pendente').length).toBeGreaterThan(2);
+    expect(screen.getAllByText('Inativo').length).toBeGreaterThan(0);
+    expect(screen.queryByRole('button', { name: 'Criar convite para Pessoa Inativa' })).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Filtrar por login' }), {
+      target: { value: 'active' },
+    });
+    expect(screen.getByText('Pessoa com Login')).toBeInTheDocument();
+    expect(screen.queryByText('Pessoa Pendente')).not.toBeInTheDocument();
   });
 
   it('prevents a double click from starting a second emission for the same row', async () => {
@@ -59,7 +94,7 @@ describe('UsersTable invite resend workflow', () => {
     mockedUserApi.resendInvite.mockReturnValue(new Promise(resolve => { resolveResend = resolve; }));
     renderTable();
 
-    const action = await screen.findByRole('button', { name: 'Reenviar convite para Pessoa Pendente' });
+    const action = await screen.findByRole('button', { name: 'Criar convite para Pessoa Pendente' });
     fireEvent.click(action);
     fireEvent.click(action);
     expect(mockedUserApi.resendInvite).toHaveBeenCalledTimes(1);
@@ -82,7 +117,7 @@ describe('UsersTable invite resend workflow', () => {
     });
     renderTable();
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Reenviar convite para Pessoa Pendente' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Criar convite para Pessoa Pendente' }));
 
     expect(await screen.findByDisplayValue('https://frontend.example/auth/accept-invite?token=safe&type=recovery')).toBeInTheDocument();
     expect(screen.getByText('Este link vale por 7 dias.')).toBeInTheDocument();
@@ -102,7 +137,7 @@ describe('UsersTable invite resend workflow', () => {
     });
     renderTable();
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Reenviar convite para Pessoa Pendente' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Criar convite para Pessoa Pendente' }));
     await screen.findByDisplayValue('https://frontend.example/auth/accept-invite?token=completed&type=recovery');
     const firstModal = screen.getByRole('dialog');
     fireEvent.click(within(firstModal).getAllByRole('button', { name: 'Fechar' })[1]);
@@ -124,7 +159,7 @@ describe('UsersTable invite resend workflow', () => {
     mockedUserApi.resendInvite.mockRejectedValue(new ApiError(429, 'quota', undefined, 'quota_exceeded', 17));
     renderTable();
 
-    const action = await screen.findByRole('button', { name: 'Reenviar convite para Pessoa Pendente' });
+    const action = await screen.findByRole('button', { name: 'Criar convite para Pessoa Pendente' });
     fireEvent.click(action);
 
     expect(await screen.findByText('Cota deste convite esgotada. Tente novamente em 17s.')).toBeInTheDocument();
@@ -137,7 +172,7 @@ describe('UsersTable invite resend workflow', () => {
     );
     renderTable();
 
-    const action = await screen.findByRole('button', { name: 'Reenviar convite para Pessoa Pendente' });
+    const action = await screen.findByRole('button', { name: 'Criar convite para Pessoa Pendente' });
     fireEvent.click(action);
 
     expect(await screen.findByText('Limite de reenvios do gestor atingido. Tente novamente em 9s.')).toBeInTheDocument();
@@ -150,7 +185,7 @@ describe('UsersTable invite resend workflow', () => {
     );
     renderTable();
 
-    const action = await screen.findByRole('button', { name: 'Reenviar convite para Pessoa Pendente' });
+    const action = await screen.findByRole('button', { name: 'Criar convite para Pessoa Pendente' });
     fireEvent.click(action);
 
     expect(await screen.findByText('Limite de reenvios do gestor atingido. Atualize a lista antes de tentar novamente.')).toBeInTheDocument();
@@ -164,10 +199,10 @@ describe('UsersTable invite resend workflow', () => {
     mockedUserApi.resendInvite.mockRejectedValue(new ApiError(409, 'active', undefined, 'user_already_active'));
     render(<UsersTable />);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Reenviar convite para Pessoa Pendente' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Criar convite para Pessoa Pendente' }));
 
     await waitFor(() => expect(mockedUserApi.getAll).toHaveBeenCalledTimes(2));
-    expect(screen.queryByRole('button', { name: 'Reenviar convite para Pessoa Pendente' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Criar convite para Pessoa Pendente' })).not.toBeInTheDocument();
     expect(await screen.findByText('Este convite não é mais aplicável porque o usuário já foi ativado.')).toBeInTheDocument();
   });
 
@@ -176,7 +211,7 @@ describe('UsersTable invite resend workflow', () => {
     mockedUserApi.getResendInviteStatus.mockResolvedValue({ userId: 'user-1', status: 'processing', inviteLink: null });
     renderTable();
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Reenviar convite para Pessoa Pendente' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Criar convite para Pessoa Pendente' }));
     expect(await screen.findByText('Reenvio em processamento')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Consultar status' }));
     await waitFor(() => expect(mockedUserApi.getResendInviteStatus).toHaveBeenCalledTimes(1));
@@ -188,7 +223,7 @@ describe('UsersTable invite resend workflow', () => {
     mockedUserApi.getResendInviteStatus.mockResolvedValue({ userId: 'user-1', status: 'processing', inviteLink: null });
     renderTable();
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Reenviar convite para Pessoa Pendente' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Criar convite para Pessoa Pendente' }));
 
     expect(await screen.findByText('Reenvio em processamento')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Consultar status' }));
@@ -205,7 +240,7 @@ describe('UsersTable invite resend workflow', () => {
     });
     renderTable();
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Reenviar convite para Pessoa Pendente' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Criar convite para Pessoa Pendente' }));
     expect(await screen.findByText('Emissão precisa de reconciliação')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Consultar status' }));
     await waitFor(() => expect(mockedUserApi.getResendInviteStatus).toHaveBeenCalledWith('user-1', expect.any(String)));
@@ -224,11 +259,11 @@ describe('UsersTable invite resend workflow', () => {
     mockedUserApi.getResendInviteStatus.mockResolvedValue({ userId: 'user-1', status: 'released', inviteLink: null });
     renderTable();
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Reenviar convite para Pessoa Pendente' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Criar convite para Pessoa Pendente' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Consultar status' }));
     await waitFor(() => expect(mockedUserApi.getResendInviteStatus).toHaveBeenCalled());
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Reenviar convite para Pessoa Pendente' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Criar convite para Pessoa Pendente' }));
     await waitFor(() => expect(mockedUserApi.resendInvite).toHaveBeenCalledTimes(2));
     expect(mockedUserApi.resendInvite.mock.calls[0][1]).not.toBe(mockedUserApi.resendInvite.mock.calls[1][1]);
   });

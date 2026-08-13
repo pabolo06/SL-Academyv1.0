@@ -44,6 +44,7 @@ DOCTOR_ID = "20000000-0000-0000-0000-000000000001"
 UNASSIGNED_DOCTOR_ID = "20000000-0000-0000-0000-000000000002"
 OTHER_DOCTOR_ID = "20000000-0000-0000-0000-000000000099"
 MANAGER_ID = "30000000-0000-0000-0000-000000000001"
+INACTIVE_DOCTOR_ID = "20000000-0000-0000-0000-000000000003"
 
 MOCK_MANAGER = {
     "user_id": MANAGER_ID,
@@ -642,7 +643,10 @@ class TestAdminUsersPrimaryTeam:
     def test_list_users_includes_primary_team_for_doctors(self) -> None:
         patches = _auth_patches(MOCK_MANAGER)
         auth_users = {
-            DOCTOR_ID: {"email": "doctor.assigned@test.com"},
+            DOCTOR_ID: {
+                "email": "doctor.assigned@test.com",
+                "last_sign_in_at": "2026-01-05T09:30:00+00:00",
+            },
             UNASSIGNED_DOCTOR_ID: {"email": "doctor.unassigned@test.com"},
             MANAGER_ID: {"email": "manager@test.com"},
         }
@@ -674,6 +678,8 @@ class TestAdminUsersPrimaryTeam:
         assert data[2]["primary_team"] is None
         assert data[0]["email"] == "doctor.assigned@test.com"
         assert data[0]["activation_status"] == "active"
+        assert data[0]["last_sign_in_at"] == "2026-01-05T09:30:00+00:00"
+        assert data[0]["is_active"] is True
         assert data[1]["activation_status"] == "pending"
 
     def test_list_users_filters_by_primary_team_inside_manager_hospital(self) -> None:
@@ -700,8 +706,11 @@ class TestAdminUsersPrimaryTeam:
                 "is_focal_point": False,
                 "created_at": "2026-01-01T00:00:00",
                 "activated_at": "2026-01-01T08:00:00+00:00",
+                "deleted_at": None,
                 "email": "doctor.assigned@test.com",
                 "activation_status": "active",
+                "last_sign_in_at": None,
+                "is_active": True,
                 "primary_team": {
                     "id": TEAM_ID,
                     "name": "Emergency",
@@ -710,6 +719,45 @@ class TestAdminUsersPrimaryTeam:
                 },
             }
         ]
+
+    def test_list_users_exposes_inactive_status_without_team_assignment(self) -> None:
+        patches = _auth_patches(MOCK_MANAGER)
+        database = _FakeDb()
+        database.rows["profiles"].append(
+            {
+                "id": INACTIVE_DOCTOR_ID,
+                "hospital_id": HOSPITAL_ID,
+                "full_name": "Inactive Doctor",
+                "role": "doctor",
+                "is_focal_point": False,
+                "created_at": "2026-01-04T00:00:00",
+                "activated_at": None,
+                "deleted_at": "2026-02-01T00:00:00+00:00",
+            }
+        )
+        with (
+            patches[0],
+            patches[1],
+            patch("api.routes.admin.get_admin_db", return_value=database),
+            patch(
+                "api.routes.admin._load_auth_users_by_id",
+                new=AsyncMock(
+                    return_value={
+                        INACTIVE_DOCTOR_ID: {"email": "inactive@test.com"}
+                    }
+                ),
+            ),
+        ):
+            response = _client().get("/api/admin/users")
+
+        assert response.status_code == 200
+        inactive = next(
+            user for user in response.json() if user["id"] == INACTIVE_DOCTOR_ID
+        )
+        assert inactive["is_active"] is False
+        assert inactive["activation_status"] == "pending"
+        assert inactive["last_sign_in_at"] is None
+        assert inactive["primary_team"] is None
 
     def test_list_users_does_not_leak_other_hospital_team_filter(self) -> None:
         patches = _auth_patches(MOCK_MANAGER)

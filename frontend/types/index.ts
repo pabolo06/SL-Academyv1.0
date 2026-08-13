@@ -564,14 +564,18 @@ export interface User {
   primary_team?: PrimaryTeamRef | null;
   activation_status?: ActivationStatus;
   activated_at?: string | null;
+  last_sign_in_at?: string | null;
+  is_active?: boolean;
   created_at: string;
-  deleted_at?: string;
+  deleted_at?: string | null;
 }
 
 export interface AdminUser extends User {
   email: string;
   activation_status: ActivationStatus;
   activated_at: string | null;
+  last_sign_in_at: string | null;
+  is_active: boolean;
 }
 
 export interface ResendInviteResponse {

@@ -3,6 +3,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Send, X, Loader2, MessageCircle } from 'lucide-react';
 import { aiApi } from '@/lib/api';
+import type { ManagerAiChatMessage } from '@/lib/manager-ai-chat';
 
 interface Message {
   role: 'user' | 'assistant';
@@ -12,12 +13,13 @@ interface Message {
 interface AIAssistantProps {
   onClose?: () => void;
   context?: string;
+  forwardedMessages?: readonly ManagerAiChatMessage[];
 }
 
 const ASSISTANT_FAILURE_MESSAGE = 'A IA não conseguiu processar a solicitação';
 const ASSISTANT_TIMEOUT_MESSAGE = 'A resposta da IA demorou mais que o esperado';
 
-export default function AIAssistant({ onClose, context }: AIAssistantProps) {
+export default function AIAssistant({ onClose, context, forwardedMessages = [] }: AIAssistantProps) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
@@ -25,6 +27,20 @@ export default function AIAssistant({ onClose, context }: AIAssistantProps) {
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const pollControllerRef = useRef<AbortController | null>(null);
   const sessionExpiredRef = useRef(false);
+  const forwardedMessageIdsRef = useRef(new Set<string>());
+
+  useEffect(() => {
+    const unseen = forwardedMessages.filter(
+      (message) => !forwardedMessageIdsRef.current.has(message.id),
+    );
+    if (unseen.length === 0) return;
+
+    unseen.forEach((message) => forwardedMessageIdsRef.current.add(message.id));
+    setMessages((current) => [
+      ...current,
+      ...unseen.map((message) => ({ role: 'assistant' as const, content: message.content })),
+    ]);
+  }, [forwardedMessages]);
 
   useEffect(() => {
     const handleSessionExpired = () => {
@@ -158,7 +174,7 @@ export default function AIAssistant({ onClose, context }: AIAssistantProps) {
             }`}
           >
             <div
-              className={`max-w-xs px-4 py-2 rounded-lg ${
+              className={`max-w-xs whitespace-pre-wrap px-4 py-2 rounded-lg ${
                 msg.role === 'user'
                   ? 'bg-blue-600 text-white rounded-br-none'
                   : 'bg-gray-800 text-gray-100 rounded-bl-none'

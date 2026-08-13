@@ -98,8 +98,39 @@ describe('ManagerAiActions', () => {
     );
   });
 
-  it('opens a non-empty suggestion and shows an empty result without invoking the callback', async () => {
-    const onSuggestionReady = jest.fn();
+  it('forwards a non-empty suggestion to the manager chat', async () => {
+    const dispatchSpy = jest.spyOn(window, 'dispatchEvent');
+    mockUseAiTask.mockImplementation((taskId: string | null) => {
+      if (!taskId) return idleTask();
+      return {
+        ...idleTask(),
+        task: {
+          task_id: taskId,
+          status: 'SUCCESS' as const,
+          result: {
+            title: 'Reforço educacional',
+            description: 'Revisar os pontos críticos com a equipe.',
+            team_id: 'team-1',
+            origin_type: 'ai_suggestion',
+            factors_used: [],
+          },
+        },
+      };
+    });
+
+    render(<ManagerAiActions suggestionRequest={suggestionRequest} />);
+    fireEvent.click(screen.getByRole('button', { name: /sugerir intervenção/i }));
+
+    await waitFor(() =>
+      expect(dispatchSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'sl-academy:manager-ai-chat' }),
+      ),
+    );
+    dispatchSpy.mockRestore();
+  });
+
+  it('shows an empty suggestion without forwarding it to the chat', async () => {
+    const dispatchSpy = jest.spyOn(window, 'dispatchEvent');
     mockUseAiTask.mockImplementation((taskId: string | null) => {
       if (!taskId) return idleTask();
       return {
@@ -112,16 +143,14 @@ describe('ManagerAiActions', () => {
       };
     });
 
-    render(
-      <ManagerAiActions
-        suggestionRequest={suggestionRequest}
-        onSuggestionReady={onSuggestionReady}
-      />,
-    );
+    render(<ManagerAiActions suggestionRequest={suggestionRequest} />);
     fireEvent.click(screen.getByRole('button', { name: /sugerir intervenção/i }));
 
     expect(await screen.findByText('Nenhum resultado disponível')).toBeInTheDocument();
-    expect(onSuggestionReady).not.toHaveBeenCalled();
+    expect(dispatchSpy).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'sl-academy:manager-ai-chat' }),
+    );
+    dispatchSpy.mockRestore();
   });
 
   it('shows an empty state when a pattern summary has no content', async () => {

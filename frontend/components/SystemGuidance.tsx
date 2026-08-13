@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { BookOpen, CheckCircle2, ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { useAuth } from '@/lib/hooks/useAuth';
-import { CURRENT_RELEASE, RELEASE_HISTORY, type SystemRelease } from '@/lib/release';
+import { getReleaseHistory, type SystemRelease } from '@/lib/release';
 
 type GuidancePanel = 'release' | 'tutorial' | null;
 
@@ -155,6 +155,8 @@ export function SystemGuidance() {
   const [tutorialStep, setTutorialStep] = useState(0);
   const [hideAgain, setHideAgain] = useState(false);
   const promptedSessionRef = useRef<string | null>(null);
+  const availableReleases = useMemo(() => getReleaseHistory(user?.role), [user?.role]);
+  const currentRelease = availableReleases[0];
 
   const tutorialSteps = useMemo<TutorialStep[]>(() => {
     if (user?.role === 'manager') {
@@ -174,20 +176,20 @@ export function SystemGuidance() {
   }, [user?.role]);
 
   useEffect(() => {
-    if (!user || !isGuidanceRoute(pathname)) {
+    if (!user || !currentRelease || !isGuidanceRoute(pathname)) {
       setActivePanel(null);
       if (!user) promptedSessionRef.current = null;
       return;
     }
-    const promptKey = `${user.id}:${CURRENT_RELEASE.version}`;
+    const promptKey = `${user.id}:${currentRelease.version}`;
     if (promptedSessionRef.current === promptKey) return;
     promptedSessionRef.current = promptKey;
-    const releaseSeen = localStorage.getItem(storageKey('release', user.id, CURRENT_RELEASE.version));
-    const tutorialSeen = localStorage.getItem(storageKey('tutorial', user.id, CURRENT_RELEASE.version));
+    const releaseSeen = localStorage.getItem(storageKey('release', user.id, currentRelease.version));
+    const tutorialSeen = localStorage.getItem(storageKey('tutorial', user.id, currentRelease.version));
     setHideAgain(false);
     if (!releaseSeen) setActivePanel('release');
     else if (!tutorialSeen) setActivePanel('tutorial');
-  }, [pathname, user]);
+  }, [currentRelease, pathname, user]);
 
   useEffect(() => {
     const openRelease = () => {
@@ -208,41 +210,41 @@ export function SystemGuidance() {
   }, []);
 
   const closePanel = () => {
-    if (user && activePanel === 'release') {
+    if (user && currentRelease && activePanel === 'release') {
       if (hideAgain) {
-        localStorage.setItem(storageKey('release', user.id, CURRENT_RELEASE.version), 'dismissed');
+        localStorage.setItem(storageKey('release', user.id, currentRelease.version), 'dismissed');
       }
-      if (!localStorage.getItem(storageKey('tutorial', user.id, CURRENT_RELEASE.version))) {
+      if (!localStorage.getItem(storageKey('tutorial', user.id, currentRelease.version))) {
         setTutorialStep(0);
         setHideAgain(false);
         setActivePanel('tutorial');
         return;
       }
     }
-    if (user && activePanel === 'tutorial' && hideAgain) {
-      localStorage.setItem(storageKey('tutorial', user.id, CURRENT_RELEASE.version), 'dismissed');
+    if (user && currentRelease && activePanel === 'tutorial' && hideAgain) {
+      localStorage.setItem(storageKey('tutorial', user.id, currentRelease.version), 'dismissed');
     }
     setHideAgain(false);
     setActivePanel(null);
   };
 
   const openTutorialStep = (href: string) => {
-    if (user && hideAgain) {
-      localStorage.setItem(storageKey('tutorial', user.id, CURRENT_RELEASE.version), 'dismissed');
+    if (user && currentRelease && hideAgain) {
+      localStorage.setItem(storageKey('tutorial', user.id, currentRelease.version), 'dismissed');
     }
     setHideAgain(false);
     setActivePanel(null);
     router.push(href);
   };
 
-  if (!user || !activePanel) return null;
+  if (!user || !activePanel || !currentRelease) return null;
 
   return (
     <div className="fixed inset-0 z-[100] grid place-items-center bg-slate-950/55 p-4" role="dialog" aria-modal="true">
       <div className="w-full max-w-xl overflow-hidden bg-white shadow-2xl dark:bg-[#0d1c32]">
         {activePanel === 'release' ? (
           <ReleaseContent
-            release={CURRENT_RELEASE}
+            release={currentRelease}
             onClose={closePanel}
             hideAgain={hideAgain}
             onHideAgainChange={setHideAgain}
@@ -260,7 +262,7 @@ export function SystemGuidance() {
           />
         )}
       </div>
-      <span className="sr-only">{RELEASE_HISTORY.length} versões disponíveis</span>
+      <span className="sr-only">{availableReleases.length} versões disponíveis</span>
     </div>
   );
 }

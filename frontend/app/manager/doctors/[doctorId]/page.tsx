@@ -14,7 +14,6 @@ import type {
   ApiRiskLevel,
   DoctorDossier,
   InterventionCreate,
-  ManagerAIInterventionSuggestionResult,
 } from '@/types';
 
 const RISK_CLASS: Record<ApiRiskLevel, string> = {
@@ -120,16 +119,6 @@ function DoctorDossierContent({
           team_id: dossier.primary_team?.id,
           factors: dossier.risk_factors,
         }}
-        onSuggestionReady={(result: ManagerAIInterventionSuggestionResult) =>
-          onCreate({
-            teamId: result.team_id,
-            doctorId: result.doctor_id ?? dossier.doctor.id,
-            originType: result.origin_type,
-            title: result.title,
-            description: result.description,
-            dueDate: result.due_date ?? undefined,
-          })
-        }
       />
 
       <div className="grid gap-5 lg:grid-cols-2">

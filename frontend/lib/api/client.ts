@@ -64,6 +64,11 @@ function isInvalidSessionCode(code: string | null): boolean {
   return code === 'AUTH_SESSION_INVALID' || code === 'AUTH_SESSION_REVOKED';
 }
 
+function isRetryableCsrfError(code: string | null, body: unknown): boolean {
+  return code === 'CSRF_TOKEN_EXPIRED'
+    || (code === 'CSRF_REJECTED' && getApiErrorMessage(body) === 'CSRF token is invalid');
+}
+
 function getApiErrorMessage(body: unknown): string {
   if (!body || typeof body !== 'object') return 'Request failed';
 
@@ -239,7 +244,7 @@ export async function fetchApi<T>(
           body = { message: 'Unknown error' };
         }
         const code = getApiErrorCode(body);
-        if (isMutation && attempt === 0 && code === 'CSRF_TOKEN_EXPIRED') {
+        if (isMutation && attempt === 0 && isRetryableCsrfError(code, body)) {
           clearCsrfToken();
           continue;
         }

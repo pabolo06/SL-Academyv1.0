@@ -389,7 +389,7 @@ async def list_users(
     team_id: Optional[UUID] = Query(default=None),
     current_user: dict = Depends(require_role("manager")),
 ):
-    """List active users in the same hospital, optionally filtered by primary team."""
+    """List users in the same hospital, optionally filtered by primary team."""
     # Use service client to bypass RLS for admin listing
     svc = get_admin_db()
     hospital_id = current_user["hospital_id"]
@@ -406,10 +406,9 @@ async def list_users(
     query = (
         svc.from_("profiles")
         .select(
-            "id, full_name, role, is_focal_point, created_at, activated_at, hospital_id"
+            "id, full_name, role, is_focal_point, created_at, activated_at, deleted_at, hospital_id"
         )
         .eq("hospital_id", hospital_id)
-        .is_("deleted_at", "null")
     )
     if team_id:
         query = query.eq("role", "doctor").in_(
@@ -425,8 +424,12 @@ async def list_users(
             **user,
             "email": auth_users_by_id.get(user["id"], {}).get("email"),
             "activation_status": "active" if user.get("activated_at") else "pending",
+            "last_sign_in_at": auth_users_by_id.get(user["id"], {}).get(
+                "last_sign_in_at"
+            ),
+            "is_active": not bool(user.get("deleted_at")),
             "primary_team": primary_teams_by_doctor.get(user["id"])
-            if user.get("role") == "doctor"
+            if user.get("role") == "doctor" and not user.get("deleted_at")
             else None,
         }
         for user in users

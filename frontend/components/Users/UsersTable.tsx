@@ -5,7 +5,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   Search, Edit2, Trash2, UserPlus, X, Check, Star,
   ChevronUp, ChevronDown, ChevronLeft, ChevronRight, Activity,
-  AlertCircle, Loader2, UsersRound, RefreshCw, SearchCheck,
+  AlertCircle, Loader2, UsersRound, SearchCheck, Link2,
 } from 'lucide-react';
 import type {
   CreateUserRequest,
@@ -29,7 +29,7 @@ const roleBadge = (role: string) =>
     ? 'bg-violet-100 dark:bg-violet-900/30 text-violet-700 dark:text-violet-300'
     : 'bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300';
 const activationLabel = (status?: User['activation_status']) =>
-  status === 'active' ? 'Ativado' : 'Convite pendente';
+  status === 'active' ? 'Login realizado' : 'Login pendente';
 const activationBadge = (status?: User['activation_status']) =>
   status === 'active'
     ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'
@@ -41,10 +41,22 @@ const initials = (name: string) =>
 const fmtDate = (iso: string) =>
   new Date(iso).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
 
+const fmtDateTime = (iso: string) =>
+  new Date(iso).toLocaleString('pt-BR', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+
 const getErrorMessage = (error: unknown, fallback: string) =>
   error instanceof Error && error.message ? error.message : fallback;
 
-const canResendInvite = (user: User) => user.activation_status === 'pending' && !user.deleted_at;
+const isUserActive = (user: User) => user.is_active ?? !user.deleted_at;
+
+const canResendInvite = (user: User) =>
+  user.activation_status === 'pending' && isUserActive(user);
 
 const makeIdempotencyKey = (prefix: string) =>
   `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
@@ -579,7 +591,7 @@ function DoctorTeamAssignmentControl({
   };
 
   return (
-    <div className="min-w-[220px]">
+    <div className="min-w-0">
       <label htmlFor={`team-${user.id}`} className="sr-only">
         Equipe principal de {user.full_name}
       </label>
@@ -663,6 +675,8 @@ export function UsersTable({
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('all');
+  const [loginFilter, setLoginFilter] = useState('all');
+  const [systemFilter, setSystemFilter] = useState('all');
   const [sortField, setSortField] = useState<SortField>('created_at');
   const [sortAsc, setSortAsc] = useState(false);
   const [page, setPage] = useState(1);
@@ -746,6 +760,10 @@ export function UsersTable({
   const filtered = useMemo(() => {
     let list = [...users];
     if (roleFilter !== 'all') list = list.filter(u => u.role === roleFilter);
+    if (loginFilter !== 'all') list = list.filter(u => u.activation_status === loginFilter);
+    if (systemFilter !== 'all') {
+      list = list.filter(u => isUserActive(u) === (systemFilter === 'active'));
+    }
     if (search) {
       const q = search.toLowerCase();
       list = list.filter(u => u.full_name.toLowerCase().includes(q) || (u.email ?? '').toLowerCase().includes(q));
@@ -756,7 +774,7 @@ export function UsersTable({
       return sortAsc ? (av < bv ? -1 : 1) : (av > bv ? -1 : 1);
     });
     return list;
-  }, [users, roleFilter, search, sortField, sortAsc]);
+  }, [users, roleFilter, loginFilter, systemFilter, search, sortField, sortAsc]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PER_PAGE));
   const paginated = filtered.slice((page - 1) * PER_PAGE, page * PER_PAGE);
@@ -982,6 +1000,26 @@ export function UsersTable({
             <option value="manager">Gestores</option>
           </select>
           <select
+            value={loginFilter}
+            onChange={e => { setLoginFilter(e.target.value); setPage(1); }}
+            className="px-4 py-2.5 text-sm border border-gray-200 dark:border-[#1a3a4f] rounded-xl bg-[#f7f9fb] dark:bg-[#0a1622] text-[#041329] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#00dce5] transition-all"
+            aria-label="Filtrar por login"
+          >
+            <option value="all">Todos os logins</option>
+            <option value="active">Login realizado</option>
+            <option value="pending">Login pendente</option>
+          </select>
+          <select
+            value={systemFilter}
+            onChange={e => { setSystemFilter(e.target.value); setPage(1); }}
+            className="px-4 py-2.5 text-sm border border-gray-200 dark:border-[#1a3a4f] rounded-xl bg-[#f7f9fb] dark:bg-[#0a1622] text-[#041329] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#00dce5] transition-all"
+            aria-label="Filtrar por status no sistema"
+          >
+            <option value="all">Ativos e inativos</option>
+            <option value="active">Ativos no sistema</option>
+            <option value="inactive">Inativos no sistema</option>
+          </select>
+          <select
             value={selectedTeamId}
             onChange={e => {
               onSelectedTeamIdChange?.(e.target.value);
@@ -1030,40 +1068,34 @@ export function UsersTable({
           </div>
         ) : (
           <div className="overflow-x-auto rounded-2xl border border-gray-100 dark:border-[#1a3a4f]">
-            <table className="w-full">
+            <table className="w-full table-fixed">
               <thead className="bg-[#f7f9fb] dark:bg-[#0a1622]">
                 <tr>
                   <th
                     onClick={() => handleSort('full_name')}
-                    className="px-3 sm:px-5 py-3.5 text-left text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide cursor-pointer hover:text-[#00dce5] transition-colors"
+                    className="w-[14%] px-3 sm:px-4 py-3.5 text-left text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide cursor-pointer hover:text-[#00dce5] transition-colors"
                   >
                     Utilizador <SortIcon field="full_name" />
                   </th>
-                  <th className="hidden sm:table-cell px-5 py-3.5 text-left text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide">
+                  <th className="hidden w-[16%] sm:table-cell px-4 py-3.5 text-left text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide">
                     Email
                   </th>
                   <th
                     onClick={() => handleSort('role')}
-                    className="px-3 sm:px-5 py-3.5 text-left text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide cursor-pointer hover:text-[#00dce5] transition-colors"
+                    className="w-[9%] px-3 py-3.5 text-left text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide cursor-pointer hover:text-[#00dce5] transition-colors"
                   >
                     Papel <SortIcon field="role" />
                   </th>
-                  <th className="hidden md:table-cell px-5 py-3.5 text-left text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide">
-                    Acesso
+                  <th className="hidden w-[14%] md:table-cell px-3 py-3.5 text-left text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide">
+                    Login
                   </th>
-                  <th className="hidden md:table-cell px-5 py-3.5 text-left text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide">
-                    Ponto Focal
+                  <th className="hidden w-[8%] md:table-cell px-3 py-3.5 text-left text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide">
+                    Sistema
                   </th>
-                  <th
-                    onClick={() => handleSort('created_at')}
-                    className="hidden md:table-cell px-5 py-3.5 text-left text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide cursor-pointer hover:text-[#00dce5] transition-colors"
-                  >
-                    Membro desde <SortIcon field="created_at" />
-                  </th>
-                  <th className="px-5 py-3.5 text-left text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide">
+                  <th className="w-[20%] px-3 py-3.5 text-left text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide">
                     Equipe principal
                   </th>
-                  <th className="px-5 py-3.5 text-right text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide">
+                  <th className="w-[19%] px-3 py-3.5 text-right text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide">
                     Ações
                   </th>
                 </tr>
@@ -1075,47 +1107,62 @@ export function UsersTable({
                     initial={{ opacity: 0, y: 6 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ delay: i * 0.04 }}
-                    className="border-t border-gray-100 dark:border-[#1a3a4f] hover:bg-[#f7f9fb] dark:hover:bg-[#0a1622] transition-colors"
+                    className={`border-t border-gray-100 dark:border-[#1a3a4f] hover:bg-[#f7f9fb] dark:hover:bg-[#0a1622] transition-colors ${isUserActive(u) ? '' : 'opacity-65'}`}
                   >
                     {/* Name */}
-                    <td className="px-3 sm:px-5 py-3 sm:py-4">
+                    <td className="px-3 sm:px-4 py-3 sm:py-4">
                       <div className="flex items-center gap-2 sm:gap-3">
                         <div className="w-8 h-8 rounded-full bg-[#00dce5]/15 flex items-center justify-center text-[#00dce5] text-xs font-bold flex-shrink-0">
                           {initials(u.full_name)}
                         </div>
                         <div className="min-w-0">
                           <span className="block truncate font-semibold text-sm text-[#041329] dark:text-white">{u.full_name}</span>
-                          <span className={`mt-1 inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold md:hidden ${activationBadge(u.activation_status)}`}>
-                            {activationLabel(u.activation_status)}
-                          </span>
+                          <div className="mt-1 flex flex-wrap gap-1 md:hidden">
+                            <span className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold ${activationBadge(u.activation_status)}`}>
+                              {activationLabel(u.activation_status)}
+                            </span>
+                            <span className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold ${isUserActive(u) ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-600'}`}>
+                              {isUserActive(u) ? 'Ativo' : 'Inativo'}
+                            </span>
+                          </div>
                         </div>
                       </div>
                     </td>
                     {/* Email */}
-                    <td className="hidden sm:table-cell px-5 py-4 text-sm text-[#76849f] dark:text-[#b9c7e4]">{u.email}</td>
+                    <td className="hidden truncate sm:table-cell px-4 py-4 text-sm text-[#76849f] dark:text-[#b9c7e4]" title={u.email}>{u.email}</td>
                     {/* Role */}
-                    <td className="px-3 sm:px-5 py-4">
-                      <span className={`inline-block px-2.5 py-1 rounded-full text-xs font-semibold ${roleBadge(u.role)}`}>
-                        {roleLabel(u.role)}
-                      </span>
+                    <td className="px-3 py-4">
+                      <div className="flex items-center gap-2">
+                        <span className={`inline-block px-2.5 py-1 rounded-full text-xs font-semibold ${roleBadge(u.role)}`}>
+                          {roleLabel(u.role)}
+                        </span>
+                        {u.is_focal_point && (
+                          <Star size={16} className="fill-amber-400 text-amber-400" aria-label="Ponto focal" />
+                        )}
+                      </div>
                     </td>
                     {/* Activation */}
-                    <td className="hidden md:table-cell px-5 py-4">
-                      <span className={`inline-block rounded-full px-2.5 py-1 text-xs font-semibold ${activationBadge(u.activation_status)}`}>
-                        {activationLabel(u.activation_status)}
+                    <td className="hidden md:table-cell px-3 py-4">
+                      <div className="space-y-1">
+                        <span className={`inline-block rounded-full px-2.5 py-1 text-xs font-semibold ${activationBadge(u.activation_status)}`}>
+                          {activationLabel(u.activation_status)}
+                        </span>
+                        {u.activation_status === 'active' && (u.last_sign_in_at || u.activated_at) && (
+                          <p className="whitespace-nowrap text-[10px] text-[#76849f] dark:text-[#b9c7e4]">
+                            Último: {fmtDateTime(u.last_sign_in_at || u.activated_at || '')}
+                          </p>
+                        )}
+                      </div>
+                    </td>
+                    {/* System status */}
+                    <td className="hidden md:table-cell px-3 py-4">
+                      <span className={`inline-block rounded-full px-2.5 py-1 text-xs font-semibold ${isUserActive(u) ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300' : 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-300'}`}>
+                        {isUserActive(u) ? 'Ativo' : 'Inativo'}
                       </span>
                     </td>
-                    {/* Focal */}
-                    <td className="hidden md:table-cell px-5 py-4">
-                      {u.is_focal_point
-                        ? <Star size={16} className="text-amber-400 fill-amber-400" />
-                        : <span className="text-[#76849f] dark:text-[#1a3a4f] text-lg">—</span>}
-                    </td>
-                    {/* Date */}
-                    <td className="hidden md:table-cell px-5 py-4 text-sm text-[#76849f] dark:text-[#b9c7e4]">{fmtDate(u.created_at)}</td>
                     {/* Team */}
-                    <td className="px-5 py-4">
-                      {u.role === 'doctor' ? (
+                    <td className="px-3 py-4">
+                      {u.role === 'doctor' && isUserActive(u) ? (
                         <DoctorTeamAssignmentControl
                           user={u}
                           teams={teams}
@@ -1131,7 +1178,7 @@ export function UsersTable({
                       )}
                     </td>
                     {/* Actions */}
-                    <td className="px-2 sm:px-5 py-3 sm:py-4">
+                    <td className="px-2 sm:px-3 py-3 sm:py-4">
                       <div className="flex items-center justify-end gap-1.5">
                         {canResendInvite(u) && (() => {
                           const rowState = resendRows[u.id];
@@ -1142,42 +1189,47 @@ export function UsersTable({
                           const disabled = Boolean(rowState?.loading || rowState?.blocked || cooldownActive);
                           return (
                             <div className="flex flex-col items-end gap-1">
-                               <button
+                              <button
                                 type="button"
                                 onClick={() => statusCheckOnly ? openResendStatus(u, rowState) : void handleResend(u)}
                                 disabled={disabled}
-                                title={statusCheckOnly ? 'Consultar resultado' : 'Reenviar convite'}
-                                aria-label={`${statusCheckOnly ? 'Consultar resultado' : 'Reenviar convite'} para ${u.full_name}`}
-                                className="p-2 rounded-lg text-[#76849f] hover:bg-[#f7f9fb] dark:hover:bg-[#041329] hover:text-[#00dce5] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                                title={statusCheckOnly ? 'Consultar resultado' : 'Criar convite'}
+                                aria-label={`${statusCheckOnly ? 'Consultar resultado' : 'Criar convite'} para ${u.full_name}`}
+                                className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[#00dce5]/40 px-2.5 py-1.5 text-xs font-bold text-[#087d84] hover:bg-[#00dce5]/10 dark:text-[#5cebf0] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                               >
-                                {rowState?.loading ? <Loader2 size={15} className="animate-spin" /> : statusCheckOnly ? <SearchCheck size={15} /> : <RefreshCw size={15} />}
+                                {rowState?.loading ? <Loader2 size={15} className="animate-spin" /> : statusCheckOnly ? <SearchCheck size={15} /> : <Link2 size={15} />}
+                                {statusCheckOnly ? 'Consultar' : 'Criar convite'}
                               </button>
                               {rowState?.loading && <span className="max-w-[180px] text-right text-[10px] leading-tight text-[#53627a] dark:text-[#b9c7e4]" aria-live="polite">Reenviando convite...</span>}
                               {rowState && resendCooldownMessage(rowState) && <span className="max-w-[180px] text-right text-[10px] leading-tight text-red-600 dark:text-red-400">{resendCooldownMessage(rowState)}</span>}
                             </div>
                           );
                         })()}
-                        <button
-                          onClick={() => setModal({ type: 'activity', user: u })}
-                          title="Ver atividade"
-                          className="p-2 rounded-lg text-[#76849f] hover:bg-[#f7f9fb] dark:hover:bg-[#041329] hover:text-[#00dce5] transition-colors"
-                        >
-                          <Activity size={15} />
-                        </button>
-                        <button
-                          onClick={() => setModal({ type: 'edit', user: u })}
-                          title="Editar"
-                          className="p-2 rounded-lg text-[#76849f] hover:bg-[#f7f9fb] dark:hover:bg-[#041329] hover:text-blue-400 transition-colors"
-                        >
-                          <Edit2 size={15} />
-                        </button>
-                        <button
-                          onClick={() => setModal({ type: 'delete', user: u })}
-                          title="Remover"
-                          className="p-2 rounded-lg text-[#76849f] hover:bg-red-50 dark:hover:bg-red-900/20 hover:text-red-500 transition-colors"
-                        >
-                          <Trash2 size={15} />
-                        </button>
+                        {isUserActive(u) && (
+                          <>
+                            <button
+                              onClick={() => setModal({ type: 'activity', user: u })}
+                              title="Ver atividade"
+                              className="p-2 rounded-lg text-[#76849f] hover:bg-[#f7f9fb] dark:hover:bg-[#041329] hover:text-[#00dce5] transition-colors"
+                            >
+                              <Activity size={15} />
+                            </button>
+                            <button
+                              onClick={() => setModal({ type: 'edit', user: u })}
+                              title="Editar"
+                              className="p-2 rounded-lg text-[#76849f] hover:bg-[#f7f9fb] dark:hover:bg-[#041329] hover:text-blue-400 transition-colors"
+                            >
+                              <Edit2 size={15} />
+                            </button>
+                            <button
+                              onClick={() => setModal({ type: 'delete', user: u })}
+                              title="Remover"
+                              className="p-2 rounded-lg text-[#76849f] hover:bg-red-50 dark:hover:bg-red-900/20 hover:text-red-500 transition-colors"
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          </>
+                        )}
                       </div>
                     </td>
                   </motion.tr>
