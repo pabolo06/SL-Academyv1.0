@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>SL Academy — Descobrir Trilhas</title>
+<style>
+  :root{
+    --navy-950:#0b1220;
+    --navy-900:#101a2e;
+    --navy-800:#182742;
+    --navy-700:#22385c;
+    --ink:#101828;
+    --ink-soft:#475467;
+    --ink-faint:#98a2b3;
+    --line:#e4e7ec;
+    --line-soft:#eef1f5;
+    --bg:#f7f8fa;
+    --card:#ffffff;
+    --coral:#ff6b4a;
+    --coral-dark:#e2532f;
+    --teal:#0f6e64;
+    --teal-soft:#e6f4f2;
+    --amber:#b7791f;
+    --amber-soft:#fbf0dd;
+    --blue-soft:#eaf1ff;
+    --blue:#2f5fd0;
+    --radius-lg:20px;
+    --radius-md:14px;
+    --radius-sm:10px;
+    --shadow-card: 0 1px 2px rgba(16,24,40,0.04), 0 1px 3px rgba(16,24,40,0.06);
+    --shadow-card-hover: 0 4px 10px rgba(16,24,40,0.06), 0 8px 24px rgba(16,24,40,0.08);
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:var(--bg);
+    color:var(--ink);
+    font-family:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  a{color:inherit;text-decoration:none;}
+  img{display:block;max-width:100%;}
+
+  /* ---------- Top bar ---------- */
+  .topbar{
+    position:sticky; top:0; z-index:40;
+    background:rgba(255,255,255,0.92);
+    backdrop-filter:blur(8px);
+    border-bottom:1px solid var(--line);
+  }
+  .topbar-inner{
+    max-width:1180px; margin:0 auto; padding:14px 28px;
+    display:flex; align-items:center; gap:22px;
+  }
+  .logo{
+    display:flex; align-items:center; gap:9px;
+    font-weight:700; font-size:16.5px; letter-spacing:-0.01em; color:var(--navy-950);
+    white-space:nowrap;
+  }
+  .logo .mark{
+    width:28px;height:28px;border-radius:8px;
+    background:linear-gradient(135deg,var(--navy-800),var(--teal));
+    display:flex;align-items:center;justify-content:center;
+    color:#fff;font-size:13px;font-weight:800;
+  }
+  .tenant-chip{
+    display:flex; align-items:center; gap:7px;
+    padding:5px 10px 5px 6px; border:1px solid var(--line); border-radius:999px;
+    font-size:12.5px; color:var(--ink-soft); font-weight:500; white-space:nowrap;
+  }
+  .tenant-chip .dot{width:18px;height:18px;border-radius:6px;background:var(--teal-soft);color:var(--teal);
+    display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:800;}
+  .top-nav{display:flex; align-items:center; gap:4px; margin-left:4px;}
+  .top-nav a{
+    padding:7px 12px; border-radius:8px; font-size:13.5px; font-weight:500; color:var(--ink-soft);
+  }
+  .top-nav a.active{color:var(--navy-950); background:var(--line-soft);}
+  .topbar-spacer{flex:1;}
+  .icon-btn{
+    width:34px;height:34px;border-radius:9px;border:1px solid var(--line);
+    display:flex;align-items:center;justify-content:center;color:var(--ink-soft);
+    background:#fff; font-size:15px;
+  }
+  .avatar{
+    width:32px;height:32px;border-radius:999px;
+    background:linear-gradient(135deg,#ffb199,var(--coral));
+    color:#fff; font-weight:700; font-size:12.5px;
+    display:flex;align-items:center;justify-content:center; margin-left:6px;
+  }
+
+  /* ---------- Hero ---------- */
+  .hero{max-width:1180px; margin:0 auto; padding:52px 28px 30px; text-align:center;}
+  .hero .eyebrow{
+    display:inline-flex; align-items:center; gap:6px;
+    font-size:12.5px; font-weight:600; color:var(--teal);
+    background:var(--teal-soft); padding:6px 12px; border-radius:999px; margin-bottom:18px;
+  }
+  .hero h1{
+    font-size:42px; line-height:1.12; letter-spacing:-0.02em; margin:0 0 12px;
+    color:var(--navy-950); font-weight:700;
+  }
+  .hero h1 .accent{color:var(--coral);}
+  .hero p.sub{
+    font-size:16.5px; color:var(--ink-soft); max-width:560px; margin:0 auto 30px; line-height:1.55;
+  }
+  .search-wrap{
+    max-width:600px; margin:0 auto; position:relative;
+  }
+  .search-wrap input{
+    width:100%; padding:15px 18px 15px 46px; border-radius:14px; border:1.5px solid var(--line);
+    font-size:14.5px; background:#fff; color:var(--ink); outline:none;
+    box-shadow:var(--shadow-card);
+  }
+  .search-wrap input:focus{border-color:var(--navy-700);}
+  .search-wrap input::placeholder{color:var(--ink-faint);}
+  .search-icon{position:absolute; left:17px; top:50%; transform:translateY(-50%); color:var(--ink-faint); font-size:15px;}
+
+  .quick-stats{
+    display:flex; justify-content:center; gap:34px; margin-top:26px; flex-wrap:wrap;
+  }
+  .quick-stats .stat{text-align:center;}
+  .quick-stats .stat b{display:block; font-size:19px; color:var(--navy-950); font-weight:700;}
+  .quick-stats .stat span{font-size:12px; color:var(--ink-faint);}
+
+  /* ---------- Filters ---------- */
+  .filters{
+    max-width:1180px; margin:0 auto; padding:6px 28px 8px;
+    display:flex; gap:9px; flex-wrap:wrap; justify-content:center;
+  }
+  .pill{
+    padding:8px 15px; border-radius:999px; font-size:13px; font-weight:600;
+    border:1px solid var(--line); background:#fff; color:var(--ink-soft); cursor:pointer;
+    transition:all .15s ease; white-space:nowrap;
+  }
+  .pill:hover{border-color:var(--navy-700); color:var(--navy-950);}
+  .pill.active{background:var(--navy-950); border-color:var(--navy-950); color:#fff;}
+
+  /* ---------- Sections ---------- */
+  .section{max-width:1180px; margin:0 auto; padding:36px 28px 6px;}
+  .section-head{
+    display:flex; align-items:baseline; justify-content:space-between; margin-bottom:18px; gap:12px;
+  }
+  .section-head h2{font-size:19px; margin:0; letter-spacing:-0.01em; color:var(--navy-950); font-weight:700;}
+  .section-head p{margin:3px 0 0; font-size:13px; color:var(--ink-faint);}
+  .see-all{font-size:13px; font-weight:600; color:var(--navy-700); white-space:nowrap;}
+  .see-all:hover{text-decoration:underline;}
+
+  .grid{
+    display:grid; grid-template-columns:repeat(4, 1fr); gap:18px;
+  }
+  .grid.grid-3{grid-template-columns:repeat(3,1fr);}
+
+  .card{
+    background:var(--card); border:1px solid var(--line); border-radius:var(--radius-lg);
+    overflow:hidden; box-shadow:var(--shadow-card); transition:box-shadow .15s ease, transform .15s ease;
+    display:flex; flex-direction:column;
+  }
+  .card:hover{box-shadow:var(--shadow-card-hover); transform:translateY(-2px);}
+  .thumb{
+    height:112px; position:relative; display:flex; align-items:flex-end; padding:12px 14px;
+    color:#fff;
+  }
+  .thumb .thumb-icon{
+    position:absolute; top:12px; right:12px; width:30px;height:30px;border-radius:8px;
+    background:rgba(255,255,255,0.22); backdrop-filter:blur(3px);
+    display:flex; align-items:center; justify-content:center; font-size:14px;
+  }
+  .thumb .spec{font-size:11.5px; font-weight:700; letter-spacing:.02em; text-transform:uppercase; opacity:.92;}
+
+  .badge{
+    display:inline-flex; align-items:center; gap:4px;
+    font-size:10.5px; font-weight:700; letter-spacing:.02em; text-transform:uppercase;
+    padding:4px 8px; border-radius:6px; position:absolute; top:12px; left:12px;
+  }
+  .badge.required{background:#fff0ec; color:var(--coral-dark);}
+  .badge.done{background:var(--teal-soft); color:var(--teal);}
+  .badge.new{background:var(--blue-soft); color:var(--blue);}
+
+  .card-body{padding:14px 14px 16px; display:flex; flex-direction:column; gap:8px; flex:1;}
+  .card-title{font-size:14.5px; font-weight:700; color:var(--navy-950); line-height:1.32; letter-spacing:-0.005em;}
+  .card-desc{font-size:12.5px; color:var(--ink-soft); line-height:1.5; flex:1;}
+  .card-meta{
+    display:flex; align-items:center; gap:10px; font-size:11.5px; color:var(--ink-faint); font-weight:500;
+  }
+  .card-meta .dot-sep{width:3px;height:3px;border-radius:50%;background:var(--ink-faint);}
+
+  .progress-row{display:flex; align-items:center; gap:8px; margin-top:2px;}
+  .progress-track{flex:1; height:6px; border-radius:999px; background:var(--line-soft); overflow:hidden;}
+  .progress-fill{height:100%; border-radius:999px; background:linear-gradient(90deg,var(--teal),#17a596);}
+  .progress-pct{font-size:11px; font-weight:700; color:var(--teal); white-space:nowrap;}
+
+  .deadline{
+    font-size:11px; color:var(--coral-dark); font-weight:600; display:flex; align-items:center; gap:5px;
+  }
+
+  /* thumb color variants */
+  .t-icu{background:linear-gradient(135deg,#173a5e,#1d5b8f);}
+  .t-er{background:linear-gradient(135deg,#7a2b1f,#c0472c);}
+  .t-nursing{background:linear-gradient(135deg,#0f6e64,#189483);}
+  .t-pharma{background:linear-gradient(135deg,#5b3aa0,#8a5fd6);}
+  .t-surgery{background:linear-gradient(135deg,#1f2f57,#3a4f8f);}
+  .t-quality{background:linear-gradient(135deg,#8a6116,#c98f2a);}
+  .t-onboarding{background:linear-gradient(135deg,#2b3a4a,#516a82);}
+  .t-infection{background:linear-gradient(135deg,#1f5f4a,#2f8f6c);}
+
+  /* ---------- Banner ---------- */
+  .banner{
+    max-width:1180px; margin:44px auto 0; padding:0 28px;
+  }
+  .banner-inner{
+    background:radial-gradient(120% 160% at 0% 0%, #16345a 0%, var(--navy-950) 60%);
+    border-radius:24px; padding:40px 44px; color:#fff;
+    display:flex; align-items:center; justify-content:space-between; gap:24px; flex-wrap:wrap;
+    position:relative; overflow:hidden;
+  }
+  .banner-inner::after{
+    content:""; position:absolute; right:-60px; top:-60px; width:220px; height:220px; border-radius:50%;
+    background:radial-gradient(circle, rgba(255,107,74,0.35), transparent 70%);
+  }
+  .banner-text h3{font-size:22px; margin:0 0 8px; font-weight:700; letter-spacing:-0.01em; max-width:480px;}
+  .banner-text p{margin:0; font-size:13.5px; color:#c6d0e0; max-width:460px; line-height:1.55;}
+  .banner-cta{
+    display:flex; gap:10px; flex-wrap:wrap; position:relative; z-index:1;
+  }
+  .btn{
+    padding:12px 20px; border-radius:11px; font-size:13.5px; font-weight:700; border:none; cursor:pointer;
+    display:inline-flex; align-items:center; gap:6px;
+  }
+  .btn-primary{background:var(--coral); color:#fff;}
+  .btn-ghost{background:rgba(255,255,255,0.1); color:#fff; border:1px solid rgba(255,255,255,0.25);}
+
+  footer{max-width:1180px; margin:50px auto 40px; padding:24px 28px 0; border-top:1px solid var(--line);
+    font-size:12px; color:var(--ink-faint); display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px;}
+
+  @media (max-width:980px){
+    .grid{grid-template-columns:repeat(2,1fr);}
+    .grid.grid-3{grid-template-columns:repeat(2,1fr);}
+    .hero h1{font-size:32px;}
+    .top-nav{display:none;}
+  }
+  @media (max-width:600px){
+    .grid, .grid.grid-3{grid-template-columns:1fr 1fr;}
+    .quick-stats{gap:20px;}
+  }
+</style>
+</head>
+<body>
+
+  <div class="topbar">
+    <div class="topbar-inner">
+      <div class="logo"><span class="mark">SL</span> SL Academy</div>
+      <div class="tenant-chip"><span class="dot">HC</span> Hospital Central</div>
+      <nav class="top-nav">
+        <a class="active" href="#">Descobrir</a>
+        <a href="#">Minhas trilhas</a>
+        <a href="#">Dúvidas</a>
+        <a href="#">Progresso</a>
+      </nav>
+      <div class="topbar-spacer"></div>
+      <div class="icon-btn">🔔</div>
+      <div class="avatar">DR</div>
+    </div>
+  </div>
+
+  <div class="hero">
+    <div class="eyebrow">✦ Microlearning para equipes de saúde</div>
+    <h1>Encontre a trilha certa<br/>pro seu <span class="accent">próximo turno</span></h1>
+    <p class="sub">Aulas de 5 a 15 minutos, pré e pós-teste, e acompanhamento de impacto real no indicador do seu setor.</p>
+    <div class="search-wrap">
+      <span class="search-icon">🔍</span>
+      <input type="text" placeholder="Buscar trilhas, temas ou palavras-chave…" />
+    </div>
+    <div class="quick-stats">
+      <div class="stat"><b>128</b><span>trilhas disponíveis</span></div>
+      <div class="stat"><b>6</b><span>obrigatórias pra você</span></div>
+      <div class="stat"><b>73%</b><span>conclusão da sua equipe</span></div>
+    </div>
+  </div>
+
+  <div class="filters">
+    <div class="pill active">Todas</div>
+    <div class="pill">Minha equipe</div>
+    <div class="pill">Obrigatórias</div>
+    <div class="pill">UTI</div>
+    <div class="pill">Pronto-Socorro</div>
+    <div class="pill">Enfermagem</div>
+    <div class="pill">Farmácia</div>
+    <div class="pill">Centro Cirúrgico</div>
+    <div class="pill">Qualidade &amp; Segurança</div>
+  </div>
+
+  <!-- Obrigatórias -->
+  <div class="section">
+    <div class="section-head">
+      <div>
+        <h2>Obrigatórias para você</h2>
+        <p>Prazo definido pela sua equipe — conclua antes do vencimento</p>
+      </div>
+      <a class="see-all" href="#">Ver todas →</a>
+    </div>
+    <div class="grid">
+      <div class="card">
+        <div class="thumb t-icu"><span class="badge required">Obrigatória</span><span class="thumb-icon">🫀</span><span class="spec">UTI</span></div>
+        <div class="card-body">
+          <div class="card-title">Sepse: reconhecimento e resposta na 1ª hora</div>
+          <div class="card-desc">Protocolo atualizado de identificação precoce e pacote de tratamento.</div>
+          <div class="card-meta">12 min <span class="dot-sep"></span> 4 aulas <span class="dot-sep"></span> Pós-teste</div>
+          <div class="deadline">⏱ Prazo: 30 set</div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="thumb t-infection"><span class="badge required">Obrigatória</span><span class="thumb-icon">🧼</span><span class="spec">Segurança do Paciente</span></div>
+        <div class="card-body">
+          <div class="card-title">Higienização das mãos — os 5 momentos</div>
+          <div class="card-desc">Revisão anual obrigatória com estudo de caso e checklist prático.</div>
+          <div class="card-meta">8 min <span class="dot-sep"></span> 3 aulas <span class="dot-sep"></span> Pré-teste</div>
+          <div class="deadline">⏱ Prazo: 12 set</div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="thumb t-er"><span class="badge required">Obrigatória</span><span class="thumb-icon">🚑</span><span class="spec">Pronto-Socorro</span></div>
+        <div class="card-body">
+          <div class="card-title">Classificação de risco — Protocolo Manchester</div>
+          <div class="card-desc">Atualização de fluxo e critérios para triagem no PS.</div>
+          <div class="card-meta">15 min <span class="dot-sep"></span> 5 aulas <span class="dot-sep"></span> Pós-teste</div>
+          <div class="deadline">⏱ Prazo: 5 out</div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="thumb t-pharma"><span class="badge required">Obrigatória</span><span class="thumb-icon">💊</span><span class="spec">Farmácia</span></div>
+        <div class="card-body">
+          <div class="card-title">Medicamentos de alta vigilância</div>
+          <div class="card-desc">Dupla checagem e prevenção de eventos adversos evitáveis.</div>
+          <div class="card-meta">10 min <span class="dot-sep"></span> 4 aulas <span class="dot-sep"></span> Pré-teste</div>
+          <div class="deadline">⏱ Prazo: 30 set</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Continue de onde parou -->
+  <div class="section">
+    <div class="section-head">
+      <div>
+        <h2>Continue de onde parou</h2>
+        <p>Retome suas trilhas em andamento</p>
+      </div>
+      <a class="see-all" href="#">Ver todas →</a>
+    </div>
+    <div class="grid grid-3">
+      <div class="card">
+        <div class="thumb t-nursing"><span class="thumb-icon">🩹</span><span class="spec">Enfermagem</span></div>
+        <div class="card-body">
+          <div class="card-title">Prevenção de lesão por pressão</div>
+          <div class="card-desc">Escala de Braden, reposicionamento e cuidados de pele.</div>
+          <div class="card-meta">14 min <span class="dot-sep"></span> 5 aulas</div>
+          <div class="progress-row"><div class="progress-track"><div class="progress-fill" style="width:60%"></div></div><span class="progress-pct">60%</span></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="thumb t-surgery"><span class="thumb-icon">🔪</span><span class="spec">Centro Cirúrgico</span></div>
+        <div class="card-body">
+          <div class="card-title">Checklist cirúrgico de segurança</div>
+          <div class="card-desc">Pausa cirúrgica, contagem de compressas e comunicação de equipe.</div>
+          <div class="card-meta">9 min <span class="dot-sep"></span> 3 aulas</div>
+          <div class="progress-row"><div class="progress-track"><div class="progress-fill" style="width:30%"></div></div><span class="progress-pct">30%</span></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="thumb t-quality"><span class="thumb-icon">📋</span><span class="spec">Qualidade</span></div>
+        <div class="card-body">
+          <div class="card-title">Notificação de eventos adversos</div>
+          <div class="card-desc">Quando, como e por que notificar — cultura justa na prática.</div>
+          <div class="card-meta">7 min <span class="dot-sep"></span> 3 aulas</div>
+          <div class="progress-row"><div class="progress-track"><div class="progress-fill" style="width:85%"></div></div><span class="progress-pct">85%</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Populares na sua equipe -->
+  <div class="section">
+    <div class="section-head">
+      <div>
+        <h2>Populares na sua equipe</h2>
+        <p>As trilhas mais concluídas pela Equipe UTI Adulto este mês</p>
+      </div>
+      <a class="see-all" href="#">Ver todas →</a>
+    </div>
+    <div class="grid">
+      <div class="card">
+        <div class="thumb t-icu"><span class="thumb-icon">💉</span><span class="spec">UTI</span></div>
+        <div class="card-body">
+          <div class="card-title">Prevenção de PAV — pacote de cuidados</div>
+          <div class="card-desc">Cabeceira elevada, higiene oral e desmame precoce da ventilação.</div>
+          <div class="card-meta">11 min <span class="dot-sep"></span> 4 aulas <span class="dot-sep"></span> 92% concluído pela equipe</div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="thumb t-onboarding"><span class="badge new">Novo</span><span class="thumb-icon">🆕</span><span class="spec">Onboarding</span></div>
+        <div class="card-body">
+          <div class="card-title">Boas-vindas ao Hospital Central</div>
+          <div class="card-desc">Cultura, fluxos essenciais e canais de apoio para novos colaboradores.</div>
+          <div class="card-meta">18 min <span class="dot-sep"></span> 6 aulas</div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="thumb t-er"><span class="thumb-icon">🧠</span><span class="spec">Pronto-Socorro</span></div>
+        <div class="card-body">
+          <div class="card-title">AVC: janela terapêutica e código AVC</div>
+          <div class="card-desc">Reconhecimento rápido e ativação do fluxo intra-hospitalar.</div>
+          <div class="card-meta">13 min <span class="dot-sep"></span> 5 aulas <span class="dot-sep"></span> 88% concluído pela equipe</div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="thumb t-nursing"><span class="badge done">Concluída</span><span class="thumb-icon">✅</span><span class="spec">Enfermagem</span></div>
+        <div class="card-body">
+          <div class="card-title">Administração segura de medicamentos</div>
+          <div class="card-desc">Os 9 certos e dupla checagem em medicações de risco.</div>
+          <div class="card-meta">10 min <span class="dot-sep"></span> 4 aulas</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="banner">
+    <div class="banner-inner">
+      <div class="banner-text">
+        <h3>Sua equipe está a 70% de bater a meta do trimestre.</h3>
+        <p>Complete suas trilhas obrigatórias e ajude seu setor a fechar o ciclo — sua gestão acompanha o avanço no painel de indicadores.</p>
+      </div>
+      <div class="banner-cta">
+        <button class="btn btn-primary">Continuar minha trilha →</button>
+        <button class="btn btn-ghost">Ver meu progresso</button>
+      </div>
+    </div>
+  </div>
+
+  <footer>
+    <span>SL Academy · Descobrir Trilhas</span>
+    <span>Hospital Central · Ambiente multi-tenant isolado (RLS)</span>
+  </footer>
+
+<script>
+  document.querySelectorAll('.pill').forEach(p=>{
+    p.addEventListener('click', ()=>{
+      document.querySelectorAll('.pill').forEach(x=>x.classList.remove('active'));
+      p.classList.add('active');
+    });
+  });
+</script>
+</body>
+</html>

@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>SL Academy — Mural da Equipe</title>
+<style>
+  :root{
+    --navy-950:#0b1220;
+    --navy-900:#101a2e;
+    --navy-800:#182742;
+    --navy-700:#22385c;
+    --ink:#101828;
+    --ink-soft:#475467;
+    --ink-faint:#98a2b3;
+    --line:#e4e7ec;
+    --line-soft:#eef1f5;
+    --bg:#f7f8fa;
+    --card:#ffffff;
+    --coral:#ff6b4a;
+    --coral-dark:#e2532f;
+    --coral-soft:#fff0ec;
+    --teal:#0f6e64;
+    --teal-mid:#17a596;
+    --teal-soft:#e6f4f2;
+    --amber:#b7791f;
+    --amber-soft:#fbf0dd;
+    --blue:#2f5fd0;
+    --blue-soft:#eaf1ff;
+    --shadow-card:0 1px 2px rgba(16,24,40,.04),0 1px 3px rgba(16,24,40,.06);
+    --shadow-hover:0 4px 10px rgba(16,24,40,.06),0 8px 24px rgba(16,24,40,.08);
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{background:var(--bg);color:var(--ink);
+    font-family:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;
+    -webkit-font-smoothing:antialiased;}
+  a{color:inherit;text-decoration:none;}
+
+  /* ---------- Topbar ---------- */
+  .topbar{position:sticky;top:0;z-index:50;background:rgba(255,255,255,.92);
+    backdrop-filter:blur(8px);border-bottom:1px solid var(--line);}
+  .topbar-inner{max-width:1280px;margin:0 auto;padding:13px 24px;display:flex;align-items:center;gap:18px;}
+  .logo{display:flex;align-items:center;gap:9px;font-weight:700;font-size:16px;letter-spacing:-.01em;color:var(--navy-950);white-space:nowrap;}
+  .logo .mark{width:27px;height:27px;border-radius:8px;background:linear-gradient(135deg,var(--navy-800),var(--teal));
+    display:flex;align-items:center;justify-content:center;color:#fff;font-size:12.5px;font-weight:800;}
+  .tenant-chip{display:flex;align-items:center;gap:7px;padding:5px 10px 5px 6px;border:1px solid var(--line);
+    border-radius:999px;font-size:12px;color:var(--ink-soft);font-weight:500;white-space:nowrap;}
+  .tenant-chip .dot{width:17px;height:17px;border-radius:6px;background:var(--teal-soft);color:var(--teal);
+    display:flex;align-items:center;justify-content:center;font-size:9.5px;font-weight:800;}
+  .top-nav{display:flex;align-items:center;gap:3px;}
+  .top-nav a{padding:7px 12px;border-radius:8px;font-size:13px;font-weight:500;color:var(--ink-soft);}
+  .top-nav a.active{color:var(--navy-950);background:var(--line-soft);font-weight:600;}
+  .topbar-spacer{flex:1;}
+  .searchbox{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:10px;
+    padding:8px 12px;font-size:12.5px;color:var(--ink-faint);background:#fff;min-width:190px;}
+  .icon-btn{width:33px;height:33px;border-radius:9px;border:1px solid var(--line);position:relative;
+    display:flex;align-items:center;justify-content:center;color:var(--ink-soft);background:#fff;font-size:14px;}
+  .icon-btn .nub{position:absolute;top:-4px;right:-4px;background:var(--coral);color:#fff;font-size:9px;
+    font-weight:800;border-radius:999px;padding:2px 5px;border:2px solid #fff;}
+  .avatar{width:31px;height:31px;border-radius:999px;background:linear-gradient(135deg,#ffb199,var(--coral));
+    color:#fff;font-weight:700;font-size:12px;display:flex;align-items:center;justify-content:center;}
+
+  /* ---------- Layout ---------- */
+  .layout{max-width:1280px;margin:0 auto;display:grid;grid-template-columns:250px 1fr 288px;gap:22px;padding:22px 24px 48px;align-items:start;}
+
+  /* ---------- Sidebar ---------- */
+  .sidebar{position:sticky;top:76px;display:flex;flex-direction:column;gap:20px;}
+  .side-group h4{margin:0 0 6px;font-size:10.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-faint);padding:0 10px;}
+  .side-item{display:flex;align-items:center;gap:9px;padding:7.5px 10px;border-radius:9px;font-size:13px;
+    font-weight:500;color:var(--ink-soft);cursor:pointer;}
+  .side-item:hover{background:var(--line-soft);color:var(--navy-950);}
+  .side-item.active{background:var(--navy-950);color:#fff;font-weight:600;}
+  .side-item .emo{width:19px;text-align:center;font-size:13.5px;}
+  .side-item .count{margin-left:auto;font-size:10.5px;font-weight:700;background:var(--coral-soft);color:var(--coral-dark);
+    border-radius:999px;padding:2px 7px;}
+  .side-item.active .count{background:rgba(255,255,255,.18);color:#fff;}
+  .side-item .count.muted{background:var(--line-soft);color:var(--ink-faint);}
+  .side-progress{border:1px solid var(--line);border-radius:14px;padding:14px;background:#fff;box-shadow:var(--shadow-card);}
+  .side-progress .lbl{font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--ink-faint);margin-bottom:8px;}
+  .side-progress .big{font-size:24px;font-weight:700;color:var(--navy-950);letter-spacing:-.02em;}
+  .side-progress .big span{font-size:12.5px;color:var(--ink-faint);font-weight:500;}
+  .ptrack{height:7px;border-radius:999px;background:var(--line-soft);overflow:hidden;margin:10px 0 7px;}
+  .pfill{height:100%;border-radius:999px;background:linear-gradient(90deg,var(--teal),var(--teal-mid));}
+  .side-progress .hint{font-size:11.5px;color:var(--ink-soft);line-height:1.45;}
+
+  /* ---------- Feed ---------- */
+  .feed{display:flex;flex-direction:column;gap:16px;min-width:0;}
+  .feed-head{display:flex;align-items:center;justify-content:space-between;gap:12px;}
+  .feed-head h1{font-size:21px;margin:0;letter-spacing:-.015em;color:var(--navy-950);font-weight:700;}
+  .feed-head .sub{font-size:12.5px;color:var(--ink-faint);margin-top:2px;}
+  .feed-head-actions{display:flex;align-items:center;gap:9px;}
+  .sort{font-size:12.5px;color:var(--ink-soft);font-weight:500;display:flex;align-items:center;gap:5px;
+    border:1px solid var(--line);background:#fff;border-radius:9px;padding:8px 12px;}
+  .btn{padding:9px 16px;border-radius:10px;font-size:13px;font-weight:700;border:none;cursor:pointer;
+    display:inline-flex;align-items:center;gap:6px;}
+  .btn-primary{background:var(--coral);color:#fff;}
+  .btn-primary:hover{background:var(--coral-dark);}
+
+  /* Banner do indicador */
+  .kpi-banner{background:radial-gradient(130% 180% at 0% 0%,#16345a 0%,var(--navy-950) 62%);
+    border-radius:18px;padding:22px 24px;color:#fff;position:relative;overflow:hidden;}
+  .kpi-banner::after{content:"";position:absolute;right:-50px;top:-60px;width:190px;height:190px;border-radius:50%;
+    background:radial-gradient(circle,rgba(255,107,74,.32),transparent 70%);}
+  .kpi-banner .tag{display:inline-flex;font-size:10px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;
+    background:rgba(255,255,255,.13);border:1px solid rgba(255,255,255,.2);border-radius:6px;padding:4px 8px;margin-bottom:10px;}
+  .kpi-banner h3{margin:0 0 6px;font-size:17.5px;font-weight:700;letter-spacing:-.01em;max-width:520px;line-height:1.35;}
+  .kpi-banner p{margin:0;font-size:12.5px;color:#c6d0e0;max-width:520px;line-height:1.55;}
+  .kpi-banner p b{color:#fff;}
+  .kpi-banner .foot{margin-top:12px;font-size:10.5px;color:#8b99b0;font-style:italic;}
+
+  /* Composer */
+  .composer{background:#fff;border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow-card);overflow:hidden;}
+  .composer .row{display:flex;align-items:center;gap:12px;padding:14px 16px;}
+  .composer input{flex:1;border:none;outline:none;font-size:13.5px;color:var(--ink);background:transparent;}
+  .composer input::placeholder{color:var(--ink-faint);}
+  .composer .plus{width:30px;height:30px;border-radius:9px;background:var(--navy-950);color:#fff;
+    display:flex;align-items:center;justify-content:center;font-size:15px;cursor:pointer;}
+  .composer .privacy{display:flex;align-items:center;gap:7px;padding:8px 16px;background:var(--amber-soft);
+    font-size:11px;color:var(--amber);font-weight:600;border-top:1px solid #f3e3c3;}
+
+  /* Posts */
+  .post{background:#fff;border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow-card);padding:18px 20px;
+    transition:box-shadow .15s ease;}
+  .post:hover{box-shadow:var(--shadow-hover);}
+  .post.pinned{border-color:#f0c9a8;background:linear-gradient(180deg,#fffaf5,#fff 60px);}
+  .post-head{display:flex;align-items:flex-start;gap:11px;margin-bottom:10px;}
+  .pavatar{width:38px;height:38px;border-radius:999px;display:flex;align-items:center;justify-content:center;
+    color:#fff;font-weight:700;font-size:13px;flex-shrink:0;}
+  .pa-1{background:linear-gradient(135deg,var(--navy-700),var(--navy-950));}
+  .pa-2{background:linear-gradient(135deg,#8a5fd6,#5b3aa0);}
+  .pa-3{background:linear-gradient(135deg,var(--teal-mid),var(--teal));}
+  .pa-sys{background:linear-gradient(135deg,#ffb199,var(--coral));font-size:16px;}
+  .post-who{flex:1;min-width:0;}
+  .post-who .name{font-size:13.5px;font-weight:700;color:var(--navy-950);display:flex;align-items:center;gap:7px;flex-wrap:wrap;}
+  .role-chip{font-size:9.5px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;border-radius:5px;padding:2.5px 6px;}
+  .role-gestor{background:var(--blue-soft);color:var(--blue);}
+  .role-medico{background:var(--teal-soft);color:var(--teal);}
+  .role-sys{background:var(--coral-soft);color:var(--coral-dark);}
+  .post-who .where{font-size:11.5px;color:var(--ink-faint);margin-top:2px;}
+  .post-who .where b{color:var(--ink-soft);font-weight:600;}
+  .pin-flag{font-size:10.5px;font-weight:700;color:var(--amber);display:flex;align-items:center;gap:4px;white-space:nowrap;}
+  .post h2{font-size:16px;margin:2px 0 8px;letter-spacing:-.01em;color:var(--navy-950);font-weight:700;line-height:1.35;}
+  .post .body{font-size:13.5px;color:var(--ink-soft);line-height:1.62;}
+  .post .body p{margin:0 0 10px;}
+  .ver-mais{font-size:12.5px;color:var(--ink-faint);font-weight:600;cursor:pointer;}
+
+  .status-strip{display:flex;align-items:center;gap:8px;margin:12px 0 2px;flex-wrap:wrap;}
+  .status-chip{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:700;border-radius:999px;padding:5px 11px;}
+  .st-kanban{background:var(--blue-soft);color:var(--blue);}
+  .st-answered{background:var(--teal-soft);color:var(--teal);}
+  .st-track{background:var(--line-soft);color:var(--ink-soft);}
+
+  .answer-box{margin-top:12px;border-left:3px solid var(--teal-mid);background:var(--teal-soft);
+    border-radius:0 12px 12px 0;padding:12px 14px;}
+  .answer-box .a-head{font-size:11.5px;font-weight:700;color:var(--teal);margin-bottom:5px;display:flex;align-items:center;gap:6px;}
+  .answer-box .a-body{font-size:12.5px;color:#155e54;line-height:1.55;}
+  .answer-box .a-link{font-size:11.5px;font-weight:700;color:var(--teal);margin-top:7px;display:inline-block;}
+
+  .milestone{display:flex;gap:14px;align-items:flex-start;}
+  .milestone-stats{display:flex;gap:10px;margin-top:12px;flex-wrap:wrap;}
+  .mstat{border:1px solid var(--line);border-radius:12px;padding:10px 14px;background:var(--bg);min-width:118px;}
+  .mstat .v{font-size:17px;font-weight:700;color:var(--navy-950);letter-spacing:-.01em;}
+  .mstat .v.up{color:var(--teal);}
+  .mstat .k{font-size:10.5px;color:var(--ink-faint);font-weight:600;margin-top:2px;line-height:1.3;}
+  .milestone-note{margin-top:10px;font-size:10.5px;color:var(--ink-faint);font-style:italic;line-height:1.5;}
+
+  .post-foot{display:flex;align-items:center;gap:18px;margin-top:14px;padding-top:12px;border-top:1px solid var(--line-soft);
+    font-size:12px;color:var(--ink-faint);font-weight:600;}
+  .post-foot .act{display:flex;align-items:center;gap:6px;cursor:pointer;}
+  .post-foot .act:hover{color:var(--navy-950);}
+  .post-foot .right{margin-left:auto;display:flex;align-items:center;gap:6px;}
+  .facepile{display:flex;}
+  .facepile span{width:20px;height:20px;border-radius:999px;border:2px solid #fff;margin-left:-6px;
+    display:flex;align-items:center;justify-content:center;font-size:8.5px;font-weight:800;color:#fff;}
+  .facepile span:first-child{margin-left:0;}
+  .f1{background:#3a4f8f;} .f2{background:var(--teal-mid);} .f3{background:var(--coral);}
+
+  /* ---------- Right rail ---------- */
+  .rail{position:sticky;top:76px;display:flex;flex-direction:column;gap:16px;}
+  .rail-card{background:#fff;border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow-card);padding:16px;}
+  .rail-card h5{margin:0 0 12px;font-size:12.5px;font-weight:700;color:var(--navy-950);display:flex;align-items:center;justify-content:space-between;}
+  .rail-card h5 a{font-size:11px;color:var(--navy-700);font-weight:600;}
+  .due-item{display:flex;gap:10px;align-items:flex-start;padding:9px 0;border-top:1px solid var(--line-soft);}
+  .due-item:first-of-type{border-top:none;padding-top:0;}
+  .due-date{width:38px;flex-shrink:0;text-align:center;border:1px solid var(--line);border-radius:9px;padding:4px 0;background:var(--bg);}
+  .due-date .d{font-size:14px;font-weight:800;color:var(--navy-950);line-height:1.1;}
+  .due-date .m{font-size:8.5px;font-weight:700;text-transform:uppercase;color:var(--coral-dark);letter-spacing:.04em;}
+  .due-info .t{font-size:12px;font-weight:600;color:var(--ink);line-height:1.35;}
+  .due-info .s{font-size:10.5px;color:var(--ink-faint);margin-top:2px;}
+  .rank-item{display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--line-soft);}
+  .rank-item:first-of-type{border-top:none;padding-top:0;}
+  .rank-pos{width:20px;font-size:11px;font-weight:800;color:var(--ink-faint);}
+  .rank-pos.gold{color:var(--amber);}
+  .rank-name{flex:1;font-size:12px;font-weight:600;color:var(--ink);}
+  .rank-val{font-size:11.5px;font-weight:700;color:var(--teal);}
+  .rail-note{font-size:10.5px;color:var(--ink-faint);line-height:1.55;padding:0 4px;}
+
+  @media (max-width:1080px){
+    .layout{grid-template-columns:230px 1fr;}
+    .rail{display:none;}
+  }
+  @media (max-width:780px){
+    .layout{grid-template-columns:1fr;}
+    .sidebar{display:none;}
+    .top-nav{display:none;}
+    .searchbox{display:none;}
+  }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <div class="topbar-inner">
+    <div class="logo"><span class="mark">SL</span> SL Academy</div>
+    <div class="tenant-chip"><span class="dot">HC</span> Hospital Central</div>
+    <nav class="top-nav">
+      <a href="#">Descobrir</a>
+      <a href="#">Minhas trilhas</a>
+      <a class="active" href="#">Mural</a>
+      <a href="#">Progresso</a>
+    </nav>
+    <div class="topbar-spacer"></div>
+    <div class="searchbox">🔍 Buscar no mural…</div>
+    <div class="icon-btn">🔔<span class="nub">3</span></div>
+    <div class="avatar">DR</div>
+  </div>
+</div>
+
+<div class="layout">
+
+  <!-- Sidebar -->
+  <aside class="sidebar">
+    <div class="side-group">
+      <div class="side-item"><span class="emo">👋</span> Comece aqui</div>
+      <div class="side-item active"><span class="emo">📰</span> Mural da equipe</div>
+    </div>
+    <div class="side-group">
+      <h4>Equipe UTI Adulto</h4>
+      <div class="side-item"><span class="emo">📣</span> Comunicados <span class="count muted">2</span></div>
+      <div class="side-item"><span class="emo">💬</span> Discussão da equipe <span class="count">12</span></div>
+      <div class="side-item"><span class="emo">❓</span> Dúvidas clínicas <span class="count">5</span></div>
+      <div class="side-item"><span class="emo">🏆</span> Conquistas</div>
+    </div>
+    <div class="side-group">
+      <h4>Minhas trilhas</h4>
+      <div class="side-item"><span class="emo">🫀</span> Sepse: 1ª hora <span class="count muted">60%</span></div>
+      <div class="side-item"><span class="emo">💉</span> Prevenção de PAV <span class="count muted">30%</span></div>
+      <div class="side-item"><span class="emo">🧼</span> Higiene das mãos <span class="count muted">✓</span></div>
+    </div>
+    <div class="side-progress">
+      <div class="lbl">Conclusão da equipe</div>
+      <div class="big">68% <span>/ meta 70%</span></div>
+      <div class="ptrack"><div class="pfill" style="width:68%"></div></div>
+      <div class="hint">Faltam <b>3 colegas</b> concluírem a trilha de Sepse para registrar o marco T0 do setor.</div>
+    </div>
+  </aside>
+
+  <!-- Feed -->
+  <main class="feed">
+    <div class="feed-head">
+      <div>
+        <h1>Mural da equipe</h1>
+        <div class="sub">Equipe UTI Adulto · Hospital Central</div>
+      </div>
+      <div class="feed-head-actions">
+        <div class="sort">Mais recente ▾</div>
+        <button class="btn btn-primary">+ Nova publicação</button>
+      </div>
+    </div>
+
+    <!-- KPI banner -->
+    <div class="kpi-banner">
+      <span class="tag">Indicador em foco · Agosto</span>
+      <h3>Densidade de PAV do setor: 8,2 → 6,9 por 1.000 dias de ventilação</h3>
+      <p>Desde o marco <b>T0 da trilha de Prevenção de PAV</b> (12 jun), o indicador da UTI Adulto apresenta melhora dentro da janela de 90 dias.</p>
+      <div class="foot">Associação observada entre treinamento e indicador — não implica causalidade. Dados agregados por setor/período.</div>
+    </div>
+
+    <!-- Composer -->
+    <div class="composer">
+      <div class="row">
+        <div class="avatar">DR</div>
+        <input type="text" placeholder="Compartilhe uma dúvida ou inicie uma discussão com a equipe…" />
+        <div class="plus">+</div>
+      </div>
+      <div class="privacy">🔒 Não inclua dados de paciente, CPF, prontuário ou diagnóstico identificável. Publicações são visíveis para toda a equipe.</div>
+    </div>
+
+    <!-- Post 1: comunicado fixado (gestor) -->
+    <article class="post pinned">
+      <div class="post-head">
+        <div class="pavatar pa-1">CM</div>
+        <div class="post-who">
+          <div class="name">Dra. Carla Menezes <span class="role-chip role-gestor">Gestora · Qualidade</span></div>
+          <div class="where">há 2 h · em <b>📣 Comunicados</b></div>
+        </div>
+        <div class="pin-flag">📌 Fixado</div>
+      </div>
+      <h2>Nova trilha obrigatória: Sepse — reconhecimento e resposta na 1ª hora</h2>
+      <div class="body">
+        <p>Equipe, a partir de hoje a trilha de Sepse está disponível e é obrigatória para todos do plantão. São 4 aulas curtas (12 min no total) com pré e pós-teste. Prazo: <b>30/09</b>.</p>
+        <p>O objetivo é apoiar a meta do trimestre de tempo porta-antibiótico. Contamos com todos! 💪</p>
+      </div>
+      <div class="status-strip">
+        <span class="status-chip st-track">🎯 Vinculada ao indicador: tempo porta-antibiótico</span>
+      </div>
+      <div class="post-foot">
+        <span class="act">👍 24</span>
+        <span class="act">💬 6 comentários</span>
+        <span class="act">▶ Abrir trilha</span>
+        <span class="right"><span class="facepile"><span class="f1">A</span><span class="f2">M</span><span class="f3">+</span></span> 31 de 42 já visualizaram</span>
+      </div>
+    </article>
+
+    <!-- Post 2: dúvida clínica respondida -->
+    <article class="post">
+      <div class="post-head">
+        <div class="pavatar pa-2">RA</div>
+        <div class="post-who">
+          <div class="name">Dr. Rafael Andrade <span class="role-chip role-medico">Médico · UTI</span></div>
+          <div class="where">há 5 h · em <b>❓ Dúvidas clínicas</b> · ref. aula 3 da trilha de Sepse</div>
+        </div>
+      </div>
+      <h2>Critério de lactato no novo protocolo</h2>
+      <div class="body">
+        <p>Na aula 3, o corte de lactato para escalonar a abordagem ficou diferente do fluxo antigo que usávamos no setor. Em cenário de resultado limítrofe, seguimos o valor da trilha ou o POP atual do hospital?</p>
+      </div>
+      <div class="status-strip">
+        <span class="status-chip st-answered">✅ Respondida pela gestão</span>
+        <span class="status-chip st-kanban">📋 Kanban #142 · concluída</span>
+      </div>
+      <div class="answer-box">
+        <div class="a-head">↳ Resposta · Dra. Carla Menezes (Gestora)</div>
+        <div class="a-body">Ótima pergunta, Rafael — vale o valor da trilha, que já reflete a revisão 2026 do POP. A versão atualizada do documento sobe no repositório do setor esta semana. Vou anexar o comparativo na aula 3.</div>
+        <a class="a-link" href="#">Ver thread completa (4 respostas) →</a>
+      </div>
+      <div class="post-foot">
+        <span class="act">👍 11</span>
+        <span class="act">💬 4 comentários</span>
+        <span class="act">🔖 Salvar</span>
+        <span class="right">8 colegas tinham a mesma dúvida</span>
+      </div>
+    </article>
+
+    <!-- Post 3: marco automático -->
+    <article class="post">
+      <div class="post-head">
+        <div class="pavatar pa-sys">🏆</div>
+        <div class="post-who">
+          <div class="name">SL Academy <span class="role-chip role-sys">Marco automático</span></div>
+          <div class="where">ontem · em <b>🏆 Conquistas</b></div>
+        </div>
+      </div>
+      <h2>Equipe UTI Adulto atingiu 70% de conclusão — marco T0 registrado 🎉</h2>
+      <div class="body">
+        <p>A trilha <b>Prevenção de PAV — pacote de cuidados</b> cruzou 70% de conclusão no setor em 12/06. A partir dessa data, o painel executivo passa a comparar os indicadores do setor na janela de 90 dias.</p>
+      </div>
+      <div class="milestone-stats">
+        <div class="mstat"><div class="v">70%</div><div class="k">conclusão no T0</div></div>
+        <div class="mstat"><div class="v up">▼ 1,3</div><div class="k">densidade de PAV desde T0</div></div>
+        <div class="mstat"><div class="v">62 dias</div><div class="k">restantes na janela de 90 dias</div></div>
+      </div>
+      <div class="milestone-note">Comparação antes/depois do T0 em janela de 90 dias. Associação observada, não causalidade. Nenhum dado de paciente é utilizado — apenas agregados por setor e período.</div>
+      <div class="post-foot">
+        <span class="act">👏 38</span>
+        <span class="act">💬 9 comentários</span>
+        <span class="right">Visível também no painel da diretoria</span>
+      </div>
+    </article>
+
+    <!-- Post 4: dúvida em análise -->
+    <article class="post">
+      <div class="post-head">
+        <div class="pavatar pa-3">JT</div>
+        <div class="post-who">
+          <div class="name">Dra. Juliana Tavares <span class="role-chip role-medico">Médica · UTI</span></div>
+          <div class="where">há 1 dia · em <b>❓ Dúvidas clínicas</b> · ref. trilha de Prevenção de PAV</div>
+        </div>
+      </div>
+      <h2>Frequência da higiene oral com clorexidina no paciente ventilado</h2>
+      <div class="body">
+        <p>A aula 2 menciona o intervalo padrão, mas não encontrei orientação para pacientes em posição prona. Existe adaptação prevista ou seguimos o mesmo esquema?</p>
+      </div>
+      <div class="status-strip">
+        <span class="status-chip st-kanban">📋 Em análise no Kanban da gestão · #157</span>
+      </div>
+      <div class="post-foot">
+        <span class="act">👍 6</span>
+        <span class="act">💬 2 comentários</span>
+        <span class="act">➕ Tenho a mesma dúvida</span>
+      </div>
+    </article>
+  </main>
+
+  <!-- Right rail -->
+  <aside class="rail">
+    <div class="rail-card">
+      <h5>Prazos das trilhas <a href="#">Ver todas</a></h5>
+      <div class="due-item">
+        <div class="due-date"><div class="d">12</div><div class="m">set</div></div>
+        <div class="due-info"><div class="t">Higienização das mãos</div><div class="s">Obrigatória · você já concluiu ✓</div></div>
+      </div>
+      <div class="due-item">
+        <div class="due-date"><div class="d">30</div><div class="m">set</div></div>
+        <div class="due-info"><div class="t">Sepse: 1ª hora</div><div class="s">Obrigatória · 60% concluída</div></div>
+      </div>
+      <div class="due-item">
+        <div class="due-date"><div class="d">05</div><div class="m">out</div></div>
+        <div class="due-info"><div class="t">Protocolo Manchester</div><div class="s">Obrigatória · não iniciada</div></div>
+      </div>
+    </div>
+
+    <div class="rail-card">
+      <h5>Equipes do hospital <a href="#">Painel</a></h5>
+      <div class="rank-item"><span class="rank-pos gold">1º</span><span class="rank-name">Centro Cirúrgico</span><span class="rank-val">84%</span></div>
+      <div class="rank-item"><span class="rank-pos">2º</span><span class="rank-name">Enfermagem 3º andar</span><span class="rank-val">76%</span></div>
+      <div class="rank-item"><span class="rank-pos">3º</span><span class="rank-name">UTI Adulto (você)</span><span class="rank-val">68%</span></div>
+      <div class="rank-item"><span class="rank-pos">4º</span><span class="rank-name">Pronto-Socorro</span><span class="rank-val">61%</span></div>
+    </div>
+
+    <div class="rail-note">As dúvidas publicadas aqui entram automaticamente no Kanban da gestão. Respostas oficiais aparecem destacadas no post original.</div>
+  </aside>
+
+</div>
+
+</body>
+</html>

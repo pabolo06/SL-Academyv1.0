@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>SL Academy — Trilhas</title>
+<style>
+  :root{
+    --navy-950:#0b1220; --navy-900:#101a2e; --navy-800:#182742; --navy-700:#22385c;
+    --ink:#101828; --ink-soft:#475467; --ink-faint:#98a2b3;
+    --line:#e4e7ec; --line-soft:#eef1f5; --bg:#f7f8fa; --card:#fff;
+    --coral:#ff6b4a; --coral-dark:#e2532f; --coral-soft:#fff0ec;
+    --teal:#0f6e64; --teal-mid:#17a596; --teal-soft:#e6f4f2;
+    --amber:#b7791f; --amber-soft:#fbf0dd;
+    --blue:#2f5fd0; --blue-soft:#eaf1ff;
+    --shadow-card:0 1px 2px rgba(16,24,40,.04),0 1px 3px rgba(16,24,40,.06);
+    --shadow-hover:0 4px 10px rgba(16,24,40,.06),0 8px 24px rgba(16,24,40,.08);
+  }
+  *{box-sizing:border-box;} html,body{margin:0;padding:0;}
+  body{background:var(--bg);color:var(--ink);font-family:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;}
+  a{color:inherit;text-decoration:none;}
+  .view{display:none;} .view.on{display:block;}
+
+  /* ---------- Topbar ---------- */
+  .topbar{position:sticky;top:0;z-index:50;background:rgba(255,255,255,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--line);}
+  .topbar-inner{max-width:1220px;margin:0 auto;padding:13px 24px;display:flex;align-items:center;gap:18px;}
+  .logo{display:flex;align-items:center;gap:9px;font-weight:700;font-size:16px;letter-spacing:-.01em;color:var(--navy-950);white-space:nowrap;cursor:pointer;}
+  .logo .mark{width:27px;height:27px;border-radius:8px;background:linear-gradient(135deg,var(--navy-800),var(--teal));display:flex;align-items:center;justify-content:center;color:#fff;font-size:12.5px;font-weight:800;}
+  .tenant-chip{display:flex;align-items:center;gap:7px;padding:5px 10px 5px 6px;border:1px solid var(--line);border-radius:999px;font-size:12px;color:var(--ink-soft);font-weight:500;white-space:nowrap;}
+  .tenant-chip .dot{width:17px;height:17px;border-radius:6px;background:var(--teal-soft);color:var(--teal);display:flex;align-items:center;justify-content:center;font-size:9.5px;font-weight:800;}
+  .top-nav{display:flex;align-items:center;gap:3px;}
+  .top-nav a{padding:7px 12px;border-radius:8px;font-size:13px;font-weight:500;color:var(--ink-soft);cursor:pointer;}
+  .top-nav a.active{color:var(--navy-950);background:var(--line-soft);font-weight:600;}
+  .topbar-spacer{flex:1;}
+  .icon-btn{width:33px;height:33px;border-radius:9px;border:1px solid var(--line);display:flex;align-items:center;justify-content:center;color:var(--ink-soft);background:#fff;font-size:14px;}
+  .avatar{width:31px;height:31px;border-radius:999px;background:linear-gradient(135deg,#ffb199,var(--coral));color:#fff;font-weight:700;font-size:12px;display:flex;align-items:center;justify-content:center;}
+
+  .wrap{max-width:1220px;margin:0 auto;padding:26px 24px 56px;}
+
+  /* ================= CATALOG ================= */
+  .page-head{display:flex;align-items:flex-end;justify-content:space-between;gap:14px;margin-bottom:18px;flex-wrap:wrap;}
+  .page-head h1{font-size:24px;margin:0;letter-spacing:-.015em;color:var(--navy-950);font-weight:700;}
+  .page-head .sub{font-size:13px;color:var(--ink-faint);margin-top:3px;}
+  .seg{display:inline-flex;background:#fff;border:1px solid var(--line);border-radius:11px;padding:3px;gap:2px;}
+  .seg button{border:none;background:transparent;padding:8px 15px;border-radius:8px;font-size:12.5px;font-weight:600;color:var(--ink-soft);cursor:pointer;font-family:inherit;}
+  .seg button.on{background:var(--navy-950);color:#fff;}
+  .filters{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 24px;}
+  .pill{padding:7px 14px;border-radius:999px;font-size:12.5px;font-weight:600;border:1px solid var(--line);background:#fff;color:var(--ink-soft);cursor:pointer;white-space:nowrap;}
+  .pill.active{background:var(--navy-950);border-color:var(--navy-950);color:#fff;}
+  .pill:hover{border-color:var(--navy-700);}
+
+  .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:20px;}
+  .tcard{background:#fff;border:1px solid var(--line);border-radius:18px;overflow:hidden;box-shadow:var(--shadow-card);cursor:pointer;transition:box-shadow .15s,transform .15s;display:flex;flex-direction:column;}
+  .tcard:hover{box-shadow:var(--shadow-hover);transform:translateY(-2px);}
+  .tthumb{height:132px;position:relative;display:flex;align-items:flex-end;padding:14px 16px;color:#fff;}
+  .tthumb .big-emo{position:absolute;right:14px;top:12px;font-size:30px;opacity:.9;}
+  .tthumb .spec{font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;opacity:.92;}
+  .tbadge{position:absolute;top:12px;left:12px;font-size:10px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;padding:4px 9px;border-radius:6px;}
+  .tb-req{background:#fff;color:var(--coral-dark);}
+  .tb-done{background:#fff;color:var(--teal);}
+  .tb-new{background:#fff;color:var(--blue);}
+  .t-icu{background:linear-gradient(135deg,#173a5e,#1d5b8f);}
+  .t-er{background:linear-gradient(135deg,#7a2b1f,#c0472c);}
+  .t-nursing{background:linear-gradient(135deg,#0f6e64,#189483);}
+  .t-pharma{background:linear-gradient(135deg,#5b3aa0,#8a5fd6);}
+  .t-surgery{background:linear-gradient(135deg,#1f2f57,#3a4f8f);}
+  .t-quality{background:linear-gradient(135deg,#8a6116,#c98f2a);}
+  .tbody{padding:15px 16px 16px;display:flex;flex-direction:column;gap:9px;flex:1;}
+  .ttitle{font-size:15px;font-weight:700;color:var(--navy-950);line-height:1.35;letter-spacing:-.005em;}
+  .tmeta{font-size:11.5px;color:var(--ink-faint);font-weight:500;display:flex;gap:8px;align-items:center;flex-wrap:wrap;}
+  .tmeta .sep{width:3px;height:3px;border-radius:50%;background:var(--ink-faint);}
+  .tfoot{margin-top:auto;display:flex;flex-direction:column;gap:7px;}
+  .ptrack{height:6px;border-radius:999px;background:var(--line-soft);overflow:hidden;}
+  .pfill{height:100%;border-radius:999px;background:linear-gradient(90deg,var(--teal),var(--teal-mid));}
+  .pfill.zero{background:transparent;}
+  .tstate{display:flex;align-items:center;justify-content:space-between;font-size:11.5px;font-weight:600;color:var(--ink-soft);}
+  .tstate .lock{color:var(--ink-faint);display:flex;align-items:center;gap:5px;}
+  .tstate .due{color:var(--coral-dark);}
+  .tstate .ok{color:var(--teal);}
+
+  /* ================= TRILHA DETAIL ================= */
+  .crumb{font-size:12.5px;color:var(--ink-faint);font-weight:600;margin-bottom:18px;display:flex;align-items:center;gap:7px;cursor:pointer;}
+  .crumb:hover{color:var(--navy-950);}
+  .detail-hero{background:radial-gradient(130% 200% at 0% 0%,#16345a 0%,var(--navy-950) 62%);border-radius:22px;padding:34px 36px;color:#fff;position:relative;overflow:hidden;margin-bottom:24px;}
+  .detail-hero::after{content:"";position:absolute;right:-60px;top:-70px;width:230px;height:230px;border-radius:50%;background:radial-gradient(circle,rgba(255,107,74,.3),transparent 70%);}
+  .dh-tags{display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap;position:relative;z-index:1;}
+  .dh-tag{font-size:10px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.2);border-radius:6px;padding:4px 9px;}
+  .dh-tag.hot{background:var(--coral);border-color:var(--coral);}
+  .detail-hero h1{font-size:27px;margin:0 0 10px;letter-spacing:-.02em;font-weight:700;max-width:620px;line-height:1.25;}
+  .detail-hero p{margin:0;font-size:13.5px;color:#c6d0e0;max-width:560px;line-height:1.6;}
+  .dh-row{display:flex;align-items:center;gap:26px;margin-top:22px;flex-wrap:wrap;position:relative;z-index:1;}
+  .btn{padding:11px 20px;border-radius:11px;font-size:13.5px;font-weight:700;border:none;cursor:pointer;display:inline-flex;align-items:center;gap:7px;font-family:inherit;}
+  .btn-coral{background:var(--coral);color:#fff;} .btn-coral:hover{background:var(--coral-dark);}
+  .btn-ghost-d{background:rgba(255,255,255,.1);color:#fff;border:1px solid rgba(255,255,255,.25);}
+  .dh-stat{font-size:12px;color:#93a2ba;} .dh-stat b{display:block;font-size:16px;color:#fff;font-weight:700;}
+
+  .detail-cols{display:grid;grid-template-columns:1fr 316px;gap:22px;align-items:start;}
+  .panel{background:#fff;border:1px solid var(--line);border-radius:18px;box-shadow:var(--shadow-card);}
+  .panel-head{padding:18px 20px 0;}
+  .panel-head h3{margin:0;font-size:16px;font-weight:700;color:var(--navy-950);letter-spacing:-.01em;}
+  .panel-head .ph-sub{font-size:12px;color:var(--ink-faint);margin-top:3px;}
+  .prog-line{display:flex;align-items:center;gap:12px;padding:16px 20px;border-bottom:1px solid var(--line-soft);}
+  .prog-line .ptrack{flex:1;height:8px;}
+  .prog-line b{font-size:13px;color:var(--navy-950);white-space:nowrap;}
+  .prog-line span{font-size:12px;color:var(--ink-faint);white-space:nowrap;}
+
+  .sec{border-top:1px solid var(--line-soft);}
+  .sec:first-of-type{border-top:none;}
+  .sec-head{display:flex;align-items:center;gap:10px;padding:14px 20px;cursor:pointer;user-select:none;}
+  .sec-head:hover{background:var(--bg);}
+  .sec-head .chev{font-size:11px;color:var(--ink-faint);transition:transform .18s;width:12px;}
+  .sec.closed .chev{transform:rotate(-90deg);}
+  .sec-head .sec-title{font-size:13.5px;font-weight:700;color:var(--navy-950);flex:1;}
+  .sec-head .sec-meta{font-size:11.5px;color:var(--ink-faint);font-weight:500;}
+  .sec-body{overflow:hidden;}
+  .sec.closed .sec-body{display:none;}
+  .lesson{display:flex;align-items:center;gap:12px;padding:11px 20px 11px 42px;cursor:pointer;border-top:1px solid var(--line-soft);}
+  .lesson:hover{background:var(--bg);}
+  .lstat{width:20px;height:20px;border-radius:999px;flex-shrink:0;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:800;}
+  .ls-done{background:var(--teal-mid);color:#fff;}
+  .ls-open{border:2px solid var(--line);color:transparent;background:#fff;}
+  .ls-now{border:2px solid var(--coral);color:var(--coral);background:var(--coral-soft);}
+  .ls-lock{background:var(--line-soft);color:var(--ink-faint);font-size:9px;}
+  .lname{flex:1;font-size:13px;font-weight:500;color:var(--ink);}
+  .lesson.current .lname{font-weight:700;color:var(--navy-950);}
+  .ltype{font-size:9.5px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;border-radius:5px;padding:2.5px 6px;}
+  .lt-quiz{background:var(--blue-soft);color:var(--blue);}
+  .lt-caso{background:var(--amber-soft);color:var(--amber);}
+  .ldur{font-size:11.5px;color:var(--ink-faint);font-weight:600;width:38px;text-align:right;}
+
+  .side-card{background:#fff;border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow-card);padding:16px;margin-bottom:16px;}
+  .side-card h5{margin:0 0 10px;font-size:12.5px;font-weight:700;color:var(--navy-950);}
+  .kv{display:flex;justify-content:space-between;font-size:12px;padding:7px 0;border-top:1px solid var(--line-soft);}
+  .kv:first-of-type{border-top:none;padding-top:0;}
+  .kv .k{color:var(--ink-faint);font-weight:500;} .kv .v{color:var(--ink);font-weight:600;text-align:right;}
+  .kv .v.warn{color:var(--coral-dark);} .kv .v.good{color:var(--teal);}
+  .impact-side{border-left:3px solid var(--teal-mid);background:var(--teal-soft);border-radius:0 12px 12px 0;padding:12px 14px;font-size:12px;color:#155e54;line-height:1.55;}
+  .impact-side b{display:block;margin-bottom:3px;color:var(--teal);}
+  .impact-side .note{font-size:10px;font-style:italic;color:#4a7d74;margin-top:7px;}
+  .score-pair{display:flex;gap:10px;}
+  .score{flex:1;border:1px solid var(--line);border-radius:12px;padding:11px;text-align:center;background:var(--bg);}
+  .score .v{font-size:18px;font-weight:800;color:var(--navy-950);} .score .v.up{color:var(--teal);}
+  .score .k{font-size:10px;color:var(--ink-faint);font-weight:600;margin-top:2px;}
+
+  /* ================= PLAYER ================= */
+  .player-shell{display:grid;grid-template-columns:1fr 330px;gap:0;min-height:calc(100vh - 59px);}
+  .player-main{padding:26px 34px 48px;background:#fff;min-width:0;}
+  .player-crumb{display:flex;align-items:center;gap:9px;font-size:12.5px;color:var(--ink-faint);font-weight:600;margin-bottom:16px;cursor:pointer;}
+  .player-crumb:hover{color:var(--navy-950);}
+  .aula-count{font-size:11.5px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--coral-dark);margin-bottom:6px;}
+  .player-main h1{font-size:22px;margin:0 0 16px;letter-spacing:-.015em;color:var(--navy-950);font-weight:700;line-height:1.3;}
+  .video{aspect-ratio:16/9;border-radius:16px;background:radial-gradient(120% 160% at 20% 0%,#1d3a60 0%,var(--navy-950) 70%);position:relative;display:flex;align-items:center;justify-content:center;margin-bottom:14px;overflow:hidden;}
+  .video .play{width:64px;height:64px;border-radius:999px;background:rgba(255,255,255,.14);border:1.5px solid rgba(255,255,255,.35);display:flex;align-items:center;justify-content:center;font-size:22px;color:#fff;cursor:pointer;backdrop-filter:blur(3px);}
+  .video .vbar{position:absolute;left:0;right:0;bottom:0;padding:12px 16px;display:flex;align-items:center;gap:12px;color:#c6d0e0;font-size:11px;background:linear-gradient(transparent,rgba(11,18,32,.85));}
+  .video .vtrack{flex:1;height:4px;border-radius:999px;background:rgba(255,255,255,.2);}
+  .video .vfill{width:34%;height:100%;border-radius:999px;background:var(--coral);}
+  .video .wm{position:absolute;top:14px;right:16px;font-size:10px;font-weight:700;letter-spacing:.06em;color:rgba(255,255,255,.4);text-transform:uppercase;}
+  .under-video{display:flex;align-items:center;gap:10px;margin-bottom:22px;flex-wrap:wrap;}
+  .chip-link{font-size:12px;font-weight:600;color:var(--navy-700);border:1px solid var(--line);background:#fff;border-radius:9px;padding:8px 13px;cursor:pointer;display:inline-flex;gap:6px;align-items:center;}
+  .chip-link:hover{border-color:var(--navy-700);}
+  .under-video .spacer{flex:1;}
+  .keypoints{border:1px solid var(--line);border-radius:14px;padding:16px 18px;margin-bottom:18px;background:var(--bg);}
+  .keypoints h4{margin:0 0 9px;font-size:13px;font-weight:700;color:var(--navy-950);}
+  .keypoints p{margin:0 0 8px;font-size:13px;color:var(--ink-soft);line-height:1.6;}
+  .keypoints p:last-child{margin:0;}
+  .duvida-box{border:1.5px dashed var(--line);border-radius:14px;padding:15px 17px;display:flex;align-items:center;gap:13px;margin-bottom:22px;}
+  .duvida-box .q{flex:1;}
+  .duvida-box .q b{display:block;font-size:13px;color:var(--navy-950);margin-bottom:2px;}
+  .duvida-box .q span{font-size:11.5px;color:var(--ink-faint);line-height:1.45;display:block;}
+  .btn-outline{background:#fff;color:var(--navy-950);border:1.5px solid var(--line);}
+  .btn-outline:hover{border-color:var(--navy-700);}
+  .concluir-bar{display:flex;align-items:center;gap:14px;border-top:1px solid var(--line);padding-top:20px;}
+  .concluir-bar .nav-b{width:38px;height:38px;border-radius:10px;border:1px solid var(--line);background:#fff;display:flex;align-items:center;justify-content:center;color:var(--ink-soft);cursor:pointer;font-size:14px;}
+  .concluir-bar .spacer{flex:1;}
+  .next-hint{font-size:11.5px;color:var(--ink-faint);text-align:right;}
+  .next-hint b{display:block;color:var(--ink);font-size:12.5px;}
+
+  .player-rail{border-left:1px solid var(--line);background:var(--bg);padding:20px 18px;overflow-y:auto;max-height:calc(100vh - 59px);position:sticky;top:59px;}
+  .rail-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;}
+  .rail-head h4{margin:0;font-size:14px;font-weight:700;color:var(--navy-950);}
+  .rail-head span{font-size:11px;color:var(--ink-faint);font-weight:600;}
+  .rail-prog{height:5px;border-radius:999px;background:var(--line-soft);overflow:hidden;margin-bottom:16px;}
+  .rail-sec{font-size:10.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-faint);margin:16px 0 6px;padding:0 4px;}
+  .rail-lesson{display:flex;align-items:center;gap:10px;padding:8.5px 10px;border-radius:10px;cursor:pointer;font-size:12.5px;font-weight:500;color:var(--ink-soft);}
+  .rail-lesson:hover{background:#fff;}
+  .rail-lesson.now{background:#fff;border:1px solid var(--line);box-shadow:var(--shadow-card);color:var(--navy-950);font-weight:700;}
+  .rail-lesson .lstat{width:17px;height:17px;font-size:8.5px;}
+  .rail-lesson .nm{flex:1;line-height:1.35;}
+  .rail-lesson .du{font-size:10.5px;color:var(--ink-faint);font-weight:600;}
+
+  @media (max-width:1020px){
+    .grid{grid-template-columns:repeat(2,1fr);}
+    .detail-cols{grid-template-columns:1fr;}
+    .player-shell{grid-template-columns:1fr;}
+    .player-rail{display:none;}
+    .top-nav{display:none;}
+  }
+  @media (max-width:640px){.grid{grid-template-columns:1fr;}}
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <div class="topbar-inner">
+    <div class="logo" onclick="go('catalog')"><span class="mark">SL</span> SL Academy</div>
+    <div class="tenant-chip"><span class="dot">HC</span> Hospital Central</div>
+    <nav class="top-nav">
+      <a onclick="go('catalog')" class="active" id="nav-trilhas">Trilhas</a>
+      <a>Mural</a>
+      <a>Dúvidas</a>
+      <a>Progresso</a>
+    </nav>
+    <div class="topbar-spacer"></div>
+    <div class="icon-btn">🔍</div>
+    <div class="icon-btn">🔔</div>
+    <div class="avatar">DR</div>
+  </div>
+</div>
+
+<!-- ============ VIEW 1: CATÁLOGO ============ -->
+<div class="view on" id="v-catalog">
+  <div class="wrap">
+    <div class="page-head">
+      <div>
+        <h1>Trilhas</h1>
+        <div class="sub">Equipe UTI Adulto · 6 obrigatórias · 3 em andamento</div>
+      </div>
+      <div class="seg">
+        <button class="on">Todas as trilhas</button>
+        <button>Minhas trilhas</button>
+      </div>
+    </div>
+    <div class="filters">
+      <div class="pill active">Todas</div>
+      <div class="pill">Obrigatórias</div>
+      <div class="pill">UTI</div>
+      <div class="pill">Pronto-Socorro</div>
+      <div class="pill">Enfermagem</div>
+      <div class="pill">Farmácia</div>
+      <div class="pill">Segurança do Paciente</div>
+      <div class="pill">Mais ▾</div>
+    </div>
+
+    <div class="grid">
+      <div class="tcard" onclick="go('detail')">
+        <div class="tthumb t-icu"><span class="tbadge tb-req">Obrigatória</span><span class="big-emo">🫀</span><span class="spec">UTI · Protocolo assistencial</span></div>
+        <div class="tbody">
+          <div class="ttitle">Sepse: reconhecimento e resposta na 1ª hora</div>
+          <div class="tmeta">4 seções <span class="sep"></span> 9 aulas <span class="sep"></span> 42 min <span class="sep"></span> pré/pós-teste</div>
+          <div class="tfoot">
+            <div class="ptrack"><div class="pfill" style="width:60%"></div></div>
+            <div class="tstate"><span>60% completo</span><span class="due">⏱ prazo 30 set</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="tcard">
+        <div class="tthumb t-icu"><span class="big-emo">💉</span><span class="spec">UTI · Pacote de cuidados</span></div>
+        <div class="tbody">
+          <div class="ttitle">Prevenção de PAV — pacote de cuidados</div>
+          <div class="tmeta">3 seções <span class="sep"></span> 7 aulas <span class="sep"></span> 31 min <span class="sep"></span> pós-teste</div>
+          <div class="tfoot">
+            <div class="ptrack"><div class="pfill" style="width:30%"></div></div>
+            <div class="tstate"><span>30% completo</span><span class="ok">📈 vinculada a indicador</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="tcard">
+        <div class="tthumb t-nursing"><span class="tbadge tb-done">Concluída</span><span class="big-emo">🧼</span><span class="spec">Segurança do Paciente</span></div>
+        <div class="tbody">
+          <div class="ttitle">Higienização das mãos — os 5 momentos</div>
+          <div class="tmeta">2 seções <span class="sep"></span> 5 aulas <span class="sep"></span> 18 min</div>
+          <div class="tfoot">
+            <div class="ptrack"><div class="pfill" style="width:100%"></div></div>
+            <div class="tstate"><span class="ok">✓ 100% · pós-teste 9/10</span><span></span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="tcard">
+        <div class="tthumb t-er"><span class="tbadge tb-req">Obrigatória</span><span class="big-emo">🚑</span><span class="spec">Pronto-Socorro</span></div>
+        <div class="tbody">
+          <div class="ttitle">Classificação de risco — Protocolo Manchester</div>
+          <div class="tmeta">5 seções <span class="sep"></span> 12 aulas <span class="sep"></span> 55 min <span class="sep"></span> pré/pós-teste</div>
+          <div class="tfoot">
+            <div class="ptrack"><div class="pfill zero"></div></div>
+            <div class="tstate"><span>Não iniciada</span><span class="due">⏱ prazo 5 out</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="tcard">
+        <div class="tthumb t-pharma"><span class="big-emo">💊</span><span class="spec">Farmácia clínica</span></div>
+        <div class="tbody">
+          <div class="ttitle">Medicamentos de alta vigilância</div>
+          <div class="tmeta">3 seções <span class="sep"></span> 8 aulas <span class="sep"></span> 36 min</div>
+          <div class="tfoot">
+            <div class="ptrack"><div class="pfill zero"></div></div>
+            <div class="tstate"><span>Não iniciada</span><span class="lock">🔒 Equipe Farmácia</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="tcard">
+        <div class="tthumb t-quality"><span class="tbadge tb-new">Nova</span><span class="big-emo">📋</span><span class="spec">Qualidade</span></div>
+        <div class="tbody">
+          <div class="ttitle">Notificação de eventos adversos</div>
+          <div class="tmeta">2 seções <span class="sep"></span> 6 aulas <span class="sep"></span> 22 min</div>
+          <div class="tfoot">
+            <div class="ptrack"><div class="pfill" style="width:85%"></div></div>
+            <div class="tstate"><span>85% completo</span><span></span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ VIEW 2: TRILHA ============ -->
+<div class="view" id="v-detail">
+  <div class="wrap">
+    <div class="crumb" onclick="go('catalog')">← Trilhas / <b style="color:var(--ink)">Sepse: 1ª hora</b></div>
+
+    <div class="detail-hero">
+      <div class="dh-tags">
+        <span class="dh-tag hot">Obrigatória · prazo 30 set</span>
+        <span class="dh-tag">UTI Adulto</span>
+        <span class="dh-tag">🎯 Indicador: tempo porta-antibiótico</span>
+      </div>
+      <h1>Sepse: reconhecimento e resposta na 1ª hora</h1>
+      <p>Protocolo 2026 de identificação precoce e pacote de tratamento da primeira hora. Conteúdo revisado pela coordenação de Qualidade do Hospital Central.</p>
+      <div class="dh-row">
+        <button class="btn btn-coral" onclick="go('player')">▶ Continuar — aula 6 de 9</button>
+        <button class="btn btn-ghost-d">Baixar material de bolso (PDF)</button>
+        <div class="dh-stat"><b>42 min</b>duração total</div>
+        <div class="dh-stat"><b>68%</b>da equipe concluiu</div>
+        <div class="dh-stat"><b>7,4</b>média do pós-teste</div>
+      </div>
+    </div>
+
+    <div class="detail-cols">
+      <div class="panel">
+        <div class="panel-head">
+          <h3>Conteúdo</h3>
+          <div class="ph-sub">4 seções · 9 aulas · pré-teste e pós-teste</div>
+        </div>
+        <div class="prog-line">
+          <b>60%</b>
+          <div class="ptrack"><div class="pfill" style="width:60%"></div></div>
+          <span>5 de 9 aulas concluídas</span>
+        </div>
+
+        <div class="sec">
+          <div class="sec-head" onclick="toggleSec(this)"><span class="chev">▾</span><span class="sec-title">Antes de começar</span><span class="sec-meta">1 atividade · 5 min</span></div>
+          <div class="sec-body">
+            <div class="lesson"><span class="lstat ls-done">✓</span><span class="lname">Pré-teste — o que você já sabe sobre sepse</span><span class="ltype lt-quiz">Pré-teste</span><span class="ldur">05:00</span></div>
+          </div>
+        </div>
+
+        <div class="sec">
+          <div class="sec-head" onclick="toggleSec(this)"><span class="chev">▾</span><span class="sec-title">Reconhecimento precoce</span><span class="sec-meta">3 aulas · 14 min</span></div>
+          <div class="sec-body">
+            <div class="lesson"><span class="lstat ls-done">✓</span><span class="lname">Sinais de alerta e triagem à beira-leito</span><span class="ldur">04:20</span></div>
+            <div class="lesson"><span class="lstat ls-done">✓</span><span class="lname">Critérios do protocolo 2026 (qSOFA revisado)</span><span class="ldur">05:10</span></div>
+            <div class="lesson"><span class="lstat ls-done">✓</span><span class="lname">Caso interativo: plantão noturno, leito 12</span><span class="ltype lt-caso">Caso clínico</span><span class="ldur">04:45</span></div>
+          </div>
+        </div>
+
+        <div class="sec">
+          <div class="sec-head" onclick="toggleSec(this)"><span class="chev">▾</span><span class="sec-title">Pacote da 1ª hora</span><span class="sec-meta">3 aulas · 15 min</span></div>
+          <div class="sec-body">
+            <div class="lesson"><span class="lstat ls-done">✓</span><span class="lname">Coleta de culturas e lactato</span><span class="ldur">04:30</span></div>
+            <div class="lesson current" onclick="go('player')"><span class="lstat ls-now">▶</span><span class="lname">Antibioticoterapia empírica — tempo porta-antibiótico</span><span class="ldur">05:08</span></div>
+            <div class="lesson"><span class="lstat ls-open"></span><span class="lname">Ressuscitação volêmica e reavaliação</span><span class="ldur">05:20</span></div>
+          </div>
+        </div>
+
+        <div class="sec">
+          <div class="sec-head" onclick="toggleSec(this)"><span class="chev">▾</span><span class="sec-title">Consolidação</span><span class="sec-meta">2 atividades · 8 min</span></div>
+          <div class="sec-body">
+            <div class="lesson"><span class="lstat ls-lock">🔒</span><span class="lname">Caso integrador: do PS à UTI</span><span class="ltype lt-caso">Caso clínico</span><span class="ldur">04:00</span></div>
+            <div class="lesson"><span class="lstat ls-lock">🔒</span><span class="lname">Pós-teste — libera seu certificado</span><span class="ltype lt-quiz">Pós-teste</span><span class="ldur">04:00</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div class="side-card">
+          <h5>Seu desempenho</h5>
+          <div class="score-pair">
+            <div class="score"><div class="v">5/10</div><div class="k">pré-teste</div></div>
+            <div class="score"><div class="v up">—</div><div class="k">pós-teste (bloqueado)</div></div>
+          </div>
+        </div>
+        <div class="side-card">
+          <h5>Sobre esta trilha</h5>
+          <div class="kv"><span class="k">Prazo</span><span class="v warn">30 set · em 43 dias</span></div>
+          <div class="kv"><span class="k">Público</span><span class="v">Equipe UTI Adulto</span></div>
+          <div class="kv"><span class="k">Responsável</span><span class="v">Dra. Carla Menezes</span></div>
+          <div class="kv"><span class="k">Revisão do conteúdo</span><span class="v">jun 2026</span></div>
+          <div class="kv"><span class="k">Certificado</span><span class="v good">ao concluir pós-teste</span></div>
+        </div>
+        <div class="side-card" style="padding:0;border:none;box-shadow:none;background:transparent;">
+          <div class="impact-side">
+            <b>📈 Por que esta trilha existe</b>
+            O tempo porta-antibiótico do setor está em 92 min (meta: 60). Quando a equipe atingir 70% de conclusão, o painel registra o marco T0 e acompanha o indicador por 90 dias.
+            <div class="note">Associação observada, não causalidade. Dados agregados por setor/período.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ VIEW 3: AULA ============ -->
+<div class="view" id="v-player">
+  <div class="player-shell">
+    <div class="player-main">
+      <div class="player-crumb" onclick="go('detail')">← Sepse: reconhecimento e resposta na 1ª hora</div>
+      <div class="aula-count">Aula 6 de 9 · Pacote da 1ª hora</div>
+      <h1>Antibioticoterapia empírica — tempo porta-antibiótico</h1>
+
+      <div class="video">
+        <div class="wm">SL Academy</div>
+        <div class="play">▶</div>
+        <div class="vbar"><span>1:44 / 5:08</span><div class="vtrack"><div class="vfill"></div></div><span>CC · 1.25x</span></div>
+      </div>
+
+      <div class="under-video">
+        <span class="chip-link">📄 Transcrição</span>
+        <span class="chip-link">📎 Fluxograma de bolso (PDF)</span>
+        <span class="chip-link">🔖 Salvar aula</span>
+        <span class="spacer"></span>
+        <span class="chip-link">📱 Continuar no celular</span>
+      </div>
+
+      <div class="keypoints">
+        <h4>Pontos-chave desta aula</h4>
+        <p>A cada hora de atraso na primeira dose de antibiótico, a mortalidade da sepse aumenta de forma mensurável — por isso o indicador do setor é tempo porta-antibiótico, e não apenas adesão ao protocolo.</p>
+        <p>A escolha empírica segue o perfil de resistência local publicado pela CCIH do Hospital Central, disponível no material de apoio desta aula.</p>
+      </div>
+
+      <div class="duvida-box">
+        <div class="q">
+          <b>Ficou com dúvida nesta aula?</b>
+          <span>Sua pergunta vai direto para o Kanban da gestão, vinculada a esta aula, e a resposta oficial aparece aqui e no mural da equipe.</span>
+        </div>
+        <button class="btn btn-outline">✋ Enviar dúvida</button>
+      </div>
+
+      <div class="concluir-bar">
+        <div class="nav-b">←</div>
+        <div class="nav-b">→</div>
+        <div class="spacer"></div>
+        <div class="next-hint">A seguir<b>Ressuscitação volêmica e reavaliação · 5:20</b></div>
+        <button class="btn btn-coral">Concluir aula →</button>
+      </div>
+    </div>
+
+    <aside class="player-rail">
+      <div class="rail-head"><h4>Aulas</h4><span>5 de 9 · 60%</span></div>
+      <div class="rail-prog"><div class="pfill" style="width:60%;height:100%"></div></div>
+
+      <div class="rail-sec">Antes de começar</div>
+      <div class="rail-lesson"><span class="lstat ls-done">✓</span><span class="nm">Pré-teste</span><span class="du">05:00</span></div>
+
+      <div class="rail-sec">Reconhecimento precoce</div>
+      <div class="rail-lesson"><span class="lstat ls-done">✓</span><span class="nm">Sinais de alerta e triagem à beira-leito</span><span class="du">04:20</span></div>
+      <div class="rail-lesson"><span class="lstat ls-done">✓</span><span class="nm">Critérios do protocolo 2026</span><span class="du">05:10</span></div>
+      <div class="rail-lesson"><span class="lstat ls-done">✓</span><span class="nm">Caso: plantão noturno, leito 12</span><span class="du">04:45</span></div>
+
+      <div class="rail-sec">Pacote da 1ª hora</div>
+      <div class="rail-lesson"><span class="lstat ls-done">✓</span><span class="nm">Coleta de culturas e lactato</span><span class="du">04:30</span></div>
+      <div class="rail-lesson now"><span class="lstat ls-now">▶</span><span class="nm">Antibioticoterapia empírica</span><span class="du">05:08</span></div>
+      <div class="rail-lesson"><span class="lstat ls-open"></span><span class="nm">Ressuscitação volêmica e reavaliação</span><span class="du">05:20</span></div>
+
+      <div class="rail-sec">Consolidação</div>
+      <div class="rail-lesson"><span class="lstat ls-lock">🔒</span><span class="nm">Caso integrador: do PS à UTI</span><span class="du">04:00</span></div>
+      <div class="rail-lesson"><span class="lstat ls-lock">🔒</span><span class="nm">Pós-teste — libera certificado</span><span class="du">04:00</span></div>
+    </aside>
+  </div>
+</div>
+
+<script>
+  function go(v){
+    document.querySelectorAll('.view').forEach(x=>x.classList.remove('on'));
+    document.getElementById('v-'+v).classList.add('on');
+    window.scrollTo(0,0);
+  }
+  function toggleSec(head){ head.parentElement.classList.toggle('closed'); }
+  document.querySelectorAll('.pill').forEach(p=>p.addEventListener('click',()=>{
+    document.querySelectorAll('.pill').forEach(x=>x.classList.remove('active'));p.classList.add('active');
+  }));
+  document.querySelectorAll('.seg button').forEach(b=>b.addEventListener('click',()=>{
+    b.parentElement.querySelectorAll('button').forEach(x=>x.classList.remove('on'));b.classList.add('on');
+  }));
+</script>
+</body>
+</html>

@@ -174,7 +174,7 @@ describe('cookie session API contract', () => {
     const user = await loginUser('manager', { email: 'manager@example.com', password: 'password123' });
     expect(user.role).toBe('manager');
     expect(global.fetch).toHaveBeenCalledWith(
-      expect.stringContaining('/api/auth/login/gestor'),
+      '/api/auth/login/gestor',
       expect.objectContaining({ credentials: 'include' }),
     );
     expect(document.cookie).not.toContain('access_token');
@@ -218,6 +218,10 @@ describe('cookie session API contract', () => {
 
     const user = await getCurrentUser();
     expect(user).toMatchObject({ id: 'doctor-1', role: 'doctor' });
+    expect(global.fetch).toHaveBeenCalledWith(
+      '/api/auth/me',
+      expect.objectContaining({ credentials: 'include' }),
+    );
   });
 
   it('maps login transport failures to a retryable service error', async () => {
