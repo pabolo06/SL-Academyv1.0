@@ -32,6 +32,10 @@ const HOP_BY_HOP = new Set([
   'upgrade',
 ]);
 
+// Node fetch transparently decodes compressed upstream responses before the
+// body is rebuilt below, so these entity headers no longer describe it.
+const REBUILT_BODY_HEADERS = new Set(['content-encoding', 'content-length']);
+
 async function proxy(request: NextRequest): Promise<NextResponse> {
   const { pathname, search } = request.nextUrl;
   const targetUrl = `${BACKEND}${pathname}${search}`;
@@ -72,7 +76,7 @@ async function proxy(request: NextRequest): Promise<NextResponse> {
   const resHeaders = new Headers();
   backendRes.headers.forEach((value, key) => {
     const lower = key.toLowerCase();
-    if (HOP_BY_HOP.has(lower)) return;
+    if (HOP_BY_HOP.has(lower) || REBUILT_BODY_HEADERS.has(lower)) return;
     // append (not set) preserves multiple Set-Cookie headers
     if (lower === 'set-cookie') {
       resHeaders.append('set-cookie', value);
