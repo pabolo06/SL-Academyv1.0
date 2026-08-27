@@ -4,13 +4,25 @@ Pydantic models for on-call doctor schedules
 """
 
 from datetime import date, datetime
-from typing import List, Literal, Optional
+from typing import Annotated, List, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-
-ShiftType = Literal["morning", "afternoon", "night"]
+# Shifts are configured per hospital in `hospital_shifts`, so the accepted values
+# can no longer be enumerated here. This type only enforces the slug shape; that
+# the key exists and is active for the caller's hospital is verified in the route
+# against the tenant's own shifts (ShiftService.get_active_shift_or_400).
+ShiftType = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True,
+        min_length=1,
+        max_length=60,
+        pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$",
+    ),
+]
+_SHIFT_DESCRIPTION = "Configured shift key for the hospital (e.g. 'morning')"
 
 
 class ScheduleSlotCreate(BaseModel):
@@ -19,12 +31,8 @@ class ScheduleSlotCreate(BaseModel):
     doctor_id: UUID = Field(..., description="Doctor UUID")
     team_id: UUID = Field(..., description="Operational team UUID")
     slot_date: date = Field(..., description="Date of the shift")
-    shift_type: ShiftType = Field(
-        ..., description="Shift: 'morning' | 'afternoon' | 'night'"
-    )
-    notes: Optional[str] = Field(
-        None, max_length=1000, description="Optional notes for the shift"
-    )
+    shift_type: ShiftType = Field(..., description=_SHIFT_DESCRIPTION)
+    notes: Optional[str] = Field(None, max_length=1000, description="Optional notes for the shift")
 
     model_config = ConfigDict(extra="forbid")
 
@@ -35,12 +43,8 @@ class ScheduleSlotUpdate(BaseModel):
     doctor_id: UUID = Field(..., description="Doctor UUID")
     team_id: UUID = Field(..., description="Operational team UUID")
     slot_date: date = Field(..., description="Date of the shift")
-    shift_type: ShiftType = Field(
-        ..., description="Shift: 'morning' | 'afternoon' | 'night'"
-    )
-    notes: Optional[str] = Field(
-        None, max_length=1000, description="Optional notes for the shift"
-    )
+    shift_type: ShiftType = Field(..., description=_SHIFT_DESCRIPTION)
+    notes: Optional[str] = Field(None, max_length=1000, description="Optional notes for the shift")
 
     model_config = ConfigDict(extra="forbid")
 
@@ -65,12 +69,11 @@ class ScheduleSlotResponse(BaseModel):
     sector_name: Optional[str] = None
     is_unclassified: bool = False
     slot_date: date = Field(..., description="Date of the shift")
-    shift_type: ShiftType = Field(
-        ..., description="Shift: 'morning' | 'afternoon' | 'night'"
-    )
-    notes: Optional[str] = Field(
-        None, max_length=1000, description="Optional notes for the shift"
-    )
+    # Deliberately a bare str, not ShiftType: slots written by the AI rostering
+    # flow carry free-text shifts ("manhã", "plantão") that predate
+    # hospital_shifts, and the slug pattern would make reading them raise.
+    shift_type: str = Field(..., description=_SHIFT_DESCRIPTION)
+    notes: Optional[str] = Field(None, max_length=1000, description="Optional notes for the shift")
     doctor_email: str = Field(..., description="Doctor email from join")
     created_at: datetime
 

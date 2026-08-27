@@ -10,20 +10,17 @@ from typing import List, Tuple
 from supabase import Client
 
 from models.shift_swap import SwapConstraintWarning, SwapValidationResult
+from services.shift_service import ShiftService
 
 logger = logging.getLogger(__name__)
 
-# ── Shift time windows for 11h rest calculation ──────────────────────────────
-# Maps shift label → (start_hour, end_hour) in 24h format
-_SHIFT_HOURS: dict[str, Tuple[int, int]] = {
-    "morning": (7, 13),
-    "afternoon": (13, 19),
-    "night": (19, 7),  # crosses midnight — end_hour treated as next-day 07:00
-    "manhã": (7, 13),
-    "tarde": (13, 19),
-    "noite": (19, 7),
-    "plantão": (7, 19),  # 12h shift
-}
+# Shift windows for the 11h rest calculation are no longer a module constant:
+# each hospital configures its own hours in `hospital_shifts`, and this rule used
+# to validate against times that did not match the ones shown in the grid.
+# ShiftService.get_shift_windows returns {key: (start_minutes, end_minutes)},
+# in minutes so a shift can start at 06:30.
+_MINUTES_PER_DAY = 24 * 60
+_MIN_REST_MINUTES = 11 * 60
 
 # Max shifts per week before workload warning (configurable here)
 _MAX_WEEKLY_SHIFTS = 5
@@ -36,9 +33,7 @@ def _get_hospital_schedule_ids(db: Client, hospital_id: str) -> list[str]:
     across supabase-py versions.
     """
     try:
-        resp = (
-            db.table("schedules").select("id").eq("hospital_id", hospital_id).execute()
-        )
+        resp = db.table("schedules").select("id").eq("hospital_id", hospital_id).execute()
         return [row["id"] for row in (resp.data or [])]
     except Exception as e:
         logger.error(f"_get_hospital_schedule_ids error: {e}")
@@ -118,13 +113,9 @@ def validate_swap_constraints(
     # ── Fetch hospital schedule IDs (shared across rules) ─────────────────────
     try:
         schedule_ids = _get_hospital_schedule_ids(db, hospital_id)
-        logger.info(
-            f"validate_swap_constraints: schedule_ids count={len(schedule_ids)}"
-        )
+        logger.info(f"validate_swap_constraints: schedule_ids count={len(schedule_ids)}")
     except Exception:
-        logger.error(
-            "validate_swap_constraints: failed to fetch schedule_ids", exc_info=True
-        )
+        logger.error("validate_swap_constraints: failed to fetch schedule_ids", exc_info=True)
         warnings.append(
             SwapConstraintWarning(
                 code="VALIDATION_ERROR",
@@ -146,9 +137,7 @@ def validate_swap_constraints(
             .limit(1)
             .execute()
         )
-        logger.info(
-            f"validate_swap_constraints: slot query rows={len(slot_resp.data or [])}"
-        )
+        logger.info(f"validate_swap_constraints: slot query rows={len(slot_resp.data or [])}")
         if not slot_resp.data:
             logger.warning(f"validate_swap_constraints: SLOT_NOT_FOUND slot={slot_id}")
             warnings.append(
@@ -165,9 +154,7 @@ def validate_swap_constraints(
         slot_date = date.fromisoformat(raw_date)
         slot_shift = (slot.get("shift") or "").lower()
     except Exception:
-        logger.error(
-            "validate_swap_constraints: failed to fetch/parse slot", exc_info=True
-        )
+        logger.error("validate_swap_constraints: failed to fetch/parse slot", exc_info=True)
         warnings.append(
             SwapConstraintWarning(
                 code="SLOT_NOT_FOUND",
@@ -198,9 +185,7 @@ def validate_swap_constraints(
                 )
                 is_valid = False
     except Exception:
-        logger.warning(
-            "validate_swap_constraints: Rule 1 (conflict) check failed", exc_info=True
-        )
+        logger.warning("validate_swap_constraints: Rule 1 (conflict) check failed", exc_info=True)
         warnings.append(
             SwapConstraintWarning(
                 code="VALIDATION_ERROR",
@@ -219,14 +204,15 @@ def validate_swap_constraints(
             swap_shift=slot_shift,
             schedule_ids=schedule_ids,
             warnings=warnings,
+            shift_windows=ShiftService(db=db).get_shift_windows(
+                hospital_id=hospital_id
+            ),
         )
         for w in warnings:
             if w.code == "REST_VIOLATION" and w.severity == "error":
                 is_valid = False
     except Exception:
-        logger.warning(
-            "validate_swap_constraints: Rule 2 (rest) check failed", exc_info=True
-        )
+        logger.warning("validate_swap_constraints: Rule 2 (rest) check failed", exc_info=True)
         warnings.append(
             SwapConstraintWarning(
                 code="VALIDATION_ERROR",
@@ -267,9 +253,7 @@ def validate_swap_constraints(
                         )
                     )
     except Exception:
-        logger.warning(
-            "validate_swap_constraints: Rule 3 (workload) check failed", exc_info=True
-        )
+        logger.warning("validate_swap_constraints: Rule 3 (workload) check failed", exc_info=True)
         warnings.append(
             SwapConstraintWarning(
                 code="VALIDATION_ERROR",
@@ -293,9 +277,7 @@ def validate_swap_constraints(
         req_profile = profiles.get(requester_id)
         tgt_profile = profiles.get(target_id)
 
-        logger.info(
-            f"validate_swap_constraints: profiles found={list(profiles.keys())}"
-        )
+        logger.info(f"validate_swap_constraints: profiles found={list(profiles.keys())}")
 
         if req_profile is None or tgt_profile is None:
             missing = [
@@ -303,9 +285,7 @@ def validate_swap_constraints(
                 for uid, p in [(requester_id, req_profile), (target_id, tgt_profile)]
                 if p is None
             ]
-            logger.warning(
-                f"validate_swap_constraints: profiles not found for {missing}"
-            )
+            logger.warning(f"validate_swap_constraints: profiles not found for {missing}")
             warnings.append(
                 SwapConstraintWarning(
                     code="PROFILE_LOOKUP_FAILED",
@@ -315,10 +295,7 @@ def validate_swap_constraints(
             )
             is_valid = False
         else:
-            if (
-                req_profile.get("role") != "doctor"
-                or tgt_profile.get("role") != "doctor"
-            ):
+            if req_profile.get("role") != "doctor" or tgt_profile.get("role") != "doctor":
                 warnings.append(
                     SwapConstraintWarning(
                         code="ROLE_MISMATCH",
@@ -328,9 +305,7 @@ def validate_swap_constraints(
                 )
                 is_valid = False
     except Exception:
-        logger.warning(
-            "validate_swap_constraints: Rule 4 (roles) check failed", exc_info=True
-        )
+        logger.warning("validate_swap_constraints: Rule 4 (roles) check failed", exc_info=True)
         warnings.append(
             SwapConstraintWarning(
                 code="VALIDATION_ERROR",
@@ -347,6 +322,12 @@ def validate_swap_constraints(
     return SwapValidationResult(is_valid=is_valid, warnings=warnings)
 
 
+def _format_gap(gap_minutes: int) -> str:
+    """Render a gap as '9h' or '9h30' — custom shifts no longer land on the hour."""
+    hours, minutes = divmod(gap_minutes, 60)
+    return f"{hours}h{minutes:02d}" if minutes else f"{hours}h"
+
+
 def _check_11h_rest(
     db: Client,
     doctor_id: str,
@@ -354,26 +335,31 @@ def _check_11h_rest(
     swap_shift: str,
     schedule_ids: list[str],
     warnings: list[SwapConstraintWarning],
+    shift_windows: dict[str, Tuple[int, int]],
 ) -> None:
     """
     Checks whether inserting swap_shift on swap_date violates the 11h rest rule.
     Looks at adjacent days (day before and day after).
     Emits UNKNOWN_SHIFT warning and skips check if shift label is not recognised.
+
+    `shift_windows` maps a shift key to (start_minutes, end_minutes) as configured
+    for the hospital, so the rule validates against the hours the manager actually
+    set rather than a hardcoded table.
     """
-    if swap_shift not in _SHIFT_HOURS:
+    if swap_shift not in shift_windows:
         warnings.append(
             SwapConstraintWarning(
                 code="UNKNOWN_SHIFT",
                 message=(
                     f"Turno '{swap_shift}' não reconhecido — verificação de descanso ignorada. "
-                    f"Turnos válidos: {', '.join(_SHIFT_HOURS)}."
+                    f"Turnos válidos: {', '.join(sorted(shift_windows))}."
                 ),
                 severity="warning",
             )
         )
         return
 
-    swap_start, swap_end = _SHIFT_HOURS[swap_shift]
+    swap_start, swap_end = shift_windows[swap_shift]
 
     if not schedule_ids:
         return
@@ -390,29 +376,29 @@ def _check_11h_rest(
 
     for row in adj_resp.data or []:
         adj_shift = (row.get("shift") or "").lower()
-        if adj_shift not in _SHIFT_HOURS:
+        if adj_shift not in shift_windows:
             # Cannot compute gap for unrecognised adjacent shift — skip silently
             continue
 
-        adj_start, adj_end = _SHIFT_HOURS[adj_shift]
+        adj_start, adj_end = shift_windows[adj_shift]
         adj_date = date.fromisoformat(row["slot_date"])
 
-        # Simplified gap calculation in hours between two shifts
+        # Simplified gap calculation in minutes between two shifts
         if adj_date < swap_date:
             # Adjacent slot is the day BEFORE — gap = swap_start − adj_end (overnight)
-            adj_end_abs = adj_end if adj_end > adj_start else adj_end + 24
-            gap_hours = (swap_start + 24 - adj_end_abs) % 24
+            adj_end_abs = adj_end if adj_end > adj_start else adj_end + _MINUTES_PER_DAY
+            gap_minutes = (swap_start + _MINUTES_PER_DAY - adj_end_abs) % _MINUTES_PER_DAY
         else:
             # Adjacent slot is the day AFTER — gap = adj_start − swap_end
-            swap_end_abs = swap_end if swap_end > swap_start else swap_end + 24
-            gap_hours = (adj_start + 24 - swap_end_abs) % 24
+            swap_end_abs = swap_end if swap_end > swap_start else swap_end + _MINUTES_PER_DAY
+            gap_minutes = (adj_start + _MINUTES_PER_DAY - swap_end_abs) % _MINUTES_PER_DAY
 
-        if gap_hours < 11:
+        if gap_minutes < _MIN_REST_MINUTES:
             warnings.append(
                 SwapConstraintWarning(
                     code="REST_VIOLATION",
                     message=(
-                        f"Intervalo de apenas {gap_hours}h entre plantões "
+                        f"Intervalo de apenas {_format_gap(gap_minutes)} entre plantões "
                         f"(mínimo exigido: 11h). "
                         f"Conflito com plantão em {adj_date.isoformat()} ({adj_shift})."
                     ),
@@ -452,9 +438,7 @@ def check_elite_status(
             .execute()
         )
         scores = [
-            row["score"]
-            for row in (attempts_resp.data or [])
-            if row.get("score") is not None
+            row["score"] for row in (attempts_resp.data or []) if row.get("score") is not None
         ]
         avg_score = sum(scores) / len(scores) if scores else 0.0
 

@@ -4,16 +4,31 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Calendar, Sun, Sunset, Moon, Loader, AlertCircle, Send, Bot, User, RefreshCw, ChevronRight, ArrowLeftRight } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { DashboardLayout } from '@/components/DashboardLayout';
+import CalendarSubscriptionCard from '@/components/schedule/CalendarSubscriptionCard';
 import { useAuth } from '@/lib/hooks/useAuth';
-import { scheduleApi, rosteringApi } from '@/lib/api';
-import { ScheduleSlot, RosteringChatMessage } from '@/types';
+import { scheduleApi, rosteringApi, shiftsApi } from '@/lib/api';
+import { HospitalShift, ScheduleSlot, RosteringChatMessage } from '@/types';
 import { motion } from 'framer-motion';
 
-const SHIFT_CONFIG = {
-  morning: { label: 'Unidade Matutina', icon: Sun, color: '#E9C349', bg: 'bg-[#E9C349]' },
-  afternoon: { label: 'Unidade Vespertina', icon: Sunset, color: '#ba1a1a', bg: 'bg-[#ba1a1a]' },
-  night: { label: 'Unidade Noturna', icon: Moon, color: '#00dce5', bg: 'bg-[#00dce5]' },
+const SHIFT_PALETTE: Record<HospitalShift['color'], string> = {
+  amber: '#E9C349',
+  blue: '#00dce5',
+  violet: '#a78bfa',
+  emerald: '#34d399',
+  rose: '#ba1a1a',
+  cyan: '#22d3ee',
 };
+
+/**
+ * Custom shifts have no icon of their own, so it is derived from the start hour:
+ * the doctor still gets an at-a-glance sense of when the plantão falls.
+ */
+function getShiftIcon(startTime: string) {
+  const hour = Number(startTime.slice(0, 2));
+  if (hour >= 5 && hour < 12) return Sun;
+  if (hour >= 12 && hour < 18) return Sunset;
+  return Moon;
+}
 
 const DAY_NAMES = ['DOM', 'SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SÁB'];
 const MONTH_NAMES = ['JAN', 'FEV', 'MAR', 'ABR', 'MAI', 'JUN', 'JUL', 'AGO', 'SET', 'OUT', 'NOV', 'DEZ'];
@@ -41,6 +56,7 @@ export default function ShiftsPage() {
   const router = useRouter();
   const { user } = useAuth();
   const [slots, setSlots] = useState<ScheduleSlot[]>([]);
+  const [shifts, setShifts] = useState<HospitalShift[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showChat, setShowChat] = useState(false);
@@ -57,8 +73,18 @@ export default function ShiftsPage() {
     setIsLoading(true);
     setError(null);
     try {
-      const data = await scheduleApi.getMyShifts();
-      setSlots(data);
+      // The shift definitions carry the hours shown on each card; a failure there
+      // must not blank out the schedule itself.
+      const [slotsResult, shiftsResult] = await Promise.allSettled([
+        scheduleApi.getMyShifts(),
+        shiftsApi.listShifts(),
+      ]);
+      if (slotsResult.status === 'fulfilled') {
+        setSlots(slotsResult.value);
+      } else {
+        throw slotsResult.reason;
+      }
+      if (shiftsResult.status === 'fulfilled') setShifts(shiftsResult.value);
     } catch (e: any) {
       setError(e.message || 'Falha na requisição de escala operacional');
     } finally {
@@ -157,6 +183,8 @@ export default function ShiftsPage() {
             <span className="text-sm font-black text-[#041329] dark:text-white uppercase tracking-wider">{error}</span>
           </motion.div>
         )}
+
+        <CalendarSubscriptionCard />
 
         {/* AI Chat Intervention */}
         {showChat && (
@@ -292,16 +320,26 @@ export default function ShiftsPage() {
 
                   <div className="space-y-4 border-t border-[#f2f4f6] dark:border-white/5 pt-6">
                     {daySlots.map(slot => {
-                      const cfg = SHIFT_CONFIG[slot.shift as keyof typeof SHIFT_CONFIG] || SHIFT_CONFIG.morning;
-                      const Icon = cfg.icon;
+                      const shift = shifts.find(item => item.key === slot.shiftType);
+                      const color = shift ? SHIFT_PALETTE[shift.color] : '#E9C349';
+                      const Icon = getShiftIcon(shift?.startTime ?? '06:00');
                       return (
                         <div key={slot.id} className="group flex flex-col gap-4 p-5 bg-[#f7f9fb] dark:bg-[#041329] rounded-2xl border border-transparent dark:border-white/5 hover:border-slate-200 dark:hover:border-white/10 transition-all">
                           <div className="flex items-center justify-between">
                             <div className="flex items-center gap-4">
-                              <div className="w-10 h-10 rounded-xl flex items-center justify-center shadow-sm" style={{ backgroundColor: `${cfg.color}20`, color: cfg.color }}>
+                              <div className="w-10 h-10 rounded-xl flex items-center justify-center shadow-sm" style={{ backgroundColor: `${color}20`, color }}>
                                 <Icon size={20} strokeWidth={2.5} />
                               </div>
-                              <span className="text-xs font-black text-[#041329] dark:text-white uppercase tracking-widest">{cfg.label}</span>
+                              <div className="space-y-1">
+                                <span className="block text-xs font-black text-[#041329] dark:text-white uppercase tracking-widest">
+                                  {shift?.label ?? slot.shiftType}
+                                </span>
+                                {shift && (
+                                  <span className="block text-[11px] font-bold text-[#76849f] dark:text-slate-400 tabular-nums">
+                                    {shift.startTime} — {shift.endTime}
+                                  </span>
+                                )}
+                              </div>
                             </div>
                           </div>
                           {slot.notes && (

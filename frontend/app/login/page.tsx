@@ -14,9 +14,9 @@ function LoginPageContent() {
   const { login, loading, error, status } = useAuthFlow();
 
   return (
-    <div className="min-h-screen flex bg-[#041329] selection:bg-[#E9C349]/30" data-login-status={status}>
+    <div className="oslo-login min-h-screen flex bg-[#041329] selection:bg-[#E9C349]/30" data-login-status={status}>
       <LeftPanel />
-      <div className="flex-1 flex flex-col items-center justify-center px-6 lg:px-20 relative p-12 bg-[#041329]">
+      <div className="oslo-login-panel flex-1 flex flex-col items-center justify-center px-6 lg:px-20 relative p-12 bg-[#041329]">
         <div className="w-full max-w-md">
           <div className="flex justify-center mb-16 lg:hidden"><Stethoscope className="text-[#E9C349]" size={40} /></div>
           <div className="mb-12">

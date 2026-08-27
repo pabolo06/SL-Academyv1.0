@@ -52,9 +52,9 @@ function GestorLoginContent() {
   };
 
   return (
-    <div className="min-h-screen flex bg-[#041329] selection:bg-[#00dce5]/20" data-login-status={status}>
+    <div className="oslo-login min-h-screen flex bg-[#041329] selection:bg-[#00dce5]/20" data-login-status={status}>
       {/* ── Left Panel ────────────────────────────────────────────── */}
-      <div className="hidden lg:flex lg:w-[45%] flex-col justify-between p-20 bg-[#050f1c] relative overflow-hidden border-r border-white/5">
+      <div className="oslo-login-aside hidden lg:flex lg:w-[45%] flex-col justify-between p-20 bg-[#050f1c] relative overflow-hidden border-r border-white/5">
         <div className="absolute top-0 right-0 w-[500px] h-[500px] bg-[#00dce5]/5 rounded-full blur-[140px] -z-0" />
         <div className="absolute -bottom-40 -left-40 w-80 h-80 bg-[#00dce5]/3 rounded-full blur-[100px] -z-0" />
 
@@ -95,7 +95,7 @@ function GestorLoginContent() {
       </div>
 
       {/* ── Right Panel: Form ───────────────────────────────────── */}
-      <div className="flex-1 flex flex-col items-center justify-center px-6 lg:px-20 relative p-12 bg-[#041329]">
+      <div className="oslo-login-panel flex-1 flex flex-col items-center justify-center px-6 lg:px-20 relative p-12 bg-[#041329]">
         <div className="w-full max-w-md">
           {/* Mobile Logo Only */}
           <div className="flex justify-center mb-16 lg:hidden">

@@ -8,7 +8,7 @@ const FEATURES = [
 
 export function LeftPanel() {
   return (
-    <div className="hidden lg:flex lg:w-[45%] flex-col justify-between p-20 bg-[#0A192F] relative overflow-hidden border-r border-white/5">
+    <div className="oslo-login-aside hidden lg:flex lg:w-[45%] flex-col justify-between p-20 bg-[#0A192F] relative overflow-hidden border-r border-white/5">
       <div className="absolute top-0 right-0 w-[500px] h-[500px] bg-[#E9C349]/5 rounded-full blur-[140px] -z-0" />
       <div className="absolute -bottom-40 -left-40 w-80 h-80 bg-[#C41E3A]/5 rounded-full blur-[100px] -z-0" />
       <div className="relative z-10">

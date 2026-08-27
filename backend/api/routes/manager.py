@@ -26,6 +26,13 @@ from models.manager import (
     TeamDossier,
     TrackManagementIndicatorsResponse,
 )
+from models.shifts import (
+    HospitalShiftCreate,
+    HospitalShiftReorder,
+    HospitalShiftResponse,
+    HospitalShiftsListResponse,
+    HospitalShiftUpdate,
+)
 from models.teams import (
     DoctorTeamAssignmentCreate,
     DoctorTeamAssignmentResponse,
@@ -41,6 +48,7 @@ from services.audit_logger import audit_logger
 from services.educational_intervention_service import EducationalInterventionService
 from services.educational_risk_service import EducationalRiskService
 from services.idempotency_service import idempotency_service
+from services.shift_service import ShiftService
 from services.team_service import TeamService
 
 logger = logging.getLogger(__name__)
@@ -125,9 +133,7 @@ async def list_interventions(
     doctor_id: Optional[UUID] = Query(default=None),
     track_id: Optional[UUID] = Query(default=None),
     doubt_id: Optional[UUID] = Query(default=None),
-    intervention_status: Optional[InterventionStatus] = Query(
-        default=None, alias="status"
-    ),
+    intervention_status: Optional[InterventionStatus] = Query(default=None, alias="status"),
     is_overdue: Optional[bool] = Query(default=None),
     current_user: dict = Depends(require_role("manager")),
 ):
@@ -160,9 +166,7 @@ async def create_intervention(
 ):
     """Create a managerial educational intervention idempotently."""
     if not idempotency_key:
-        raise HTTPException(
-            status_code=400, detail="Idempotency-Key header is required"
-        )
+        raise HTTPException(status_code=400, detail="Idempotency-Key header is required")
 
     service = EducationalInterventionService()
 
@@ -266,8 +270,7 @@ async def update_intervention(
         return idempotency_service.check_and_execute(
             idempotency_key=idempotency_key,
             endpoint=(
-                f"manager/interventions/{intervention_id}:update:"
-                f"{current_user['hospital_id']}"
+                f"manager/interventions/{intervention_id}:update:" f"{current_user['hospital_id']}"
             ),
             handler=_update,
         )
@@ -433,9 +436,7 @@ async def update_team(
     """Update team metadata or active state for the manager's hospital."""
     _validate_mutation_source(request)
     service = TeamService()
-    before = service.get_team_or_404(
-        team_id=team_id, hospital_id=current_user["hospital_id"]
-    )
+    before = service.get_team_or_404(team_id=team_id, hospital_id=current_user["hospital_id"])
     updated = service.update_team(
         team_id=team_id,
         hospital_id=current_user["hospital_id"],
@@ -467,9 +468,156 @@ async def update_team(
     return updated
 
 
+@router.get("/shifts", response_model=HospitalShiftsListResponse)
+async def list_shifts(current_user: dict = Depends(require_role("manager"))):
+    """List configured shifts, including inactive ones, for the settings panel."""
+    service = ShiftService()
+    return {"shifts": service.list_shifts(hospital_id=current_user["hospital_id"])}
+
+
 @router.post(
-    "/teams/{team_id}/assignments", response_model=DoctorTeamAssignmentResponse
+    "/shifts",
+    response_model=HospitalShiftResponse,
+    status_code=status.HTTP_201_CREATED,
 )
+async def create_shift(
+    payload: HospitalShiftCreate,
+    request: Request,
+    current_user: dict = Depends(require_role("manager")),
+):
+    """Create a shift scoped to the manager's hospital."""
+    _validate_mutation_source(request)
+    service = ShiftService()
+    created = service.create_shift(
+        hospital_id=current_user["hospital_id"],
+        actor_id=current_user["user_id"],
+        payload=payload,
+    )
+
+    audit_logger.log(
+        event_type="hospital_shift.created",
+        actor_id=current_user["user_id"],
+        hospital_id=current_user["hospital_id"],
+        resource_type="hospital_shift",
+        resource_id=created["id"],
+        new_value={
+            "key": created["key"],
+            "label": created["label"],
+            "start_time": str(created["start_time"]),
+            "end_time": str(created["end_time"]),
+            "position": created["position"],
+            "is_active": created["is_active"],
+        },
+        ip_address=request.client.host if request.client else None,
+    )
+
+    return created
+
+
+@router.patch("/shifts/{shift_id}", response_model=HospitalShiftResponse)
+async def update_shift(
+    shift_id: UUID,
+    payload: HospitalShiftUpdate,
+    request: Request,
+    current_user: dict = Depends(require_role("manager")),
+):
+    """Update a shift's label, hours, colour, order or active state."""
+    _validate_mutation_source(request)
+    service = ShiftService()
+    before = service.get_shift_or_404(shift_id=shift_id, hospital_id=current_user["hospital_id"])
+    updated = service.update_shift(
+        shift_id=shift_id,
+        hospital_id=current_user["hospital_id"],
+        actor_id=current_user["user_id"],
+        payload=payload,
+    )
+
+    audit_logger.log(
+        event_type="hospital_shift.updated",
+        actor_id=current_user["user_id"],
+        hospital_id=current_user["hospital_id"],
+        resource_type="hospital_shift",
+        resource_id=str(shift_id),
+        old_value={
+            "label": before["label"],
+            "start_time": str(before["start_time"]),
+            "end_time": str(before["end_time"]),
+            "position": before["position"],
+            "is_active": before["is_active"],
+        },
+        new_value={
+            "label": updated["label"],
+            "start_time": str(updated["start_time"]),
+            "end_time": str(updated["end_time"]),
+            "position": updated["position"],
+            "is_active": updated["is_active"],
+        },
+        ip_address=request.client.host if request.client else None,
+    )
+
+    return updated
+
+
+@router.patch("/shifts", response_model=HospitalShiftsListResponse)
+async def reorder_shifts(
+    payload: HospitalShiftReorder,
+    request: Request,
+    current_user: dict = Depends(require_role("manager")),
+):
+    """Persist the display order of the shift rows in the schedule grid."""
+    _validate_mutation_source(request)
+    service = ShiftService()
+    shifts = service.reorder_shifts(
+        hospital_id=current_user["hospital_id"],
+        actor_id=current_user["user_id"],
+        payload=payload,
+    )
+
+    audit_logger.log(
+        event_type="hospital_shift.reordered",
+        actor_id=current_user["user_id"],
+        hospital_id=current_user["hospital_id"],
+        resource_type="hospital_shift",
+        resource_id=current_user["hospital_id"],
+        new_value={
+            "order": [{"id": str(item.id), "position": item.position} for item in payload.shifts]
+        },
+        ip_address=request.client.host if request.client else None,
+    )
+
+    return {"shifts": shifts}
+
+
+@router.delete("/shifts/{shift_id}", response_model=HospitalShiftResponse)
+async def deactivate_shift(
+    shift_id: UUID,
+    request: Request,
+    current_user: dict = Depends(require_role("manager")),
+):
+    """Soft-delete a shift, refusing while future slots still reference it."""
+    _validate_mutation_source(request)
+    service = ShiftService()
+    deleted = service.deactivate_shift(
+        shift_id=shift_id,
+        hospital_id=current_user["hospital_id"],
+        actor_id=current_user["user_id"],
+    )
+
+    audit_logger.log(
+        event_type="hospital_shift.deactivated",
+        actor_id=current_user["user_id"],
+        hospital_id=current_user["hospital_id"],
+        resource_type="hospital_shift",
+        resource_id=str(shift_id),
+        old_value={"key": deleted["key"], "is_active": True},
+        new_value={"is_active": False},
+        ip_address=request.client.host if request.client else None,
+    )
+
+    return deleted
+
+
+@router.post("/teams/{team_id}/assignments", response_model=DoctorTeamAssignmentResponse)
 async def create_team_assignment(
     team_id: UUID,
     payload: DoctorTeamAssignmentCreate,
@@ -643,9 +791,7 @@ async def remove_team_assignment(
         raise HTTPException(status_code=500, detail="Failed to remove team assignment")
 
 
-@router.post(
-    "/teams/{team_id}/doctors/{doctor_id}", response_model=DoctorTeamAssignmentResponse
-)
+@router.post("/teams/{team_id}/doctors/{doctor_id}", response_model=DoctorTeamAssignmentResponse)
 async def assign_doctor_to_team(
     team_id: UUID,
     doctor_id: UUID,
@@ -698,9 +844,7 @@ async def assign_doctor_to_team(
         raise HTTPException(status_code=500, detail="Failed to assign doctor to team")
 
 
-@router.delete(
-    "/teams/{team_id}/doctors/{doctor_id}", response_model=DoctorTeamAssignmentResponse
-)
+@router.delete("/teams/{team_id}/doctors/{doctor_id}", response_model=DoctorTeamAssignmentResponse)
 async def remove_doctor_from_team(
     team_id: UUID,
     doctor_id: UUID,

@@ -23,27 +23,33 @@ import {
   Pencil,
   Plus,
   Search,
+  Settings2,
   Trash2,
   UserPlus,
   X,
 } from 'lucide-react';
 import {
-  CustomShift,
   Doctor,
+  HospitalShift,
   HospitalTeamListItem,
   Schedule,
   ScheduleSlot,
+  ShiftColor,
   ShiftType,
 } from '@/types';
 import { scheduleApi } from '@/lib/api';
 
-const DEFAULT_SHIFTS: CustomShift[] = [
-  { id: 'morning', label: 'Manhã', startTime: '06:00', endTime: '14:00', color: 'amber' },
-  { id: 'afternoon', label: 'Tarde', startTime: '14:00', endTime: '22:00', color: 'blue' },
-  { id: 'night', label: 'Noite', startTime: '22:00', endTime: '06:00', color: 'violet' },
+/**
+ * Shown only until the hospital's configured shifts arrive. The real rows come
+ * from the `shifts` prop — see the settings panel in the schedule page.
+ */
+export const FALLBACK_SHIFTS: HospitalShift[] = [
+  { id: 'fallback-morning', key: 'morning', label: 'Manhã', startTime: '06:00', endTime: '14:00', color: 'amber', position: 0, isActive: true },
+  { id: 'fallback-afternoon', key: 'afternoon', label: 'Tarde', startTime: '14:00', endTime: '22:00', color: 'blue', position: 1, isActive: true },
+  { id: 'fallback-night', key: 'night', label: 'Noite', startTime: '22:00', endTime: '06:00', color: 'violet', position: 2, isActive: true },
 ];
 
-const SHIFT_COLORS: Record<CustomShift['color'], { bg: string; border: string; text: string; dot: string }> = {
+const SHIFT_COLORS: Record<ShiftColor, { bg: string; border: string; text: string; dot: string }> = {
   amber: { bg: 'bg-[#E9C349]/10', border: 'border-[#E9C349]/30', text: 'text-[#E9C349]', dot: 'bg-[#E9C349]' },
   blue: { bg: 'bg-[#00dce5]/10', border: 'border-[#00dce5]/30', text: 'text-[#00dce5]', dot: 'bg-[#00dce5]' },
   violet: { bg: 'bg-violet-500/10', border: 'border-violet-500/30', text: 'text-violet-300', dot: 'bg-violet-400' },
@@ -80,6 +86,9 @@ interface KanbanBoardProps {
   isLoading?: boolean;
   initialDoctors?: Doctor[];
   teams: HospitalTeamListItem[];
+  /** Configured shifts; one grid row each. Falls back while they load. */
+  shifts?: HospitalShift[];
+  onConfigureShifts?: () => void;
 }
 
 interface DragPayload {
@@ -109,8 +118,10 @@ function getDoctorName(doctors: Doctor[], slot: ScheduleSlot) {
   return doctors.find((doctor) => doctor.id === slot.doctorId)?.fullName || slot.doctorEmail || 'Médico';
 }
 
-function getShiftLabel(shiftType: ShiftType) {
-  return DEFAULT_SHIFTS.find((shift) => shift.id === shiftType)?.label ?? shiftType;
+function getShiftLabel(shiftType: ShiftType, shifts: HospitalShift[]) {
+  // Falls through to the raw key for legacy slots whose shift was retired or was
+  // written as free text by the AI rostering flow.
+  return shifts.find((shift) => shift.key === shiftType)?.label ?? shiftType;
 }
 
 const DoctorPill = memo(
@@ -178,7 +189,7 @@ const DesktopSlotCard = memo(
   }: {
     slot: ScheduleSlot;
     doctorName: string;
-    shift: CustomShift;
+    shift: HospitalShift;
     disabled: boolean;
     onEdit: () => void;
     onClassify: () => void;
@@ -265,7 +276,7 @@ const DropCell = memo(
     onCreate,
   }: {
     slotDate: string;
-    shift: CustomShift;
+    shift: HospitalShift;
     slots: ScheduleSlot[];
     doctors: Doctor[];
     isOver: boolean;
@@ -275,10 +286,10 @@ const DropCell = memo(
     onRemove: (slotId: string) => void;
     onCreate: () => void;
   }) => {
-    const cellId = `cell::${slotDate}::${shift.id}`;
+    const cellId = `cell::${slotDate}::${shift.key}`;
     const { setNodeRef } = useDroppable({
       id: cellId,
-      data: { slotDate, shiftType: shift.id } satisfies DropTarget,
+      data: { slotDate, shiftType: shift.key } satisfies DropTarget,
       disabled,
     });
     const color = SHIFT_COLORS[shift.color];
@@ -333,7 +344,7 @@ function SlotCard({
 }: {
   slot: ScheduleSlot;
   doctorName: string;
-  shift: CustomShift;
+  shift: HospitalShift;
   onEdit: () => void;
   onClassify: () => void;
   onRemove: () => void;
@@ -346,7 +357,7 @@ function SlotCard({
         <div className="min-w-0">
           <p className="truncate text-sm font-black text-white">{doctorName}</p>
           <p className="mt-1 text-[10px] font-bold uppercase tracking-widest text-white/35">
-            {slot.slotDate} · {getShiftLabel(slot.shiftType)}
+            {slot.slotDate} · {shift.label}
           </p>
         </div>
         {slot.isUnclassified && (
@@ -420,6 +431,7 @@ function SlotEditor({
   state,
   doctors,
   teams,
+  shifts,
   onClose,
   onSave,
   isSaving,
@@ -427,6 +439,7 @@ function SlotEditor({
   state: SlotEditorState;
   doctors: Doctor[];
   teams: HospitalTeamListItem[];
+  shifts: HospitalShift[];
   onClose: () => void;
   onSave: (form: SlotFormState) => void;
   isSaving: boolean;
@@ -476,7 +489,7 @@ function SlotEditor({
               {isClassify ? 'Classificar plantão' : state.mode === 'edit' ? 'Editar plantão' : 'Novo plantão'}
             </p>
             <h2 className="mt-1 text-xl font-black text-white">
-              {state.slotDate} · {getShiftLabel(state.shiftType)}
+              {state.slotDate} · {getShiftLabel(state.shiftType, shifts)}
             </h2>
           </div>
           <button
@@ -549,8 +562,8 @@ function SlotEditor({
                   }
                   className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm font-bold text-white [color-scheme:dark] outline-none transition focus:border-[#E9C349]/50"
                 >
-                  {DEFAULT_SHIFTS.map((shift) => (
-                    <option key={shift.id} value={shift.id} className="bg-[#0d1c32] text-white">
+                  {shifts.map((shift) => (
+                    <option key={shift.id} value={shift.key} className="bg-[#0d1c32] text-white">
                       {shift.label} ({shift.startTime}–{shift.endTime})
                     </option>
                   ))}
@@ -629,8 +642,16 @@ export default function KanbanBoard({
   isLoading,
   initialDoctors,
   teams,
+  shifts,
+  onConfigureShifts,
 }: KanbanBoardProps) {
   const doctors = useMemo(() => initialDoctors ?? [], [initialDoctors]);
+  // Only active shifts get a row: a retired one must not accept new plantões,
+  // even though existing slots keep referencing its key.
+  const visibleShifts = useMemo(() => {
+    const active = (shifts ?? []).filter((shift) => shift.isActive);
+    return active.length > 0 ? active : FALLBACK_SHIFTS;
+  }, [shifts]);
   const [editor, setEditor] = useState<SlotEditorState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -1003,7 +1024,7 @@ export default function KanbanBoard({
           </AnimatePresence>
 
           <div className="flex flex-wrap gap-2">
-            {DEFAULT_SHIFTS.map((shift) => {
+            {visibleShifts.map((shift) => {
               const color = SHIFT_COLORS[shift.color];
               return (
                 <div
@@ -1018,6 +1039,16 @@ export default function KanbanBoard({
                 </div>
               );
             })}
+            {onConfigureShifts && (
+              <button
+                type="button"
+                onClick={onConfigureShifts}
+                className="flex items-center gap-2 rounded-lg border border-dashed border-white/15 px-3 py-2 text-[10px] font-black uppercase tracking-widest text-white/45 transition hover:border-[#E9C349]/40 hover:text-[#E9C349]"
+              >
+                <Settings2 size={12} />
+                Configurar turnos
+              </button>
+            )}
           </div>
 
           <div className="hidden lg:block">
@@ -1044,7 +1075,7 @@ export default function KanbanBoard({
                 </div>
               ))}
 
-              {DEFAULT_SHIFTS.map((shift) => {
+              {visibleShifts.map((shift) => {
                 const color = SHIFT_COLORS[shift.color];
                 return (
                   <React.Fragment key={shift.id}>
@@ -1059,8 +1090,8 @@ export default function KanbanBoard({
                     </div>
                     {dayDates.map((date) => {
                       const slotDate = getDateStr(date);
-                      const cellSlots = slotsByCell.get(`${slotDate}::${shift.id}`) ?? [];
-                      const cellId = `cell::${slotDate}::${shift.id}`;
+                      const cellSlots = slotsByCell.get(`${slotDate}::${shift.key}`) ?? [];
+                      const cellId = `cell::${slotDate}::${shift.key}`;
                       return (
                         <div key={`${slotDate}-${shift.id}`} className="border-t border-white/5 bg-[#0a1628] p-2">
                           <DropCell
@@ -1073,7 +1104,7 @@ export default function KanbanBoard({
                             onEdit={openEditEditor}
                             onClassify={openClassifyEditor}
                             onRemove={handleRemove}
-                            onCreate={() => openCreateEditor(slotDate, shift.id)}
+                            onCreate={() => openCreateEditor(slotDate, shift.key)}
                           />
                         </div>
                       );
@@ -1103,9 +1134,9 @@ export default function KanbanBoard({
                     <p className="text-sm font-black text-white">{fmtDate(date)}</p>
                   </header>
                   <div className="divide-y divide-white/5">
-                    {DEFAULT_SHIFTS.map((shift) => {
+                    {visibleShifts.map((shift) => {
                       const color = SHIFT_COLORS[shift.color];
-                      const cellSlots = slotsByCell.get(`${slotDate}::${shift.id}`) ?? [];
+                      const cellSlots = slotsByCell.get(`${slotDate}::${shift.key}`) ?? [];
                       return (
                         <div key={shift.id} className="space-y-3 p-3">
                           <div className="flex items-center justify-between gap-3">
@@ -1132,7 +1163,7 @@ export default function KanbanBoard({
                           ))}
                           <button
                             type="button"
-                            onClick={() => openCreateEditor(slotDate, shift.id)}
+                            onClick={() => openCreateEditor(slotDate, shift.key)}
                             className="flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border border-dashed border-white/10 text-[9px] font-black uppercase tracking-widest text-white/30 transition hover:border-[#E9C349]/30 hover:bg-[#E9C349]/10 hover:text-[#E9C349]"
                           >
                             <Plus size={12} />
@@ -1164,6 +1195,7 @@ export default function KanbanBoard({
             state={editor}
             doctors={doctors}
             teams={teams}
+            shifts={visibleShifts}
             onClose={closeEditor}
             onSave={handleSave}
             isSaving={isSaving}

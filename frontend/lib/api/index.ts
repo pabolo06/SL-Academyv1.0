@@ -14,6 +14,8 @@ export {
   ApiError,
 } from './client';
 export { scheduleApi } from './schedule';
+export { shiftsApi, calendarFeedApi } from './shifts';
+export type { CalendarSubscriptionStatus } from './shifts';
 export { doubtApi } from './doubt';
 export { userApi } from './hospital';
 export { uploadApi } from './upload';

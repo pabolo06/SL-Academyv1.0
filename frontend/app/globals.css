@@ -35,6 +35,75 @@
   }
 }
 
+/* Authentication remains a high-contrast surface regardless of the surrounding page theme. */
+.oslo-login {
+  --oslo-login-bg: #041329;
+  --oslo-login-panel: #061a33;
+  --oslo-login-field: #0d2542;
+  --oslo-login-ink: #edf5ff;
+  --oslo-login-muted: #b7c7da;
+  --oslo-login-line: #29445f;
+  --oslo-login-accent: #54ded3;
+  background: var(--oslo-login-bg) !important;
+  color: var(--oslo-login-ink);
+}
+
+.oslo-login .oslo-login-aside {
+  background: linear-gradient(155deg, #18324e, #0d1f33 72%) !important;
+  border-color: rgba(255, 255, 255, 0.12) !important;
+}
+
+.oslo-login .oslo-login-panel {
+  background: var(--oslo-login-panel) !important;
+  box-shadow: inset 1px 0 0 rgba(126, 160, 195, 0.12);
+}
+
+.oslo-login h1 {
+  color: var(--oslo-login-ink) !important;
+}
+
+.oslo-login label {
+  color: var(--oslo-login-muted) !important;
+  opacity: 1 !important;
+}
+
+.oslo-login input {
+  background: var(--oslo-login-field) !important;
+  border: 1px solid var(--oslo-login-line) !important;
+  border-radius: 0.75rem;
+  color: var(--oslo-login-ink) !important;
+}
+
+.oslo-login input::placeholder {
+  color: #91a8c1 !important;
+  opacity: 0.72;
+}
+
+.oslo-login input:focus {
+  border-color: var(--oslo-login-accent) !important;
+  box-shadow: 0 0 0 4px rgba(84, 222, 211, 0.14) !important;
+}
+
+.oslo-login form button[type='submit'] {
+  background: var(--oslo-login-accent) !important;
+  color: #041329 !important;
+  border-radius: 0.75rem;
+}
+
+.oslo-login form button[type='submit']:disabled {
+  background: #64748b !important;
+  color: #ffffff !important;
+  opacity: 1 !important;
+}
+
+.oslo-login form button[type='button'] {
+  color: var(--oslo-login-muted) !important;
+}
+
+.oslo-login form button[type='button']:hover {
+  color: var(--oslo-login-accent) !important;
+}
+
 @layer base {
   html {
     -webkit-font-smoothing: antialiased;

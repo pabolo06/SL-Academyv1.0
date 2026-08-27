@@ -2,15 +2,17 @@
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { CheckCircle2, AlertCircle, Send, RefreshCw } from 'lucide-react';
+import { CheckCircle2, AlertCircle, Send, RefreshCw, Settings2 } from 'lucide-react';
 import { DashboardLayout } from '@/components/DashboardLayout';
 import KanbanBoard from '@/components/KanbanBoard';
-import { Doctor, HospitalTeamListItem, Schedule, ScheduleSlot } from '@/types';
-import { scheduleApi, teamsApi } from '@/lib/api';
+import ShiftSettingsPanel from '@/components/schedule/ShiftSettingsPanel';
+import { Doctor, HospitalShift, HospitalTeamListItem, Schedule, ScheduleSlot } from '@/types';
+import { scheduleApi, shiftsApi, teamsApi } from '@/lib/api';
 import { cacheGet, cacheSet, TTL } from '@/lib/cache';
 
 const DOCTORS_TTL  = TTL.DOCTORS;
 const SCHEDULE_TTL = TTL.SCHEDULE;
+const SHIFTS_KEY   = 'hospital-shifts';
 
 // ── Helpers ──────────────────────────────────────────────────────────────────────
 
@@ -36,6 +38,8 @@ export default function SchedulePage() {
   const [schedule, setSchedule] = useState<Schedule | null>(null);
   const [doctors, setDoctors] = useState<Doctor[]>([]);
   const [teams, setTeams] = useState<HospitalTeamListItem[]>([]);
+  const [shifts, setShifts] = useState<HospitalShift[]>([]);
+  const [isShiftPanelOpen, setIsShiftPanelOpen] = useState(false);
   const [weekStart, setWeekStart] = useState<Date>(() => getMonday(new Date()));
   const [selectedTeamId, setSelectedTeamId] = useState('');
   const [selectedSectorId, setSelectedSectorId] = useState('');
@@ -144,6 +148,24 @@ export default function SchedulePage() {
       .catch(() => {});
   }, []);
 
+  // Shifts define the grid rows, so they are week-independent and loaded once.
+  useEffect(() => {
+    const cachedShifts = cacheGet<HospitalShift[]>(SHIFTS_KEY, SCHEDULE_TTL);
+    if (cachedShifts) setShifts(cachedShifts);
+    shiftsApi.listShifts()
+      .then((items) => {
+        cacheSet(SHIFTS_KEY, items);
+        setShifts(items);
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleShiftsChanged = (nextShifts: HospitalShift[]) => {
+    const sorted = [...nextShifts].sort((a, b) => a.position - b.position);
+    cacheSet(SHIFTS_KEY, sorted);
+    setShifts(sorted);
+  };
+
   useEffect(() => { loadSchedule(); }, [loadSchedule]);
 
   const handlePublish = async () => {
@@ -213,6 +235,14 @@ export default function SchedulePage() {
           </div>
 
           <div className="flex items-center gap-3 flex-wrap">
+            <button
+              onClick={() => setIsShiftPanelOpen(true)}
+              className="flex items-center gap-2 px-5 py-3 bg-white/5 border border-white/10 rounded-xl text-[10px] font-black text-white uppercase tracking-widest hover:bg-white/10 transition-all"
+            >
+              <Settings2 size={13} />
+              Configurar Turnos
+            </button>
+
             <button
               onClick={() => loadSchedule(true)}
               disabled={isLoading}
@@ -352,6 +382,8 @@ export default function SchedulePage() {
               schedule={schedule}
               initialDoctors={doctors}
               teams={visibleTeams}
+              shifts={shifts}
+              onConfigureShifts={() => setIsShiftPanelOpen(true)}
               onSlotAdded={handleSlotAdded}
               onSlotRemoved={handleSlotRemoved}
               onSlotsChanged={handleSlotsChanged}
@@ -382,6 +414,16 @@ export default function SchedulePage() {
             </div>
           </>
         ) : null}
+
+        <AnimatePresence>
+          {isShiftPanelOpen && (
+            <ShiftSettingsPanel
+              shifts={shifts}
+              onClose={() => setIsShiftPanelOpen(false)}
+              onShiftsChanged={handleShiftsChanged}
+            />
+          )}
+        </AnimatePresence>
       </div>
     </DashboardLayout>
   );

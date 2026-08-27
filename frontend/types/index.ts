@@ -61,15 +61,46 @@ export interface LessonDetail extends Lesson {
 }
 
 // Schedule and Shift Types
-export type ShiftType = 'morning' | 'afternoon' | 'night';
+
+/**
+ * A shift key configured by the hospital (`hospital_shifts.key`), e.g. 'morning'
+ * or 'plantao-12h'. No longer a fixed union: each hospital defines its own set in
+ * the schedule settings panel, so the valid values are only known at runtime.
+ */
+export type ShiftType = string;
 export type ScheduleStatus = 'draft' | 'published';
 
-export interface CustomShift {
-  id: ShiftType;
+export type ShiftColor = 'amber' | 'blue' | 'violet' | 'emerald' | 'rose' | 'cyan';
+
+export interface HospitalShift {
+  id: string;
+  key: ShiftType;
+  label: string;
+  startTime: string; // HH:MM
+  endTime: string; // HH:MM — earlier than startTime means it crosses midnight
+  color: ShiftColor;
+  position: number;
+  isActive: boolean;
+}
+
+export interface HospitalShiftApi {
+  id: string;
+  key: string;
+  label: string;
+  start_time: string;
+  end_time: string;
+  color: ShiftColor;
+  position: number;
+  is_active: boolean;
+}
+
+export interface HospitalShiftPayload {
   label: string;
   startTime: string;
   endTime: string;
-  color: 'amber' | 'blue' | 'violet' | 'emerald' | 'rose' | 'cyan';
+  color: ShiftColor;
+  key?: string;
+  position?: number;
 }
 
 export interface Doctor {

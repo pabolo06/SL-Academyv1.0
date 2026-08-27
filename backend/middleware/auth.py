@@ -94,10 +94,7 @@ def _decode_jwt_local_result(token: str, secret: str) -> tuple[Optional[dict], s
         now = time.time()
         if float(payload["iat"]) > now + settings.jwt_clock_skew_seconds:
             raise ValueError("iat is in the future")
-        if (
-            "nbf" in payload
-            and float(payload["nbf"]) > now + settings.jwt_clock_skew_seconds
-        ):
+        if "nbf" in payload and float(payload["nbf"]) > now + settings.jwt_clock_skew_seconds:
             raise ValueError("nbf is in the future")
         logger.debug("jwt_local decode success", extra={"phase": "jwt_local"})
         return payload, ""
@@ -370,6 +367,12 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
         "/redoc",
         "/openapi",
         "/api/youtube",  # YouTube metadata endpoints (public)
+        # Calendar subscription feed. Calendar clients cannot send the session
+        # cookie, so the opaque token in the path is the credential (see
+        # api/routes/calendar.py). Matching here is startswith, so this prefix
+        # must contain nothing but the feed itself — issuing and revoking the
+        # token live under /api/schedule/calendar-token and stay authenticated.
+        "/api/calendar/",
     ]
 
     def __init__(self, app) -> None:
@@ -405,9 +408,7 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
             if not latest_refresh_token:
                 return None, False
 
-            refresh_url = (
-                f"{settings.supabase_url}/auth/v1/token?grant_type=refresh_token"
-            )
+            refresh_url = f"{settings.supabase_url}/auth/v1/token?grant_type=refresh_token"
             try:
                 async with httpx.AsyncClient(timeout=8.0) as client:
                     refresh_response = await client.post(
@@ -423,9 +424,7 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
                         "Supabase session refresh dependency unavailable.",
                         extra={"status_code": refresh_response.status_code},
                     )
-                    raise SessionDependencyUnavailable(
-                        "Session token refresh unavailable"
-                    )
+                    raise SessionDependencyUnavailable("Session token refresh unavailable")
                 if refresh_response.status_code >= 400:
                     logger.warning(
                         "Supabase session refresh rejected.",
@@ -438,31 +437,21 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
                     "Supabase session refresh failed.",
                     extra={"error_type": type(exc).__name__},
                 )
-                raise SessionDependencyUnavailable(
-                    "Session token refresh unavailable"
-                ) from exc
+                raise SessionDependencyUnavailable("Session token refresh unavailable") from exc
             except ValueError as exc:
                 logger.warning(
                     "Supabase session refresh returned an invalid response.",
                     extra={"error_type": type(exc).__name__},
                 )
-                raise SessionDependencyUnavailable(
-                    "Session token refresh unavailable"
-                ) from exc
+                raise SessionDependencyUnavailable("Session token refresh unavailable") from exc
 
             if not isinstance(auth_data, dict):
-                raise SessionDependencyUnavailable(
-                    "Session token refresh returned invalid data"
-                )
+                raise SessionDependencyUnavailable("Session token refresh returned invalid data")
 
             new_access_token = str(auth_data.get("access_token") or "")
-            new_refresh_token = str(
-                auth_data.get("refresh_token") or latest_refresh_token
-            )
+            new_refresh_token = str(auth_data.get("refresh_token") or latest_refresh_token)
             if not new_access_token:
-                raise SessionDependencyUnavailable(
-                    "Session token refresh returned no access token"
-                )
+                raise SessionDependencyUnavailable("Session token refresh returned no access token")
 
             session_manager.update_auth_tokens(
                 session,
@@ -479,9 +468,7 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
             headers["access-control-allow-origin"] = origin
             headers["access-control-allow-credentials"] = "true"
         if status_code == status.HTTP_503_SERVICE_UNAVAILABLE:
-            headers["Retry-After"] = str(
-                settings.rate_limit_unavailable_retry_after_seconds
-            )
+            headers["Retry-After"] = str(settings.rate_limit_unavailable_retry_after_seconds)
         request_id = getattr(request.state, "request_id", None) or str(uuid4())
         code = normalize_error_code(status_code, detail)
         messages = {
@@ -525,14 +512,10 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
             try:
                 session = await loop.run_in_executor(
                     None,
-                    lambda: session_manager.get_session(
-                        request, allow_unsupported_role=True
-                    ),
+                    lambda: session_manager.get_session(request, allow_unsupported_role=True),
                 )
             except SessionDependencyUnavailable:
-                logger.warning(
-                    "Session dependency unavailable during cookie validation."
-                )
+                logger.warning("Session dependency unavailable during cookie validation.")
                 return self._cors_error(
                     request,
                     status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -548,9 +531,7 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
                         session_tokens_updated,
                     ) = await self._ensure_session_access_token(session)
                 except SessionDependencyUnavailable:
-                    logger.warning(
-                        "Session dependency unavailable during token validation."
-                    )
+                    logger.warning("Session dependency unavailable during token validation.")
                     return self._cors_error(
                         request,
                         status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -560,12 +541,9 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
                     if request.url.path == "/api/auth/logout" and request.cookies.get(
                         session_manager.SESSION_COOKIE_NAME
                     ):
-                        logout_session = session_manager.get_cookie_session_metadata(
-                            request
-                        )
-                        if (
-                            logout_session is not None
-                            and session_manager.is_session_revoked(logout_session)
+                        logout_session = session_manager.get_cookie_session_metadata(request)
+                        if logout_session is not None and session_manager.is_session_revoked(
+                            logout_session
                         ):
                             session = logout_session
                             request.state.logout_idempotent = True
@@ -686,9 +664,7 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
             try:
                 header_b64 = token.split(".")[0]
                 header_b64 += "=" * (-len(header_b64) % 4)
-                jwt_alg = json.loads(base64.urlsafe_b64decode(header_b64)).get(
-                    "alg", "HS256"
-                )
+                jwt_alg = json.loads(base64.urlsafe_b64decode(header_b64)).get("alg", "HS256")
             except (IndexError, TypeError, ValueError, json.JSONDecodeError):
                 request.state.auth_error_code = "AUTH_JWT_INVALID"
                 return None
@@ -704,9 +680,7 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
                 if jwt_alg != "HS256":
                     request.state.auth_error_code = "AUTH_JWT_ALGORITHM_INVALID"
                     return None
-                payload, jwt_error_code = _decode_jwt_local_result(
-                    token, JWT_SECRET_RESOLVED
-                )
+                payload, jwt_error_code = _decode_jwt_local_result(token, JWT_SECRET_RESOLVED)
                 if payload is None:
                     request.state.auth_error_code = jwt_error_code or "AUTH_JWT_INVALID"
                     return None
@@ -764,12 +738,8 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
             session_id = str(raw_session_id or raw_jti)
             jti = str(raw_jti or raw_session_id)
             try:
-                issued_at = datetime.utcfromtimestamp(
-                    float(jwt_payload["iat"])
-                ).isoformat()
-                expires_at = datetime.utcfromtimestamp(
-                    float(jwt_payload["exp"])
-                ).isoformat()
+                issued_at = datetime.utcfromtimestamp(float(jwt_payload["iat"])).isoformat()
+                expires_at = datetime.utcfromtimestamp(float(jwt_payload["exp"])).isoformat()
             except (KeyError, TypeError, ValueError, OverflowError, OSError):
                 metrics.increment("jwt_claim_rejected")
                 request.state.auth_error_code = "AUTH_JWT_CLAIMS_INVALID"
@@ -787,9 +757,7 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
 
             # Profile data is the tenant and authorization source of truth;
             # never authorize a Bearer token using arbitrary JWT metadata.
-            if str(profile.get("user_id") or "") != str(user_id) or not profile.get(
-                "hospital_id"
-            ):
+            if str(profile.get("user_id") or "") != str(user_id) or not profile.get("hospital_id"):
                 request.state.auth_error_code = "AUTH_PROFILE_INVALID"
                 return None
 
@@ -821,9 +789,7 @@ class SessionValidationMiddleware(BaseHTTPMiddleware):
         except SessionDependencyUnavailable:
             raise
         except Exception as e:
-            logger.warning(
-                "Bearer token validation error.", extra={"error_type": type(e).__name__}
-            )
+            logger.warning("Bearer token validation error.", extra={"error_type": type(e).__name__})
             return None
 
     def _is_public_route(self, path: str) -> bool:
@@ -851,18 +817,14 @@ def require_role(*allowed_roles: str):
     def role_checker(request: Request):
         # Prefer session injected by middleware (supports both cookie and Bearer)
         try:
-            session = getattr(
-                request.state, "session", None
-            ) or session_manager.get_session(request)
+            session = getattr(request.state, "session", None) or session_manager.get_session(
+                request
+            )
         except SessionDependencyUnavailable as exc:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="AUTH_SESSION_REVOCATION_UNAVAILABLE",
-                headers={
-                    "Retry-After": str(
-                        settings.rate_limit_unavailable_retry_after_seconds
-                    )
-                },
+                headers={"Retry-After": str(settings.rate_limit_unavailable_retry_after_seconds)},
             ) from exc
 
         if not session:
@@ -900,9 +862,7 @@ def require_role(*allowed_roles: str):
                     status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                     detail="AUTH_PROFILE_LOOKUP_UNAVAILABLE",
                     headers={
-                        "Retry-After": str(
-                            settings.rate_limit_unavailable_retry_after_seconds
-                        )
+                        "Retry-After": str(settings.rate_limit_unavailable_retry_after_seconds)
                     },
                 ) from exc
 

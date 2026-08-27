@@ -99,9 +99,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["X-XSS-Protection"] = "1; mode=block"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-        response.headers[
-            "Permissions-Policy"
-        ] = "camera=(), microphone=(), geolocation=()"
+        response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
         if settings.environment != "production" and request.url.path in {
             "/docs",
             "/redoc",
@@ -204,6 +202,7 @@ from api.routes import (
     admin,
     ai,
     auth,
+    calendar,
     cdss,
     doubts,
     health,
@@ -230,9 +229,7 @@ app.include_router(auth.router, prefix="/api/auth", tags=["Authentication"])
 app.include_router(tracks.router, prefix="/api/tracks", tags=["Tracks"])
 app.include_router(lessons.router, prefix="/api/lessons", tags=["Lessons"])
 app.include_router(questions.router, prefix="/api", tags=["Questions"])
-app.include_router(
-    test_attempts.router, prefix="/api/test-attempts", tags=["Test Attempts"]
-)
+app.include_router(test_attempts.router, prefix="/api/test-attempts", tags=["Test Attempts"])
 app.include_router(doubts.router, prefix="/api/doubts", tags=["Doubts"])
 app.include_router(teams.router, prefix="/api/teams", tags=["Teams"])
 app.include_router(indicators.router, prefix="/api/indicators", tags=["Indicators"])
@@ -257,13 +254,12 @@ app.include_router(
 )
 app.include_router(youtube.router, prefix="/api", tags=["YouTube"])
 app.include_router(schedule.router, tags=["Schedule"])
+app.include_router(calendar.router)  # prefix="/api/calendar" already set in router
 app.include_router(monitoring.router)  # prefix="/api/monitoring" already set in router
 app.include_router(cdss.router)  # prefix="/api/cdss" already set in router
 app.include_router(rostering.router)  # prefix="/api/rostering" already set in router
 app.include_router(watcher.router)  # prefix="/api/watcher" already set in router
-app.include_router(
-    occupational.router
-)  # prefix="/api/occupational" already set in router
+app.include_router(occupational.router)  # prefix="/api/occupational" already set in router
 app.include_router(
     health.router, prefix="/api"
 )  # /api/healthz/worker — aligns with frontend proxy /api/*

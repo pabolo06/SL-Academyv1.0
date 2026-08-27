@@ -13,15 +13,11 @@ import {
   getUncoveredShiftsCount,
   buildRosteringAiContext,
 } from '@/lib/schedule-utils';
-import type { Schedule, ScheduleSlot } from '@/types';
+import type { Schedule, ScheduleSlot, ShiftType } from '@/types';
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
 
-function makeSlot(
-  slotDate: string,
-  shift: 'morning' | 'afternoon' | 'night',
-  id = 'slot-1'
-): ScheduleSlot {
+function makeSlot(slotDate: string, shift: ShiftType, id = 'slot-1'): ScheduleSlot {
   return {
     id,
     scheduleId: 'schedule-1',

@@ -1,5 +1,10 @@
 import { Schedule, ScheduleSlot, ShiftType } from '@/types';
 
+/**
+ * Fallback shift keys, used only until the hospital's configured shifts load.
+ * Coverage is computed against the keys passed in by the caller — see
+ * getScheduleCoverageCells.
+ */
 export const SCHEDULE_SHIFTS: readonly ShiftType[] = ['morning', 'afternoon', 'night'];
 
 export interface ScheduleCoverageCell {
@@ -15,8 +20,16 @@ export interface RosteringAiContext {
   pending_swaps_count: number;
 }
 
-export function isShiftType(value: string): value is ShiftType {
-  return SCHEDULE_SHIFTS.includes(value as ShiftType);
+/**
+ * Whether a value is one of the shift keys in use. Shifts are hospital
+ * configuration now, so pass the configured keys; the default only covers the
+ * three seeded ones.
+ */
+export function isShiftType(
+  value: string,
+  shiftKeys: readonly ShiftType[] = SCHEDULE_SHIFTS
+): value is ShiftType {
+  return shiftKeys.includes(value);
 }
 
 export function getWeekDays(weekStart: string): string[] {
@@ -30,15 +43,22 @@ export function getWeekDays(weekStart: string): string[] {
   });
 }
 
-export function getScheduleCoverageCells(weekStart: string): ScheduleCoverageCell[] {
+export function getScheduleCoverageCells(
+  weekStart: string,
+  shiftKeys: readonly ShiftType[] = SCHEDULE_SHIFTS
+): ScheduleCoverageCell[] {
   return getWeekDays(weekStart).flatMap((date) =>
-    SCHEDULE_SHIFTS.map((shift) => ({ date, shift }))
+    shiftKeys.map((shift) => ({ date, shift }))
   );
 }
 
-export function getUncoveredShiftsCount(weekStart: string, slots: ScheduleSlot[]): number {
+export function getUncoveredShiftsCount(
+  weekStart: string,
+  slots: ScheduleSlot[],
+  shiftKeys: readonly ShiftType[] = SCHEDULE_SHIFTS
+): number {
   const validCells = new Set(
-    getScheduleCoverageCells(weekStart).map((cell) => `${cell.date}:${cell.shift}`)
+    getScheduleCoverageCells(weekStart, shiftKeys).map((cell) => `${cell.date}:${cell.shift}`)
   );
   const coveredCells = new Set<string>();
 
@@ -54,7 +74,8 @@ export function getUncoveredShiftsCount(weekStart: string, slots: ScheduleSlot[]
 
 export function buildRosteringAiContext(
   schedule: Schedule,
-  pendingSwapsCount: number
+  pendingSwapsCount: number,
+  shiftKeys: readonly ShiftType[] = SCHEDULE_SHIFTS
 ): RosteringAiContext {
   const slots = schedule.slots;
 
@@ -62,7 +83,7 @@ export function buildRosteringAiContext(
     week_start: schedule.weekStart,
     schedule_status: schedule.status,
     total_slots: slots.length,
-    uncovered_shifts_count: getUncoveredShiftsCount(schedule.weekStart, slots),
+    uncovered_shifts_count: getUncoveredShiftsCount(schedule.weekStart, slots, shiftKeys),
     pending_swaps_count: pendingSwapsCount,
   };
 }

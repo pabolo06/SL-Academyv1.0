@@ -122,6 +122,9 @@ class _NextShiftChain:
     def limit(self, *args, **kwargs):
         return self
 
+    def order(self, *args, **kwargs):
+        return self
+
     def execute(self):
         response = MagicMock()
         response.data = self.data
@@ -153,6 +156,31 @@ def _next_shift_db(slots: list[dict]) -> MagicMock:
                 "id": "40000000-0000-0000-0000-000000000001",
                 "name": "Terapia intensiva",
             }
+        ],
+        # Shift hours are hospital configuration now, so the windows these tests
+        # assert against are declared here instead of being implied by a constant.
+        "hospital_shifts": [
+            {
+                "id": "60000000-0000-0000-0000-000000000001",
+                "key": "morning",
+                "start_time": "07:00:00",
+                "end_time": "13:00:00",
+                "position": 0,
+            },
+            {
+                "id": "60000000-0000-0000-0000-000000000002",
+                "key": "afternoon",
+                "start_time": "13:00:00",
+                "end_time": "19:00:00",
+                "position": 1,
+            },
+            {
+                "id": "60000000-0000-0000-0000-000000000003",
+                "key": "night",
+                "start_time": "19:00:00",
+                "end_time": "07:00:00",
+                "position": 2,
+            },
         ],
     }
     db.table.side_effect = lambda name: _NextShiftChain(tables.get(name, []))
