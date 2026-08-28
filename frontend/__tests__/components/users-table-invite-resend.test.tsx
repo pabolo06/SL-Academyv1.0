@@ -123,18 +123,20 @@ describe('UsersTable invite resend workflow', () => {
     expect(screen.getByText('Este link vale por 7 dias.')).toBeInTheDocument();
   });
 
-  it('keeps a completed operation consultable and never reuses its key for a new resend', async () => {
-    mockedUserApi.resendInvite.mockResolvedValue({
+  it('issues a fresh invite link with a new idempotency key after a completed resend', async () => {
+    mockedUserApi.resendInvite
+      .mockResolvedValueOnce({
       userId: 'user-1',
       email: baseUser.email ?? '',
       status: 'resent',
       inviteLink: 'https://frontend.example/auth/accept-invite?token=completed&type=recovery',
-    });
-    mockedUserApi.getResendInviteStatus.mockResolvedValue({
-      userId: 'user-1',
-      status: 'completed',
-      inviteLink: 'https://frontend.example/auth/accept-invite?token=completed&type=recovery',
-    });
+      })
+      .mockResolvedValueOnce({
+        userId: 'user-1',
+        email: baseUser.email ?? '',
+        status: 'resent',
+        inviteLink: 'https://frontend.example/auth/accept-invite?token=fresh&type=recovery',
+      });
     renderTable();
 
     fireEvent.click(await screen.findByRole('button', { name: 'Criar convite para Pessoa Pendente' }));
@@ -142,17 +144,10 @@ describe('UsersTable invite resend workflow', () => {
     const firstModal = screen.getByRole('dialog');
     fireEvent.click(within(firstModal).getAllByRole('button', { name: 'Fechar' })[1]);
 
-    const statusAction = await screen.findByRole('button', { name: 'Consultar resultado para Pessoa Pendente' });
-    fireEvent.click(statusAction);
-    fireEvent.click(screen.getByRole('button', { name: 'Consultar status' }));
-    await waitFor(() => expect(mockedUserApi.getResendInviteStatus).toHaveBeenCalledTimes(1));
-    expect(mockedUserApi.resendInvite).toHaveBeenCalledTimes(1);
-    expect(await screen.findByDisplayValue('https://frontend.example/auth/accept-invite?token=completed&type=recovery')).toBeInTheDocument();
-
-    const secondModal = screen.getByRole('dialog');
-    fireEvent.click(within(secondModal).getAllByRole('button', { name: 'Fechar' })[1]);
-    fireEvent.click(await screen.findByRole('button', { name: 'Consultar resultado para Pessoa Pendente' }));
-    expect(mockedUserApi.resendInvite).toHaveBeenCalledTimes(1);
+    fireEvent.click(await screen.findByRole('button', { name: 'Criar convite para Pessoa Pendente' }));
+    expect(await screen.findByDisplayValue('https://frontend.example/auth/accept-invite?token=fresh&type=recovery')).toBeInTheDocument();
+    expect(mockedUserApi.resendInvite).toHaveBeenCalledTimes(2);
+    expect(mockedUserApi.resendInvite.mock.calls[0][1]).not.toBe(mockedUserApi.resendInvite.mock.calls[1][1]);
   });
 
   it('keeps quota errors visible and disables only the affected row during Retry-After', async () => {

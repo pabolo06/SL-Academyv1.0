@@ -853,16 +853,18 @@ export function UsersTable({
     const existingOperation = resendOperations.current.get(user.id);
     const currentRow = resendRows[user.id];
     if (existingOperation?.loading || currentRow?.blocked) return;
-    if (currentRow?.status === 'processing' || currentRow?.status === 'ambiguous' || currentRow?.status === 'completed') {
+    if (currentRow?.status === 'processing' || currentRow?.status === 'ambiguous') {
       openResendStatus(user, currentRow);
       return;
     }
 
-    const operationKey = currentRow?.operationKey ?? makeIdempotencyKey('resend-invite');
+    const operationKey = currentRow?.status === 'completed'
+      ? makeIdempotencyKey('resend-invite')
+      : currentRow?.operationKey ?? makeIdempotencyKey('resend-invite');
     resendOperations.current.set(user.id, { key: operationKey, loading: true });
     setResendRows(current => ({
       ...current,
-      [user.id]: { ...current[user.id], operationKey, loading: true, error: undefined },
+      [user.id]: { ...current[user.id], operationKey, loading: true, status: undefined, error: undefined },
     }));
 
     try {
@@ -1184,8 +1186,7 @@ export function UsersTable({
                           const rowState = resendRows[u.id];
                           const cooldownActive = Boolean(rowState?.retryUntil && rowState.retryUntil > Date.now());
                           const statusCheckOnly = rowState?.status === 'processing'
-                            || rowState?.status === 'ambiguous'
-                            || rowState?.status === 'completed';
+                            || rowState?.status === 'ambiguous';
                           const disabled = Boolean(rowState?.loading || rowState?.blocked || cooldownActive);
                           return (
                             <div className="flex flex-col items-end gap-1">
