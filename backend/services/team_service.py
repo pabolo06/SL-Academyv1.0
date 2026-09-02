@@ -266,6 +266,40 @@ class TeamService:
         updated = self._mutation_row(response, "Failed to update team")
         return self._enrich_teams(hospital_id=hospital_id, teams=[updated])[0]
 
+    def delete_team(self, team_id: UUID, hospital_id: str, actor_id: str) -> dict:
+        team = self.get_team_or_404(team_id=team_id, hospital_id=hospital_id)
+        active_assignments = (
+            self.db.table("doctor_team_assignments")
+            .select("id")
+            .eq("hospital_id", hospital_id)
+            .eq("team_id", str(team_id))
+            .is_("ended_at", "null")
+            .limit(1)
+            .execute()
+        )
+        if active_assignments.data:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Remova os vínculos de médicos desta equipe antes de excluí-la.",
+            )
+
+        response = (
+            self.db.table("hospital_teams")
+            .update(
+                {
+                    "is_active": False,
+                    "deleted_at": datetime.now(timezone.utc).isoformat(),
+                    "updated_by": actor_id,
+                }
+            )
+            .eq("id", str(team_id))
+            .eq("hospital_id", hospital_id)
+            .is_("deleted_at", "null")
+            .execute()
+        )
+        deleted = self._mutation_row(response, "Failed to delete team")
+        return {**team, **deleted}
+
     def create_assignment(
         self,
         team_id: UUID,

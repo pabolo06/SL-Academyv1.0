@@ -3,12 +3,13 @@
 import { useState, useEffect } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { DashboardLayout } from '@/components/DashboardLayout';
-import { trackApi, lessonApi, questionApi } from '@/lib/api';
-import { Track, Lesson, QuestionAdmin, QuestionType } from '@/types';
+import { trackApi, trackAttachmentApi, lessonApi, questionApi } from '@/lib/api';
+import { Track, TrackAttachment, Lesson, QuestionAdmin, QuestionType } from '@/types';
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
 import {
     Plus, Edit3, Trash2, Play, RefreshCw, Settings, ChevronLeft,
     CheckCircle2, AlertCircle, Clock, X, Film, Link, HelpCircle, Save,
+    FileText, Upload, Download,
 } from 'lucide-react';
 
 function SkeletonLesson() {
@@ -51,6 +52,12 @@ export default function LessonManagementClient() {
     const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null);
     const [successMsg, setSuccessMsg] = useState<string | null>(null);
     const [formError, setFormError] = useState<string | null>(null);
+
+    // PDF attachments (support documents)
+    const [attachments, setAttachments] = useState<TrackAttachment[]>([]);
+    const [uploadingPdf, setUploadingPdf] = useState(false);
+    const [attachmentError, setAttachmentError] = useState<string | null>(null);
+    const [attachmentDeleteConfirm, setAttachmentDeleteConfirm] = useState<string | null>(null);
 
     // Questions (test management) — supports persisted (edit mode) + drafts (create mode)
     type DraftQuestion = {
@@ -97,12 +104,14 @@ export default function LessonManagementClient() {
         setIsLoading(true);
         setError(null);
         try {
-            const [trackData, lessonsData] = await Promise.all([
+            const [trackData, lessonsData, attachmentsData] = await Promise.all([
                 trackApi.getById(trackId),
                 lessonApi.getByTrack(trackId),
+                trackAttachmentApi.getByTrack(trackId).catch(() => []),
             ]);
             setTrack(trackData);
             setLessons(lessonsData.filter(l => !l.deleted_at).sort((a, b) => a.position - b.position));
+            setAttachments(attachmentsData);
             setIsLoading(false);
         } catch (err: any) {
             if (retryCount === 0 && err.message === 'Failed to fetch') {
@@ -340,6 +349,68 @@ export default function LessonManagementClient() {
         return `${m}:${s.toString().padStart(2, '0')}`;
     };
 
+    const formatFileSize = (bytes: number) => {
+        if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+        return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+    };
+
+    const reloadAttachments = async () => {
+        try {
+            setAttachments(await trackAttachmentApi.getByTrack(trackId));
+        } catch {
+            // mantém a lista atual; erro de listagem não deve derrubar a página
+        }
+    };
+
+    const handlePdfSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0];
+        e.target.value = '';
+        if (!file) return;
+        if (file.type !== 'application/pdf') {
+            setAttachmentError('Apenas arquivos PDF são aceitos');
+            return;
+        }
+        setUploadingPdf(true);
+        setAttachmentError(null);
+        try {
+            await trackAttachmentApi.upload(trackId, file);
+            await reloadAttachments();
+            setSuccessMsg('DOCUMENTO ANEXADO À TRILHA');
+            setTimeout(() => setSuccessMsg(null), 3000);
+        } catch (err: any) {
+            setAttachmentError(err.message || 'Erro ao anexar documento');
+        } finally {
+            setUploadingPdf(false);
+        }
+    };
+
+    const handleDeleteAttachment = async (attachmentId: string) => {
+        if (attachmentDeleteConfirm !== attachmentId) {
+            setAttachmentDeleteConfirm(attachmentId);
+            return;
+        }
+        setAttachmentDeleteConfirm(null);
+        setAttachmentError(null);
+        try {
+            await trackAttachmentApi.delete(trackId, attachmentId);
+            await reloadAttachments();
+            setSuccessMsg('DOCUMENTO REMOVIDO DA TRILHA');
+            setTimeout(() => setSuccessMsg(null), 3000);
+        } catch (err: any) {
+            setAttachmentError(err.message || 'Erro ao remover documento');
+        }
+    };
+
+    const handleOpenAttachment = async (attachmentId: string) => {
+        setAttachmentError(null);
+        try {
+            const { url } = await trackAttachmentApi.getDownloadUrl(trackId, attachmentId);
+            window.open(url, '_blank', 'noopener,noreferrer');
+        } catch (err: any) {
+            setAttachmentError(err.message || 'Erro ao abrir documento');
+        }
+    };
+
     const durationMinutes = Math.floor((formData.duration_seconds || 0) / 60);
     const durationSeconds = (formData.duration_seconds || 0) % 60;
 
@@ -489,6 +560,101 @@ export default function LessonManagementClient() {
                     <p className="text-[9px] font-black text-[#D6E3FF]/20 uppercase tracking-[0.3em] text-center pb-4">
                         {lessons.length} {lessons.length === 1 ? 'módulo' : 'módulos'} no registro desta trilha
                     </p>
+                )}
+
+                {/* PDF Attachments */}
+                {!isLoading && (
+                    <div className="space-y-6">
+                        <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
+                            <div>
+                                <div className="flex items-center gap-3 mb-3">
+                                    <div className="w-1.5 h-5 bg-[#E9C349]" />
+                                    <span className="text-[10px] font-black text-white uppercase tracking-[0.4em]">
+                                        Documentos de Apoio
+                                    </span>
+                                </div>
+                                <p className="text-[10px] font-bold text-[#D6E3FF]/40 uppercase tracking-widest">
+                                    PDFs anexados a esta trilha, visíveis para os médicos. Máximo de 20 MB por arquivo.
+                                </p>
+                            </div>
+
+                            <label
+                                className={`flex items-center justify-center gap-3 px-8 py-4 bg-[#00F5FF] text-[#041329] text-[10px] font-black uppercase tracking-widest transition-all cursor-pointer ${
+                                    uploadingPdf ? 'opacity-50 pointer-events-none' : 'hover:bg-[#3FF5FF]'
+                                }`}
+                            >
+                                {uploadingPdf ? <RefreshCw size={14} className="animate-spin" /> : <Upload size={14} strokeWidth={3} />}
+                                {uploadingPdf ? 'Enviando…' : 'Anexar PDF'}
+                                <input
+                                    type="file"
+                                    accept="application/pdf"
+                                    className="hidden"
+                                    onChange={handlePdfSelected}
+                                    disabled={uploadingPdf}
+                                />
+                            </label>
+                        </div>
+
+                        {attachmentError && (
+                            <div className="bg-[#C41E3A]/10 border-l-2 border-[#C41E3A] p-4 flex items-center gap-4">
+                                <AlertCircle size={16} className="text-[#C41E3A]" />
+                                <span className="text-[10px] font-black text-white uppercase tracking-widest">{attachmentError}</span>
+                            </div>
+                        )}
+
+                        {attachments.length === 0 ? (
+                            <div className="bg-[#0D1C32] border border-white/5 p-12 text-center">
+                                <FileText size={24} className="text-[#E9C349]/20 mx-auto mb-4" />
+                                <p className="text-[10px] font-bold text-[#D6E3FF]/20 uppercase tracking-widest">
+                                    Nenhum documento anexado a esta trilha.
+                                </p>
+                            </div>
+                        ) : (
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-1">
+                                {attachments.map((attachment) => (
+                                    <div key={attachment.id} className="bg-[#0D1C32] border border-white/5 p-6 flex items-center gap-5">
+                                        <div className="w-10 h-10 bg-[#041329] border border-white/10 flex items-center justify-center flex-shrink-0">
+                                            <FileText size={16} className="text-[#E9C349]" />
+                                        </div>
+                                        <div className="flex-1 min-w-0">
+                                            <p className="text-[11px] font-black text-white uppercase tracking-widest truncate">
+                                                {attachment.file_name}
+                                            </p>
+                                            <p className="text-[9px] font-bold text-[#D6E3FF]/30 uppercase tracking-widest mt-1">
+                                                PDF · {formatFileSize(attachment.file_size_bytes)}
+                                            </p>
+                                        </div>
+                                        <div className="flex items-center gap-1 flex-shrink-0">
+                                            <button
+                                                type="button"
+                                                onClick={() => handleOpenAttachment(attachment.id)}
+                                                aria-label="Abrir documento"
+                                                className="p-3 text-[#00F5FF] hover:bg-white/5 transition-all"
+                                            >
+                                                <Download size={14} />
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => handleDeleteAttachment(attachment.id)}
+                                                aria-label={
+                                                    attachmentDeleteConfirm === attachment.id
+                                                        ? 'Confirmar remoção do documento'
+                                                        : 'Remover documento'
+                                                }
+                                                className={`p-3 transition-all ${
+                                                    attachmentDeleteConfirm === attachment.id
+                                                        ? 'bg-[#C41E3A] text-white hover:bg-[#E62E4D]'
+                                                        : 'text-[#C41E3A]/60 hover:text-[#C41E3A] hover:bg-white/5'
+                                                }`}
+                                            >
+                                                <Trash2 size={14} />
+                                            </button>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </div>
                 )}
             </div>
 

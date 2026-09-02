@@ -133,7 +133,9 @@ async def list_interventions(
     doctor_id: Optional[UUID] = Query(default=None),
     track_id: Optional[UUID] = Query(default=None),
     doubt_id: Optional[UUID] = Query(default=None),
-    intervention_status: Optional[InterventionStatus] = Query(default=None, alias="status"),
+    intervention_status: Optional[InterventionStatus] = Query(
+        default=None, alias="status"
+    ),
     is_overdue: Optional[bool] = Query(default=None),
     current_user: dict = Depends(require_role("manager")),
 ):
@@ -166,7 +168,9 @@ async def create_intervention(
 ):
     """Create a managerial educational intervention idempotently."""
     if not idempotency_key:
-        raise HTTPException(status_code=400, detail="Idempotency-Key header is required")
+        raise HTTPException(
+            status_code=400, detail="Idempotency-Key header is required"
+        )
 
     service = EducationalInterventionService()
 
@@ -270,7 +274,8 @@ async def update_intervention(
         return idempotency_service.check_and_execute(
             idempotency_key=idempotency_key,
             endpoint=(
-                f"manager/interventions/{intervention_id}:update:" f"{current_user['hospital_id']}"
+                f"manager/interventions/{intervention_id}:update:"
+                f"{current_user['hospital_id']}"
             ),
             handler=_update,
         )
@@ -436,7 +441,9 @@ async def update_team(
     """Update team metadata or active state for the manager's hospital."""
     _validate_mutation_source(request)
     service = TeamService()
-    before = service.get_team_or_404(team_id=team_id, hospital_id=current_user["hospital_id"])
+    before = service.get_team_or_404(
+        team_id=team_id, hospital_id=current_user["hospital_id"]
+    )
     updated = service.update_team(
         team_id=team_id,
         hospital_id=current_user["hospital_id"],
@@ -466,6 +473,37 @@ async def update_team(
     )
 
     return updated
+
+
+@router.delete("/teams/{team_id}", response_model=HospitalTeamSummaryResponse)
+async def delete_team(
+    team_id: UUID,
+    request: Request,
+    current_user: dict = Depends(require_role("manager")),
+):
+    """Soft-delete a team without active doctor assignments."""
+    _validate_mutation_source(request)
+    deleted = TeamService().delete_team(
+        team_id=team_id,
+        hospital_id=current_user["hospital_id"],
+        actor_id=current_user["user_id"],
+    )
+    audit_logger.log(
+        event_type="hospital_team.deleted",
+        actor_id=current_user["user_id"],
+        hospital_id=current_user["hospital_id"],
+        resource_type="hospital_team",
+        resource_id=str(team_id),
+        old_value={
+            "name": deleted["name"],
+            "sector_id": deleted.get("sector_id"),
+            "description": deleted.get("description"),
+            "is_active": True,
+        },
+        new_value={"is_active": False},
+        ip_address=request.client.host if request.client else None,
+    )
+    return deleted
 
 
 @router.get("/shifts", response_model=HospitalShiftsListResponse)
@@ -524,7 +562,9 @@ async def update_shift(
     """Update a shift's label, hours, colour, order or active state."""
     _validate_mutation_source(request)
     service = ShiftService()
-    before = service.get_shift_or_404(shift_id=shift_id, hospital_id=current_user["hospital_id"])
+    before = service.get_shift_or_404(
+        shift_id=shift_id, hospital_id=current_user["hospital_id"]
+    )
     updated = service.update_shift(
         shift_id=shift_id,
         hospital_id=current_user["hospital_id"],
@@ -580,7 +620,10 @@ async def reorder_shifts(
         resource_type="hospital_shift",
         resource_id=current_user["hospital_id"],
         new_value={
-            "order": [{"id": str(item.id), "position": item.position} for item in payload.shifts]
+            "order": [
+                {"id": str(item.id), "position": item.position}
+                for item in payload.shifts
+            ]
         },
         ip_address=request.client.host if request.client else None,
     )
@@ -617,7 +660,9 @@ async def deactivate_shift(
     return deleted
 
 
-@router.post("/teams/{team_id}/assignments", response_model=DoctorTeamAssignmentResponse)
+@router.post(
+    "/teams/{team_id}/assignments", response_model=DoctorTeamAssignmentResponse
+)
 async def create_team_assignment(
     team_id: UUID,
     payload: DoctorTeamAssignmentCreate,
@@ -791,7 +836,9 @@ async def remove_team_assignment(
         raise HTTPException(status_code=500, detail="Failed to remove team assignment")
 
 
-@router.post("/teams/{team_id}/doctors/{doctor_id}", response_model=DoctorTeamAssignmentResponse)
+@router.post(
+    "/teams/{team_id}/doctors/{doctor_id}", response_model=DoctorTeamAssignmentResponse
+)
 async def assign_doctor_to_team(
     team_id: UUID,
     doctor_id: UUID,
@@ -844,7 +891,9 @@ async def assign_doctor_to_team(
         raise HTTPException(status_code=500, detail="Failed to assign doctor to team")
 
 
-@router.delete("/teams/{team_id}/doctors/{doctor_id}", response_model=DoctorTeamAssignmentResponse)
+@router.delete(
+    "/teams/{team_id}/doctors/{doctor_id}", response_model=DoctorTeamAssignmentResponse
+)
 async def remove_doctor_from_team(
     team_id: UUID,
     doctor_id: UUID,

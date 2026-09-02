@@ -13,6 +13,7 @@ describe('TeamsPanel', () => {
         error=""
         onCreateTeam={onCreateTeam}
         onUpdateTeam={jest.fn()}
+        onDeleteTeam={jest.fn()}
         onChanged={jest.fn()}
       />
     );
@@ -41,6 +42,7 @@ describe('TeamsPanel', () => {
         error=""
         onCreateTeam={onCreateTeam}
         onUpdateTeam={jest.fn()}
+        onDeleteTeam={jest.fn()}
         onChanged={jest.fn()}
       />
     );
@@ -61,6 +63,45 @@ describe('TeamsPanel', () => {
         name: 'Equipe Emergencia',
         newSectorName: 'Emergencia',
       });
+    });
+  });
+
+  it('exclui a equipe somente após o clique de confirmação', async () => {
+    const onDeleteTeam = jest.fn().mockResolvedValue({});
+    const onChanged = jest.fn();
+
+    render(
+      <TeamsPanel
+        teams={[
+          {
+            id: 'team-1',
+            sectorId: null,
+            sectorName: null,
+            name: 'Equipe UTI',
+            description: null,
+            isActive: true,
+            activeDoctorsCount: 0,
+            members: [],
+          },
+        ]}
+        sectors={[]}
+        loading={false}
+        error=""
+        onCreateTeam={jest.fn()}
+        onUpdateTeam={jest.fn()}
+        onDeleteTeam={onDeleteTeam}
+        onChanged={onChanged}
+      />
+    );
+
+    fireEvent.click(screen.getByLabelText('Excluir equipe'));
+    expect(onDeleteTeam).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByLabelText('Confirmar exclusão da equipe'));
+
+    await waitFor(() => {
+      expect(onDeleteTeam).toHaveBeenCalledWith('team-1');
+      expect(onChanged).toHaveBeenCalled();
     });
   });
 });

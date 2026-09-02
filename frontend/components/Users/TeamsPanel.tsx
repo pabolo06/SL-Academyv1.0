@@ -1,7 +1,7 @@
 'use client';
 
 import { FormEvent, useState } from 'react';
-import { AlertCircle, Check, Loader2, Pencil, Plus, RotateCcw, X } from 'lucide-react';
+import { AlertCircle, Check, Loader2, Pencil, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import type {
   HospitalSector,
   HospitalTeamCreate,
@@ -17,6 +17,7 @@ interface TeamsPanelProps {
   error: string;
   onCreateTeam: (payload: HospitalTeamCreate) => Promise<HospitalTeamListItem>;
   onUpdateTeam: (teamId: string, payload: HospitalTeamUpdate) => Promise<HospitalTeamListItem>;
+  onDeleteTeam: (teamId: string) => Promise<HospitalTeamListItem>;
   onChanged: () => void;
 }
 
@@ -39,6 +40,7 @@ export function TeamsPanel({
   error,
   onCreateTeam,
   onUpdateTeam,
+  onDeleteTeam,
   onChanged,
 }: TeamsPanelProps) {
   const [newName, setNewName] = useState('');
@@ -48,6 +50,7 @@ export function TeamsPanel({
   const [editingName, setEditingName] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [updatingTeamId, setUpdatingTeamId] = useState<string | null>(null);
+  const [deleteConfirmTeamId, setDeleteConfirmTeamId] = useState<string | null>(null);
   const [formError, setFormError] = useState('');
 
   const handleCreate = async (event: FormEvent<HTMLFormElement>) => {
@@ -105,6 +108,33 @@ export function TeamsPanel({
       onChanged();
     } catch (updateError: unknown) {
       setFormError(teamErrorMessage(updateError));
+    } finally {
+      setUpdatingTeamId(null);
+    }
+  };
+
+  const deleteTeam = async (team: HospitalTeamListItem) => {
+    if (deleteConfirmTeamId !== team.id) {
+      setDeleteConfirmTeamId(team.id);
+      setFormError('');
+      return;
+    }
+
+    setUpdatingTeamId(team.id);
+    setFormError('');
+    try {
+      await onDeleteTeam(team.id);
+      setDeleteConfirmTeamId(null);
+      onChanged();
+    } catch (deleteError: unknown) {
+      if (deleteError instanceof ApiError && deleteError.status === 409) {
+        setFormError('Remova os vínculos de médicos desta equipe antes de excluí-la.');
+      } else if (deleteError instanceof Error && deleteError.message) {
+        setFormError(deleteError.message);
+      } else {
+        setFormError('Não foi possível excluir a equipe.');
+      }
+      setDeleteConfirmTeamId(null);
     } finally {
       setUpdatingTeamId(null);
     }
@@ -296,6 +326,23 @@ export function TeamsPanel({
                           className="p-2 rounded-lg text-[#76849f] hover:bg-white dark:hover:bg-[#041329] hover:text-[#00dce5] disabled:opacity-60"
                         >
                           {isUpdating ? <Loader2 size={15} className="animate-spin" /> : <RotateCcw size={15} />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => deleteTeam(team)}
+                          disabled={isUpdating}
+                          aria-label={
+                            deleteConfirmTeamId === team.id
+                              ? 'Confirmar exclusão da equipe'
+                              : 'Excluir equipe'
+                          }
+                          className={`p-2 rounded-lg disabled:opacity-60 ${
+                            deleteConfirmTeamId === team.id
+                              ? 'bg-red-100 text-red-600 dark:bg-red-900/30 dark:text-red-400'
+                              : 'text-[#76849f] hover:bg-white dark:hover:bg-[#041329] hover:text-red-500'
+                          }`}
+                        >
+                          {isUpdating ? <Loader2 size={15} className="animate-spin" /> : <Trash2 size={15} />}
                         </button>
                       </>
                     )}

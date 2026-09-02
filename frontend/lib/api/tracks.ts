@@ -2,6 +2,7 @@ import {
   LessonCompletion,
   LessonCompletionInput,
   Track,
+  TrackAttachment,
   Lesson,
   LessonDetail,
   Question,
@@ -44,6 +45,24 @@ export const trackApi = {
   update: (id: string, data: Partial<Track>) =>
     fetchApi<Track>(`/api/tracks/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
   delete: (id: string) => fetchApi<void>(`/api/tracks/${id}`, { method: 'DELETE' }),
+};
+
+export const trackAttachmentApi = {
+  getByTrack: (trackId: string) =>
+    fetchApi<TrackAttachment[]>(`/api/tracks/${trackId}/attachments`),
+  upload: (trackId: string, file: File) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return fetchApi<TrackAttachment>(`/api/tracks/${trackId}/attachments`, {
+      method: 'POST',
+      body: formData,
+      timeoutMs: 60000,
+    });
+  },
+  delete: (trackId: string, attachmentId: string) =>
+    fetchApi<void>(`/api/tracks/${trackId}/attachments/${attachmentId}`, { method: 'DELETE' }),
+  getDownloadUrl: (trackId: string, attachmentId: string) =>
+    fetchApi<{ url: string }>(`/api/tracks/${trackId}/attachments/${attachmentId}/download`),
 };
 
 export const lessonApi = {

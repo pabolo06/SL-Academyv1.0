@@ -41,6 +41,15 @@ export interface Track {
   deleted_at?: string;
 }
 
+export interface TrackAttachment {
+  id: string;
+  track_id: string;
+  file_name: string;
+  file_size_bytes: number;
+  content_type: string;
+  created_at: string;
+}
+
 export interface Lesson {
   id: string;
   track_id: string;

@@ -46,9 +46,12 @@ class FileValidator:
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     ]
 
+    ALLOWED_PDF_TYPES = ["application/pdf"]
+
     # File size limits (in bytes)
     MAX_IMAGE_SIZE = 5 * 1024 * 1024  # 5MB
     MAX_SPREADSHEET_SIZE = 10 * 1024 * 1024  # 10MB
+    MAX_PDF_SIZE = 20 * 1024 * 1024  # 20MB
 
     @staticmethod
     def validate_file_size(
@@ -194,6 +197,33 @@ class FileValidator:
         # Validate type
         mime_type = FileValidator.validate_file_type(
             file, FileValidator.ALLOWED_SPREADSHEET_TYPES, "spreadsheet"
+        )
+
+        # Generate random filename
+        random_filename = FileValidator.generate_random_filename(file.filename)
+
+        return mime_type, random_filename
+
+    @staticmethod
+    async def validate_pdf(file: UploadFile) -> Tuple[str, str]:
+        """
+        Validate PDF file
+
+        Args:
+            file: Uploaded PDF file
+
+        Returns:
+            Tuple of (mime_type, random_filename)
+
+        Raises:
+            HTTPException: If validation fails
+        """
+        # Validate size
+        FileValidator.validate_file_size(file, FileValidator.MAX_PDF_SIZE, "PDF")
+
+        # Validate type
+        mime_type = FileValidator.validate_file_type(
+            file, FileValidator.ALLOWED_PDF_TYPES, "PDF"
         )
 
         # Generate random filename

@@ -135,3 +135,18 @@ class TrackWithLessons(Track):
     class Config:
         from_attributes = True
         extra = "ignore"
+
+
+class TrackAttachment(BaseModel):
+    """Track PDF attachment response model"""
+
+    id: UUID
+    track_id: UUID
+    file_name: str
+    file_size_bytes: int
+    content_type: str
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+        extra = "ignore"

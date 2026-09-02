@@ -4,21 +4,35 @@ Handles track CRUD operations with hospital isolation and RBAC
 """
 
 import logging
+from pathlib import Path
 from typing import List
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
 from postgrest.types import ReturnMethod
 from supabase import Client
 
 from core.cache import cached, invalidate_cache
 from core.database import get_admin_db, get_db
 from middleware.auth import require_role
-from models.tracks import Track, TrackCreate, TrackUpdate, TrackWithLessons
+from models.tracks import (
+    Track,
+    TrackAttachment,
+    TrackCreate,
+    TrackUpdate,
+    TrackWithLessons,
+)
+from utils.file_validation import file_validator
+from utils.rate_limiter import _get_client_ip, rate_limiter
 from utils.session import get_current_user
 
 logger = logging.getLogger(__name__)
 INTERNAL_ERROR_MESSAGE = "Erro interno ao processar a requisição. Tente novamente."
+
+TRACK_DOCUMENTS_BUCKET = "track-documents"
+ATTACHMENT_SIGNED_URL_TTL_SECONDS = 3600
+ATTACHMENT_UPLOAD_MAX_PER_HOUR = 20
+ATTACHMENT_UPLOAD_WINDOW_SECONDS = 60 * 60
 
 router = APIRouter()
 
@@ -280,6 +294,299 @@ async def delete_track(
         raise
     except Exception as e:
         logger.error(f"Error deleting track {track_id}: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=INTERNAL_ERROR_MESSAGE,
+        )
+
+
+def _get_visible_track_or_404(db: Client, track_id: UUID) -> dict:
+    """Return the track if visible to the caller (RLS applies), else 404."""
+    response = (
+        db.table("tracks")
+        .select("id, hospital_id")
+        .eq("id", str(track_id))
+        .is_("deleted_at", "null")
+        .limit(1)
+        .execute()
+    )
+    if not response.data:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Track not found"
+        )
+    return response.data[0]
+
+
+def _get_attachment_or_404(db: Client, track_id: UUID, attachment_id: UUID) -> dict:
+    """Return the attachment if visible to the caller (RLS applies), else 404."""
+    response = (
+        db.table("track_attachments")
+        .select("*")
+        .eq("id", str(attachment_id))
+        .eq("track_id", str(track_id))
+        .is_("deleted_at", "null")
+        .limit(1)
+        .execute()
+    )
+    if not response.data:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Attachment not found"
+        )
+    return response.data[0]
+
+
+@router.get("/{track_id}/attachments", response_model=List[TrackAttachment])
+async def list_track_attachments(
+    track_id: UUID,
+    current_user: dict = Depends(get_current_user),
+    db: Client = Depends(get_db),
+):
+    """
+    List PDF attachments of a track
+
+    Visible to any authenticated user of the hospital (RLS enforced)
+    """
+    try:
+        _get_visible_track_or_404(db, track_id)
+        response = (
+            db.table("track_attachments")
+            .select("*")
+            .eq("track_id", str(track_id))
+            .is_("deleted_at", "null")
+            .order("created_at", desc=False)
+            .execute()
+        )
+        return [TrackAttachment(**row) for row in response.data or []]
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(
+            f"Error listing attachments for track {track_id}: {e}", exc_info=True
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=INTERNAL_ERROR_MESSAGE,
+        )
+
+
+@router.post(
+    "/{track_id}/attachments",
+    response_model=TrackAttachment,
+    status_code=status.HTTP_201_CREATED,
+)
+async def upload_track_attachment(
+    track_id: UUID,
+    request: Request,
+    file: UploadFile = File(...),
+    current_user: dict = Depends(require_role("manager")),
+    db: Client = Depends(get_db),
+):
+    """
+    Upload a PDF attachment to a track (manager only)
+
+    Validates size/type, stores in private bucket and registers metadata
+    """
+    try:
+        ip = _get_client_ip(request)
+        is_allowed, retry_after = await rate_limiter.check_rate_limit(
+            identifier=f"upload:{ip}:{current_user['user_id']}",
+            max_requests=ATTACHMENT_UPLOAD_MAX_PER_HOUR,
+            window_seconds=ATTACHMENT_UPLOAD_WINDOW_SECONDS,
+        )
+        if not is_allowed:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many upload requests. Please try again later.",
+                headers={"Retry-After": str(retry_after)},
+            )
+
+        _get_visible_track_or_404(db, track_id)
+
+        mime_type, random_filename = await file_validator.validate_pdf(file)
+        file_content = await file.read()
+
+        original_name = Path(file.filename or "documento.pdf").name.strip()[:200]
+        storage_path = f"{current_user['hospital_id']}/{track_id}/{random_filename}"
+
+        # Use service client for storage — user JWT client hits RLS on storage.objects
+        from core.database import Database
+
+        svc = Database.get_client()
+
+        try:
+            svc.storage.from_(TRACK_DOCUMENTS_BUCKET).upload(
+                path=storage_path,
+                file=file_content,
+                file_options={"content-type": mime_type},
+            )
+        except Exception as e:
+            logger.error(f"Supabase storage upload failed: {str(e)}")
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to upload attachment",
+            )
+
+        try:
+            response = (
+                db.table("track_attachments")
+                .insert(
+                    {
+                        "hospital_id": current_user["hospital_id"],
+                        "track_id": str(track_id),
+                        "file_name": original_name or random_filename,
+                        "storage_path": storage_path,
+                        "file_size_bytes": len(file_content),
+                        "content_type": mime_type,
+                        "uploaded_by": current_user["user_id"],
+                    }
+                )
+                .execute()
+            )
+        except Exception as e:
+            # Best-effort cleanup so the bucket does not keep orphan files
+            try:
+                svc.storage.from_(TRACK_DOCUMENTS_BUCKET).remove([storage_path])
+            except Exception:
+                logger.warning(f"Orphan attachment left in storage: {storage_path}")
+            logger.error(f"Failed to register track attachment: {e}", exc_info=True)
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to register attachment",
+            )
+
+        if not response.data:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to register attachment",
+            )
+
+        from utils.audit_logger import audit_logger
+
+        await audit_logger.log_file_upload(
+            db=db,
+            user_id=current_user["user_id"],
+            hospital_id=current_user["hospital_id"],
+            filename=random_filename,
+            file_type=mime_type,
+            file_size=len(file_content),
+        )
+
+        logger.info(
+            f"Track attachment uploaded to track {track_id} by {current_user['email']}"
+        )
+
+        return TrackAttachment(**response.data[0])
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(
+            f"Error uploading attachment to track {track_id}: {e}", exc_info=True
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=INTERNAL_ERROR_MESSAGE,
+        )
+
+
+@router.delete(
+    "/{track_id}/attachments/{attachment_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def delete_track_attachment(
+    track_id: UUID,
+    attachment_id: UUID,
+    current_user: dict = Depends(require_role("manager")),
+    db: Client = Depends(get_db),
+    admin_db: Client = Depends(get_admin_db),
+):
+    """
+    Soft delete a track attachment (manager only)
+
+    Removes the storage object and marks the row as deleted
+    """
+    try:
+        from datetime import datetime
+
+        attachment = _get_attachment_or_404(db, track_id, attachment_id)
+
+        (
+            admin_db.table("track_attachments")
+            .update(
+                {"deleted_at": datetime.utcnow().isoformat()},
+                returning=ReturnMethod.minimal,
+            )
+            .eq("id", str(attachment_id))
+            .eq("hospital_id", current_user["hospital_id"])
+            .is_("deleted_at", "null")
+            .execute()
+        )
+
+        from core.database import Database
+
+        try:
+            Database.get_client().storage.from_(TRACK_DOCUMENTS_BUCKET).remove(
+                [attachment["storage_path"]]
+            )
+        except Exception:
+            logger.warning(
+                f"Failed to remove attachment object from storage: "
+                f"{attachment['storage_path']}"
+            )
+
+        logger.info(
+            f"Track attachment {attachment_id} deleted by {current_user['email']}"
+        )
+
+        return None
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error deleting attachment {attachment_id}: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=INTERNAL_ERROR_MESSAGE,
+        )
+
+
+@router.get("/{track_id}/attachments/{attachment_id}/download")
+async def download_track_attachment(
+    track_id: UUID,
+    attachment_id: UUID,
+    current_user: dict = Depends(get_current_user),
+    db: Client = Depends(get_db),
+):
+    """
+    Get a short-lived signed URL for a track attachment
+
+    Visible to any authenticated user of the hospital (RLS enforced)
+    """
+    try:
+        attachment = _get_attachment_or_404(db, track_id, attachment_id)
+
+        from core.database import Database
+
+        response = (
+            Database.get_client()
+            .storage.from_(TRACK_DOCUMENTS_BUCKET)
+            .create_signed_url(
+                path=attachment["storage_path"],
+                expires_in=ATTACHMENT_SIGNED_URL_TTL_SECONDS,
+            )
+        )
+        signed_url = response.get("signedURL") or response.get("signedUrl")
+        if not signed_url:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to generate signed URL",
+            )
+        return {"url": signed_url}
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error signing attachment {attachment_id}: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=INTERNAL_ERROR_MESSAGE,

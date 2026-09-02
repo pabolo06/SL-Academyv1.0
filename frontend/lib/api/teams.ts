@@ -314,6 +314,13 @@ async function updateTeam(teamId: string, payload: HospitalTeamUpdate) {
   return mapTeam(response);
 }
 
+async function deleteTeam(teamId: string) {
+  const response = await fetchApi<RawHospitalTeam>(`/api/manager/teams/${teamId}`, {
+    method: 'DELETE',
+  });
+  return mapTeam(response);
+}
+
 async function assignDoctor(
   teamId: string,
   payload: DoctorTeamAssignmentCreate,
@@ -383,12 +390,14 @@ export const teamsApi = {
   getMyTeamSummary,
   createTeam,
   updateTeam,
+  deleteTeam,
   assignDoctor,
   updateAssignment,
   removeAssignment,
   list: listTeams,
   create: createTeam,
   update: updateTeam,
+  delete: deleteTeam,
   assignPrimaryDoctor,
   removePrimaryDoctor,
   removeDoctor: removePrimaryDoctor,

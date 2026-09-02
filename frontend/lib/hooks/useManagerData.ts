@@ -170,6 +170,17 @@ export function useTeams(filters: TeamListFilters = {}) {
     return updated;
   }
 
+  async function deleteTeam(teamId: string): Promise<HospitalTeamListItem> {
+    const deleted = await teamsApi.deleteTeam(teamId);
+    await invalidateManagerSWR([
+      'manager-teams',
+      'manager-cockpit',
+      'manager-team-dossier',
+      'manager-track-indicators',
+    ]);
+    return deleted;
+  }
+
   async function assignDoctor(
     teamId: string,
     doctorId: string,
@@ -215,6 +226,7 @@ export function useTeams(filters: TeamListFilters = {}) {
     refresh: mutate,
     createTeam,
     updateTeam,
+    deleteTeam,
     assignDoctor,
     removeDoctor,
   };

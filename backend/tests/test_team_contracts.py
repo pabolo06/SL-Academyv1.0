@@ -405,6 +405,60 @@ class TestHospitalTeamSchemas:
         assert getattr(exc_info.value, "status_code", None) == 409
         linked_teams_query.update.assert_not_called()
 
+    def test_delete_team_without_active_members_soft_deletes_it(self) -> None:
+        assignments_query = MagicMock()
+        assignments_query.select.return_value = assignments_query
+        assignments_query.eq.return_value = assignments_query
+        assignments_query.is_.return_value = assignments_query
+        assignments_query.limit.return_value = assignments_query
+        assignments_query.execute.return_value = MagicMock(data=[])
+
+        update_query = MagicMock()
+        update_query.update.return_value = update_query
+        update_query.eq.return_value = update_query
+        update_query.is_.return_value = update_query
+        update_query.execute.return_value = MagicMock(
+            data=[{"id": TEAM_ID, "is_active": False}]
+        )
+
+        db = MagicMock()
+        db.table.side_effect = [assignments_query, update_query]
+        service = TeamService(db=db)
+        service.get_team_or_404 = MagicMock(
+            return_value={
+                "id": TEAM_ID,
+                "name": "Equipe A",
+                "description": None,
+                "is_active": True,
+            }
+        )
+
+        deleted = service.delete_team(UUID(TEAM_ID), HOSPITAL_ID, MANAGER_ID)
+
+        assert deleted["is_active"] is False
+        update_query.update.assert_called_once()
+
+    def test_delete_team_with_active_members_is_rejected(self) -> None:
+        assignments_query = MagicMock()
+        assignments_query.select.return_value = assignments_query
+        assignments_query.eq.return_value = assignments_query
+        assignments_query.is_.return_value = assignments_query
+        assignments_query.limit.return_value = assignments_query
+        assignments_query.execute.return_value = MagicMock(
+            data=[{"id": "30000000-0000-0000-0000-000000000001"}]
+        )
+
+        db = MagicMock()
+        db.table.return_value = assignments_query
+        service = TeamService(db=db)
+        service.get_team_or_404 = MagicMock(return_value={"id": TEAM_ID})
+
+        with pytest.raises(Exception) as exc_info:
+            service.delete_team(UUID(TEAM_ID), HOSPITAL_ID, MANAGER_ID)
+
+        assert getattr(exc_info.value, "status_code", None) == 409
+        assignments_query.update.assert_not_called()
+
 
 SECTOR_ID = "20000000-0000-0000-0000-000000000001"
 OTHER_SECTOR_ID = "20000000-0000-0000-0000-000000000099"
@@ -743,9 +797,7 @@ class TestAdminUsersPrimaryTeam:
             patch(
                 "api.routes.admin._load_auth_users_by_id",
                 new=AsyncMock(
-                    return_value={
-                        INACTIVE_DOCTOR_ID: {"email": "inactive@test.com"}
-                    }
+                    return_value={INACTIVE_DOCTOR_ID: {"email": "inactive@test.com"}}
                 ),
             ),
         ):

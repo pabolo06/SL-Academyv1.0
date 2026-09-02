@@ -12,7 +12,7 @@ import { useSectors, useTeams } from '@/lib/hooks/useManagerData';
 export default function UserManagementPage() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [selectedTeamId, setSelectedTeamId] = useState<string>('all');
-  const { teams, isLoading, isError, refresh, createTeam, updateTeam } = useTeams({
+  const { teams, isLoading, isError, refresh, createTeam, updateTeam, deleteTeam } = useTeams({
     includeInactive: true,
   });
   const { sectors } = useSectors();
@@ -60,6 +60,7 @@ export default function UserManagementPage() {
           error={isError ? 'Não foi possível carregar as equipes.' : ''}
           onCreateTeam={createTeam}
           onUpdateTeam={updateTeam}
+          onDeleteTeam={deleteTeam}
           onChanged={handleTeamsChanged}
         />
 

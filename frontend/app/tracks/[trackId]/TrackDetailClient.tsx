@@ -4,11 +4,11 @@ import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { DashboardLayout } from '@/components/DashboardLayout';
-import { trackApi, lessonApi, testAttemptApi } from '@/lib/api';
-import { Track, Lesson } from '@/types';
+import { trackApi, trackAttachmentApi, lessonApi, testAttemptApi } from '@/lib/api';
+import { Track, TrackAttachment, Lesson } from '@/types';
 import { motion } from 'framer-motion';
 
-import { ArrowLeft, Clock, Play, ChevronRight, BookOpen, Lock, CheckCircle2, AlertCircle } from 'lucide-react';
+import { ArrowLeft, Clock, Play, ChevronRight, BookOpen, Lock, CheckCircle2, AlertCircle, FileText, Download } from 'lucide-react';
 
 function SkeletonLesson() {
     return (
@@ -30,6 +30,7 @@ export default function TrackDetailClient() {
 
     const [track, setTrack] = useState<Track | null>(null);
     const [lessons, setLessons] = useState<Lesson[]>([]);
+    const [attachments, setAttachments] = useState<TrackAttachment[]>([]);
     const [completedIds, setCompletedIds] = useState<Set<string>>(new Set());
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string>('');
@@ -55,14 +56,16 @@ export default function TrackDetailClient() {
         try {
             setLoading(true);
             setError('');
-            const [trackData, lessonsData, completionData] = await Promise.all([
+            const [trackData, lessonsData, completionData, attachmentsData] = await Promise.all([
                 trackApi.getById(trackId),
                 lessonApi.getByTrack(trackId),
                 testAttemptApi.getCompletedInTrack(trackId).catch(() => ({ completed_lesson_ids: [] })),
+                trackAttachmentApi.getByTrack(trackId).catch(() => []),
             ]);
             setTrack(trackData);
             setLessons(lessonsData.filter(l => !l.deleted_at).sort((a, b) => a.position - b.position));
             setCompletedIds(new Set(completionData.completed_lesson_ids));
+            setAttachments(attachmentsData);
         } catch (err: any) {
             setError(err.message || 'Erro de contingência no registro da trilha');
         } finally {
@@ -76,6 +79,20 @@ export default function TrackDetailClient() {
         const h = Math.floor(m / 60);
         const rem = m % 60;
         return rem > 0 ? `${h}H ${rem}MIN` : `${h}H`;
+    };
+
+    const formatFileSize = (bytes: number): string => {
+        if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+        return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+    };
+
+    const openAttachment = async (attachmentId: string) => {
+        try {
+            const { url } = await trackAttachmentApi.getDownloadUrl(trackId, attachmentId);
+            window.open(url, '_blank', 'noopener,noreferrer');
+        } catch (err: any) {
+            setError(err.message || 'Erro ao abrir o documento');
+        }
     };
 
     return (
@@ -251,6 +268,42 @@ export default function TrackDetailClient() {
                                 </div>
                             )}
                         </div>
+
+                        {/* Support Documents */}
+                        {attachments.length > 0 && (
+                            <div className="space-y-6 pt-4">
+                                <div className="flex items-center justify-between border-b border-[#f2f4f6] dark:border-white/5 pb-6">
+                                    <h2 className="text-sm font-black text-[#041329] dark:text-white uppercase tracking-[0.2em] ml-2">Documentos de Apoio</h2>
+                                    <span className="bg-[#00dce5]/10 text-[#00dce5] px-3 py-1.5 rounded-md text-[10px] font-black uppercase tracking-widest">Somente Leitura</span>
+                                </div>
+
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                    {attachments.map((attachment) => (
+                                        <button
+                                            key={attachment.id}
+                                            type="button"
+                                            onClick={() => openAttachment(attachment.id)}
+                                            className="group bg-white dark:bg-[#0d1c32] rounded-[2rem] p-6 flex items-center gap-5 border border-transparent dark:border-white/5 shadow-[0_10px_20px_-10px_rgba(4,19,41,0.02)] hover:border-slate-200 dark:hover:border-[#00dce5]/30 transition-all duration-300 text-left"
+                                        >
+                                            <div className="flex-shrink-0 w-14 h-14 rounded-2xl bg-[#f7f9fb] dark:bg-[#041329] flex items-center justify-center shadow-sm">
+                                                <FileText size={24} className="text-[#00dce5]" strokeWidth={2} />
+                                            </div>
+                                            <div className="flex-1 min-w-0">
+                                                <h3 className="text-base font-black text-[#041329] dark:text-white tracking-tight truncate group-hover:text-[#00dce5] transition-colors">
+                                                    {attachment.file_name}
+                                                </h3>
+                                                <p className="text-xs font-bold text-[#76849f] dark:text-slate-400 uppercase tracking-widest mt-1">
+                                                    PDF · {formatFileSize(attachment.file_size_bytes)}
+                                                </p>
+                                            </div>
+                                            <div className="flex-shrink-0 flex items-center justify-center w-11 h-11 rounded-2xl bg-[#f7f9fb] dark:bg-[#041329] text-[#76849f] dark:text-slate-500 group-hover:bg-[#00dce5] group-hover:text-white transition-colors shadow-sm">
+                                                <Download size={18} strokeWidth={2.5} />
+                                            </div>
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
                     </motion.div>
                 ) : null}
             </div>
