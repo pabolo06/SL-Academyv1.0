@@ -209,3 +209,5 @@ backend/.coverage
 backend/.hypothesis/
 backend/*.log
 backend/test_results*.log
+
+.vercel
