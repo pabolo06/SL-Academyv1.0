@@ -405,24 +405,8 @@ class TestHospitalTeamSchemas:
         assert getattr(exc_info.value, "status_code", None) == 409
         linked_teams_query.update.assert_not_called()
 
-    def test_delete_team_without_active_members_soft_deletes_it(self) -> None:
-        assignments_query = MagicMock()
-        assignments_query.select.return_value = assignments_query
-        assignments_query.eq.return_value = assignments_query
-        assignments_query.is_.return_value = assignments_query
-        assignments_query.limit.return_value = assignments_query
-        assignments_query.execute.return_value = MagicMock(data=[])
-
-        update_query = MagicMock()
-        update_query.update.return_value = update_query
-        update_query.eq.return_value = update_query
-        update_query.is_.return_value = update_query
-        update_query.execute.return_value = MagicMock(
-            data=[{"id": TEAM_ID, "is_active": False}]
-        )
-
-        db = MagicMock()
-        db.table.side_effect = [assignments_query, update_query]
+    def _delete_team_service(self, assignments: list[dict], profiles: list[dict]):
+        db = _DeleteTeamDb(assignments=assignments, profiles=profiles)
         service = TeamService(db=db)
         service.get_team_or_404 = MagicMock(
             return_value={
@@ -432,32 +416,141 @@ class TestHospitalTeamSchemas:
                 "is_active": True,
             }
         )
+        return service, db
+
+    def test_delete_team_without_active_members_soft_deletes_it(self) -> None:
+        service, db = self._delete_team_service(assignments=[], profiles=[])
 
         deleted = service.delete_team(UUID(TEAM_ID), HOSPITAL_ID, MANAGER_ID)
 
         assert deleted["is_active"] is False
-        update_query.update.assert_called_once()
+        assert "hospital_teams" in db.updated_tables()
 
     def test_delete_team_with_active_members_is_rejected(self) -> None:
-        assignments_query = MagicMock()
-        assignments_query.select.return_value = assignments_query
-        assignments_query.eq.return_value = assignments_query
-        assignments_query.is_.return_value = assignments_query
-        assignments_query.limit.return_value = assignments_query
-        assignments_query.execute.return_value = MagicMock(
-            data=[{"id": "30000000-0000-0000-0000-000000000001"}]
+        service, db = self._delete_team_service(
+            assignments=[
+                {
+                    "team_id": TEAM_ID,
+                    "doctor_id": DOCTOR_ID,
+                    "hospital_id": HOSPITAL_ID,
+                    "ended_at": None,
+                }
+            ],
+            profiles=[
+                {
+                    "id": DOCTOR_ID,
+                    "hospital_id": HOSPITAL_ID,
+                    "role": "doctor",
+                    "deleted_at": None,
+                }
+            ],
         )
-
-        db = MagicMock()
-        db.table.return_value = assignments_query
-        service = TeamService(db=db)
-        service.get_team_or_404 = MagicMock(return_value={"id": TEAM_ID})
 
         with pytest.raises(Exception) as exc_info:
             service.delete_team(UUID(TEAM_ID), HOSPITAL_ID, MANAGER_ID)
 
         assert getattr(exc_info.value, "status_code", None) == 409
-        assignments_query.update.assert_not_called()
+        assert db.updated_tables() == []
+
+    def test_delete_team_ignores_assignments_of_deleted_doctors(self) -> None:
+        """
+        Regressão: vínculo com ended_at nulo apontando para médico já excluído
+        não conta como ativo (a listagem mostra "0 médicos ativos"), então não
+        pode devolver 409 — e o vínculo remanescente deve ser encerrado.
+        """
+        service, db = self._delete_team_service(
+            assignments=[
+                {
+                    "team_id": TEAM_ID,
+                    "doctor_id": DOCTOR_ID,
+                    "hospital_id": HOSPITAL_ID,
+                    "ended_at": None,
+                }
+            ],
+            profiles=[
+                {
+                    "id": DOCTOR_ID,
+                    "hospital_id": HOSPITAL_ID,
+                    "role": "doctor",
+                    "deleted_at": "2026-08-26T19:17:03+00:00",
+                }
+            ],
+        )
+
+        deleted = service.delete_team(UUID(TEAM_ID), HOSPITAL_ID, MANAGER_ID)
+
+        assert deleted["is_active"] is False
+        assert db.updated_tables() == ["doctor_team_assignments", "hospital_teams"]
+        stale = dict(db.updates)["doctor_team_assignments"]
+        assert stale["ended_at"] is not None
+
+
+class _DeleteTeamQuery:
+    """Query stub that applies the recorded filters instead of ignoring them."""
+
+    def __init__(self, db: "_DeleteTeamDb", table_name: str):
+        self.db = db
+        self.table_name = table_name
+        self.filters: list[tuple[str, Any]] = []
+        self.update_payload: Optional[dict] = None
+
+    def select(self, *_args, **_kwargs):
+        return self
+
+    def update(self, payload: dict, **_kwargs):
+        self.update_payload = payload
+        return self
+
+    def eq(self, field: str, value: Any):
+        self.filters.append((field, value))
+        return self
+
+    def is_(self, field: str, value: Any):
+        self.filters.append((field, None if value == "null" else value))
+        return self
+
+    def in_(self, field: str, values: list):
+        self.filters.append((field, list(values)))
+        return self
+
+    def limit(self, _count: int):
+        return self
+
+    def _matches(self, row: dict) -> bool:
+        for field, expected in self.filters:
+            actual = row.get(field)
+            if isinstance(expected, list):
+                if actual not in expected:
+                    return False
+            elif actual != expected:
+                return False
+        return True
+
+    def execute(self):
+        if self.update_payload is not None:
+            self.db.updates.append((self.table_name, self.update_payload))
+            return _Result([{"id": TEAM_ID, "is_active": False}])
+
+        source = {
+            "doctor_team_assignments": self.db.assignments,
+            "profiles": self.db.profiles,
+        }.get(self.table_name, [])
+        return _Result([row for row in source if self._matches(row)])
+
+
+class _DeleteTeamDb:
+    """Minimal fake DB for delete_team, recording which tables were updated."""
+
+    def __init__(self, assignments: list[dict], profiles: list[dict]):
+        self.assignments = assignments
+        self.profiles = profiles
+        self.updates: list[tuple[str, dict]] = []
+
+    def table(self, table_name: str):
+        return _DeleteTeamQuery(self, table_name)
+
+    def updated_tables(self) -> list[str]:
+        return [name for name, _payload in self.updates]
 
 
 SECTOR_ID = "20000000-0000-0000-0000-000000000001"

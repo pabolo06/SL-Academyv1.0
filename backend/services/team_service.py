@@ -268,20 +268,25 @@ class TeamService:
 
     def delete_team(self, team_id: UUID, hospital_id: str, actor_id: str) -> dict:
         team = self.get_team_or_404(team_id=team_id, hospital_id=hospital_id)
-        active_assignments = (
-            self.db.table("doctor_team_assignments")
-            .select("id")
-            .eq("hospital_id", hospital_id)
-            .eq("team_id", str(team_id))
-            .is_("ended_at", "null")
-            .limit(1)
-            .execute()
-        )
-        if active_assignments.data:
+        # Usa a mesma contagem exibida na listagem: vínculos que apontam para
+        # médicos já excluídos não contam como ativos e não podem bloquear a
+        # exclusão, senão a equipe mostra "0 médicos ativos" e mesmo assim dá 409.
+        active_doctors = self._count_active_doctors_by_team(
+            hospital_id=hospital_id, team_ids=[str(team_id)]
+        ).get(str(team_id), 0)
+        if active_doctors:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Remova os vínculos de médicos desta equipe antes de excluí-la.",
             )
+
+        # Encerra vínculos remanescentes (de médicos excluídos) para a equipe não
+        # deixar para trás linhas que ainda se dizem ativas.
+        self.db.table("doctor_team_assignments").update(
+            {"ended_at": datetime.now(timezone.utc).isoformat()}
+        ).eq("hospital_id", hospital_id).eq("team_id", str(team_id)).is_(
+            "ended_at", "null"
+        ).execute()
 
         response = (
             self.db.table("hospital_teams")
