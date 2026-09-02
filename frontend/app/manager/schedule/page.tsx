@@ -1,8 +1,9 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import Link from 'next/link';
 import { motion, AnimatePresence } from 'framer-motion';
-import { CheckCircle2, AlertCircle, Send, RefreshCw, Settings2 } from 'lucide-react';
+import { CheckCircle2, AlertCircle, Send, RefreshCw, Settings2, Download } from 'lucide-react';
 import { DashboardLayout } from '@/components/DashboardLayout';
 import KanbanBoard from '@/components/KanbanBoard';
 import ShiftSettingsPanel from '@/components/schedule/ShiftSettingsPanel';
@@ -235,6 +236,14 @@ export default function SchedulePage() {
           </div>
 
           <div className="flex items-center gap-3 flex-wrap">
+            <Link
+              href="/manager/schedule/export"
+              className="flex items-center gap-2 px-5 py-3 bg-white/5 border border-white/10 rounded-xl text-[10px] font-black text-white uppercase tracking-widest hover:bg-white/10 transition-all"
+            >
+              <Download size={13} aria-hidden="true" />
+              Exportar para faturamento
+            </Link>
+
             <button
               onClick={() => setIsShiftPanelOpen(true)}
               className="flex items-center gap-2 px-5 py-3 bg-white/5 border border-white/10 rounded-xl text-[10px] font-black text-white uppercase tracking-widest hover:bg-white/10 transition-all"

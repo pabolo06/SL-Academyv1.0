@@ -1,6 +1,8 @@
 import {
   Doctor,
   DoctorApi,
+  BillingExportParams,
+  BillingExportResult,
   Schedule,
   ScheduleApi,
   ScheduleSlot,
@@ -12,7 +14,7 @@ import {
   ScheduleSlotUpdate,
   NextShiftResponse,
 } from '@/types';
-import { ApiError, fetchApi } from './client';
+import { ApiError, createApiErrorFromResponse, fetchApi } from './client';
 import { adaptNextShift } from './adapters';
 import { buildQueryString } from './query';
 
@@ -98,6 +100,75 @@ function getWeekStartFromFilters(filters: ScheduleFilters | string): string {
   throw new Error('weekStart or startDate is required to load schedule');
 }
 
+function getBillingExportFilename(contentDisposition: string | null, fallback: string): string {
+  if (!contentDisposition) return fallback;
+
+  const extendedFilename = contentDisposition.match(/filename\*\s*=\s*(?:UTF-8'')?([^;]+)/i);
+  if (extendedFilename?.[1]) {
+    const encodedFilename = extendedFilename[1].trim().replace(/^"|"$/g, '');
+    try {
+      return decodeURIComponent(encodedFilename);
+    } catch {
+      return encodedFilename;
+    }
+  }
+
+  const filename = contentDisposition.match(/filename\s*=\s*(?:"([^"]*)"|([^;\s]+))/i);
+  return filename?.[1] ?? filename?.[2] ?? fallback;
+}
+
+function isAbortError(error: unknown): boolean {
+  return (typeof DOMException !== 'undefined' && error instanceof DOMException)
+    ? error.name === 'AbortError'
+    : error instanceof Error && error.name === 'AbortError';
+}
+
+async function exportBilling(params: BillingExportParams): Promise<BillingExportResult> {
+  const query = new URLSearchParams({
+    year: String(params.year),
+    month: String(params.month),
+  });
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 15000);
+  const fallbackFilename = `escala-faturamento-${params.year}-${String(params.month).padStart(2, '0')}.xlsx`;
+
+  try {
+    const response = await fetch(`/api/schedule/export/billing?${query.toString()}`, {
+      method: 'GET',
+      credentials: 'include',
+      signal: controller.signal,
+    });
+
+    if (response.status === 204) {
+      return { kind: 'no_data' };
+    }
+    if (!response.ok) {
+      throw await createApiErrorFromResponse(response);
+    }
+    if (response.status !== 200) {
+      throw new ApiError(
+        response.status,
+        `Unexpected HTTP status ${response.status}; expected 200`,
+      );
+    }
+
+    return {
+      kind: 'file',
+      blob: await response.blob(),
+      filename: getBillingExportFilename(
+        response.headers.get('Content-Disposition'),
+        fallbackFilename,
+      ),
+    };
+  } catch (error: unknown) {
+    if (error instanceof ApiError) throw error;
+    if (isAbortError(error)) throw new ApiError(408, 'Request timeout');
+    throw new ApiError(503, 'Service unavailable');
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
 export const scheduleApi = {
   getDoctors: async () => {
     const doctors = await fetchApi<DoctorApi[]>('/api/schedule/doctors');
@@ -165,4 +236,5 @@ export const scheduleApi = {
     );
     return adaptNextShift(response);
   },
+  exportBilling,
 };

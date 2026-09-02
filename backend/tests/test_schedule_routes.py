@@ -4,9 +4,13 @@ Route contract tests for /api/schedule slots.
 
 import os
 import sys
-from datetime import datetime
-from unittest.mock import MagicMock, patch
+from datetime import date, datetime
+from io import BytesIO
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock, patch
 from zoneinfo import ZoneInfo
+
+from openpyxl import load_workbook
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -14,7 +18,7 @@ for _key, _value in {
     "SUPABASE_URL": "https://test-project-abc123.supabase.co",
     "SUPABASE_ANON_KEY": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.test",
     "SUPABASE_SERVICE_KEY": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.svc",
-    "SESSION_SECRET_KEY": "test-session-secret-key-at-least-32-chars-ok!",
+    "SESSION_SECRET_KEY": "test-session-secret-key-at-least-48-characters-long-ok!",
     "SUPABASE_JWT_SECRET": "",
 }.items():
     os.environ.setdefault(_key, _value)
@@ -27,6 +31,13 @@ with patch("core.database.Database") as _mock_database:
     from main import app  # noqa: E402
 
 from core.database import get_db  # noqa: E402
+from services.schedule_billing_export_service import (  # noqa: E402
+    EXPORT_HEADERS,
+    ExportRowLimitExceededError,
+    ScheduleBillingExportResult,
+)
+from utils.rate_limiter import RateLimiterUnavailable  # noqa: E402
+from utils.rate_limiter import settings as rate_limit_settings  # noqa: E402
 from utils.session import get_current_user  # noqa: E402
 
 
@@ -276,3 +287,485 @@ def test_next_shift_requires_doctor_role() -> None:
     response = _authenticated_get("/api/schedule/my-next-shift", MANAGER)
 
     assert response.status_code == 403
+
+
+class _ExportResponse:
+    def __init__(self, data: list[dict[str, Any]]) -> None:
+        self.data = data
+
+
+class _ExportQuery:
+    def __init__(self, db: "_ExportDatabase", table_name: str) -> None:
+        self.db = db
+        self.table_name = table_name
+        self.filters: list[tuple[str, tuple[Any, ...]]] = []
+        self.page: tuple[int, int] | None = None
+
+    def select(self, *args: Any) -> "_ExportQuery":
+        return self
+
+    def eq(self, *args: Any) -> "_ExportQuery":
+        self.filters.append(("eq", args))
+        return self
+
+    def gte(self, *args: Any) -> "_ExportQuery":
+        self.filters.append(("gte", args))
+        return self
+
+    def lte(self, *args: Any) -> "_ExportQuery":
+        self.filters.append(("lte", args))
+        return self
+
+    def in_(self, *args: Any) -> "_ExportQuery":
+        self.filters.append(("in", args))
+        return self
+
+    def order(self, *args: Any, **kwargs: Any) -> "_ExportQuery":
+        self.filters.append(("order", args))
+        return self
+
+    def range(self, start: int, end: int) -> "_ExportQuery":
+        self.page = (start, end)
+        return self
+
+    def execute(self) -> _ExportResponse:
+        rows = self.db.resolve(self)
+        if self.page is not None:
+            start, end = self.page
+            rows = rows[start : end + 1]
+        return _ExportResponse(rows)
+
+
+class _ExportDatabase:
+    def __init__(self, rows_by_table: dict[str, list[dict[str, Any]]]) -> None:
+        self.rows_by_table = rows_by_table
+        self.queries: list[_ExportQuery] = []
+
+    def table(self, table_name: str) -> _ExportQuery:
+        query = _ExportQuery(self, table_name)
+        self.queries.append(query)
+        return query
+
+    def resolve(self, query: _ExportQuery) -> list[dict[str, Any]]:
+        rows = list(self.rows_by_table.get(query.table_name, []))
+        if query.table_name != "schedule_slots":
+            return rows
+
+        for operator, arguments in query.filters:
+            if operator not in {"eq", "gte", "lte"}:
+                continue
+            field, value = arguments
+            if operator == "eq":
+                if field.startswith("schedules."):
+                    schedule_field = field.removeprefix("schedules.")
+                    rows = [
+                        row
+                        for row in rows
+                        if row.get("schedules", {}).get(schedule_field) == value
+                    ]
+                else:
+                    rows = [row for row in rows if row.get(field) == value]
+            elif operator == "gte":
+                rows = [row for row in rows if str(row.get(field, "")) >= value]
+            elif operator == "lte":
+                rows = [row for row in rows if str(row.get(field, "")) <= value]
+        return rows
+
+
+def _billing_export_request(path: str, user: dict = MANAGER):
+    with patch("middleware.auth.session_manager.get_session", return_value=None), patch(
+        "middleware.auth.SessionValidationMiddleware._get_session_from_bearer",
+        return_value=user,
+    ), patch(
+        "utils.rate_limiter.rate_limiter.check_rate_limit",
+        new=AsyncMock(return_value=(True, 0)),
+    ):
+        return client.get(path)
+
+
+def test_billing_export_returns_real_private_xlsx_with_the_contracted_columns() -> None:
+    db = _ExportDatabase(
+        {
+            "schedule_slots": [
+                {
+                    "id": "slot-2",
+                    "hospital_id": MANAGER["hospital_id"],
+                    "doctor_id": "doctor-2",
+                    "team_id": None,
+                    "slot_date": "2028-02-29",
+                    "shift": "+night",
+                    "schedules": {
+                        "hospital_id": MANAGER["hospital_id"],
+                        "status": "published",
+                    },
+                },
+                {
+                    "id": "slot-1",
+                    "hospital_id": MANAGER["hospital_id"],
+                    "doctor_id": "doctor-1",
+                    "team_id": "team-1",
+                    "slot_date": "2028-02-28",
+                    "shift": "morning",
+                    "schedules": {
+                        "hospital_id": MANAGER["hospital_id"],
+                        "status": "published",
+                    },
+                },
+            ],
+            "profiles": [
+                {"id": "doctor-1", "full_name": "Ana"},
+                {"id": "doctor-2", "full_name": "=SUM(1,1)"},
+            ],
+            "hospital_teams": [{"id": "team-1", "name": "UTI", "sector_id": "sector-1"}],
+            "hospital_sectors": [{"id": "sector-1", "name": "Crítico"}],
+        }
+    )
+    app.dependency_overrides[get_db] = lambda: db
+
+    response = _billing_export_request("/api/schedule/export/billing?year=2028&month=2")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith(
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+    assert response.headers["content-disposition"] == (
+        'attachment; filename="escala-faturamento-2028-02.xlsx"'
+    )
+    assert response.headers["cache-control"] == "no-store, private"
+
+    workbook = load_workbook(BytesIO(response.content), data_only=False)
+    worksheet = workbook.active
+    assert tuple(cell.value for cell in worksheet[1]) == EXPORT_HEADERS
+    assert worksheet.max_column == 6
+    assert worksheet["A2"].value == "Ana"
+    assert worksheet["B2"].value == datetime(2028, 2, 28)
+    assert worksheet["B2"].number_format == "dd/mm/aaaa"
+    assert [worksheet.cell(2, column).value for column in range(3, 7)] == [
+        "morning",
+        "UTI",
+        "Crítico",
+        "Publicada",
+    ]
+    assert worksheet["A3"].value == "=SUM(1,1)"
+    assert worksheet["A3"].data_type == "s"
+    assert worksheet["C3"].value == "+night"
+    assert worksheet["D3"].value == "Não informado"
+    assert worksheet["E3"].value == "Não informado"
+    assert "hospital_id" not in " ".join(str(cell.value) for row in worksheet for cell in row)
+
+    slot_query = next(query for query in db.queries if query.table_name == "schedule_slots")
+    assert ("eq", ("hospital_id", MANAGER["hospital_id"])) in slot_query.filters
+    assert ("eq", ("schedules.status", "published")) in slot_query.filters
+    assert ("gte", ("slot_date", "2028-02-01")) in slot_query.filters
+    assert ("lte", ("slot_date", "2028-02-29")) in slot_query.filters
+
+
+def test_billing_export_filters_scoped_slots_and_pages_after_one_thousand_rows() -> None:
+    eligible_slots = [
+        {
+            "id": f"eligible-{index:04d}",
+            "hospital_id": MANAGER["hospital_id"],
+            "doctor_id": "eligible-doctor",
+            "team_id": None,
+            "slot_date": "2028-02-29",
+            "shift": "night",
+            "schedules": {
+                "hospital_id": MANAGER["hospital_id"],
+                "status": "published",
+            },
+        }
+        for index in range(1_001)
+    ]
+    excluded_slots = [
+        {
+            "id": "other-hospital",
+            "hospital_id": "00000000-0000-0000-0000-000000000099",
+            "doctor_id": "other-hospital-doctor",
+            "team_id": None,
+            "slot_date": "2028-02-29",
+            "shift": "night",
+            "schedules": {
+                "hospital_id": "00000000-0000-0000-0000-000000000099",
+                "status": "published",
+            },
+        },
+        {
+            "id": "draft-schedule",
+            "hospital_id": MANAGER["hospital_id"],
+            "doctor_id": "draft-doctor",
+            "team_id": None,
+            "slot_date": "2028-02-29",
+            "shift": "night",
+            "schedules": {
+                "hospital_id": MANAGER["hospital_id"],
+                "status": "draft",
+            },
+        },
+        {
+            "id": "previous-month-week",
+            "hospital_id": MANAGER["hospital_id"],
+            "doctor_id": "previous-month-doctor",
+            "team_id": None,
+            "slot_date": "2028-01-31",
+            "shift": "night",
+            "schedules": {
+                "hospital_id": MANAGER["hospital_id"],
+                "status": "published",
+            },
+        },
+        {
+            "id": "next-month-week",
+            "hospital_id": MANAGER["hospital_id"],
+            "doctor_id": "next-month-doctor",
+            "team_id": None,
+            "slot_date": "2028-03-01",
+            "shift": "night",
+            "schedules": {
+                "hospital_id": MANAGER["hospital_id"],
+                "status": "published",
+            },
+        },
+    ]
+    db = _ExportDatabase(
+        {
+            "schedule_slots": [*eligible_slots, *excluded_slots],
+            "profiles": [
+                {"id": "eligible-doctor", "full_name": "Eligible professional"},
+                {"id": "other-hospital-doctor", "full_name": "Other hospital professional"},
+                {"id": "draft-doctor", "full_name": "Draft professional"},
+                {"id": "previous-month-doctor", "full_name": "Previous month professional"},
+                {"id": "next-month-doctor", "full_name": "Next month professional"},
+            ],
+        }
+    )
+    app.dependency_overrides[get_db] = lambda: db
+
+    response = _billing_export_request("/api/schedule/export/billing?year=2028&month=2")
+
+    assert response.status_code == 200
+    worksheet = load_workbook(BytesIO(response.content)).active
+    assert worksheet.max_row == 1_002
+    assert worksheet["A2"].value == "Eligible professional"
+    exported_names = {row[0] for row in worksheet.iter_rows(min_row=2, values_only=True)}
+    assert exported_names == {"Eligible professional"}
+
+    slot_queries = [query for query in db.queries if query.table_name == "schedule_slots"]
+    assert [query.page for query in slot_queries] == [(0, 999), (1000, 1999)]
+
+
+def test_billing_export_enforces_the_contracted_fifty_thousand_slot_limit() -> None:
+    slots = [
+        {
+            "id": f"slot-{index:05d}",
+            "hospital_id": MANAGER["hospital_id"],
+            "doctor_id": "eligible-doctor",
+            "team_id": None,
+            "slot_date": "2028-02-29",
+            "shift": "night",
+            "schedules": {
+                "hospital_id": MANAGER["hospital_id"],
+                "status": "published",
+            },
+        }
+        for index in range(50_001)
+    ]
+    db = _ExportDatabase({"schedule_slots": slots})
+    app.dependency_overrides[get_db] = lambda: db
+
+    response = _billing_export_request("/api/schedule/export/billing?year=2028&month=2")
+
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "EXPORT_ROW_LIMIT_EXCEEDED"
+    assert "content-disposition" not in response.headers
+    assert "cache-control" not in response.headers
+    slot_queries = [query for query in db.queries if query.table_name == "schedule_slots"]
+    assert len(slot_queries) == 51
+    assert slot_queries[0].page == (0, 999)
+    assert slot_queries[-1].page == (50_000, 50_000)
+
+
+def test_billing_export_requires_an_authenticated_manager_without_file_headers() -> None:
+    response = client.get("/api/schedule/export/billing?year=2026&month=7")
+
+    assert response.status_code == 401
+    assert "content-disposition" not in response.headers
+    assert "cache-control" not in response.headers
+
+
+def test_billing_export_rejects_doctor_without_file_headers() -> None:
+    response = _billing_export_request("/api/schedule/export/billing?year=2026&month=7", DOCTOR)
+
+    assert response.status_code == 403
+    assert response.json()["detail"]["code"] == "AUTH_FORBIDDEN"
+    assert "content-disposition" not in response.headers
+    assert "cache-control" not in response.headers
+
+
+def test_billing_export_validates_the_fixed_query_contract_before_database_access() -> None:
+    db = MagicMock()
+    app.dependency_overrides[get_db] = lambda: db
+
+    limiter = AsyncMock(return_value=(True, 0))
+    with patch("middleware.auth.session_manager.get_session", return_value=None), patch(
+        "middleware.auth.SessionValidationMiddleware._get_session_from_bearer",
+        return_value=MANAGER,
+    ), patch("utils.rate_limiter.rate_limiter.check_rate_limit", new=limiter):
+        for path in (
+            "/api/schedule/export/billing?month=7",
+            "/api/schedule/export/billing?year=2026&month=0",
+            "/api/schedule/export/billing?year=2026.5&month=7",
+            "/api/schedule/export/billing?year=2026&month=7&hospital_id=other-hospital",
+            "/api/schedule/export/billing?year=2026&year=2027&month=7",
+        ):
+            response = client.get(path)
+            assert response.status_code == 422
+            assert response.json()["detail"]["code"] == "REQUEST_VALIDATION_ERROR"
+
+    db.table.assert_not_called()
+    limiter.assert_not_awaited()
+
+
+def test_billing_export_uses_february_bounds_for_common_and_leap_years() -> None:
+    db = MagicMock()
+    app.dependency_overrides[get_db] = lambda: db
+
+    with patch("api.routes.schedule.ScheduleBillingExportService") as service_class, patch(
+        "middleware.auth.session_manager.get_session", return_value=None
+    ), patch(
+        "middleware.auth.SessionValidationMiddleware._get_session_from_bearer",
+        return_value=MANAGER,
+    ), patch(
+        "utils.rate_limiter.rate_limiter.check_rate_limit",
+        new=AsyncMock(return_value=(True, 0)),
+    ):
+        service_class.return_value.export.return_value = ScheduleBillingExportResult(
+            content=None,
+            row_count=0,
+        )
+        leap_response = client.get("/api/schedule/export/billing?year=2028&month=2")
+        common_response = client.get("/api/schedule/export/billing?year=2027&month=2")
+
+    assert leap_response.status_code == 204
+    assert common_response.status_code == 204
+    assert service_class.return_value.export.call_args_list[0].kwargs == {
+        "period_start": date(2028, 2, 1),
+        "period_end": date(2028, 2, 29),
+    }
+    assert service_class.return_value.export.call_args_list[1].kwargs == {
+        "period_start": date(2027, 2, 1),
+        "period_end": date(2027, 2, 28),
+    }
+
+
+def test_billing_export_returns_204_without_file_headers_when_no_slot_is_eligible() -> None:
+    db = MagicMock()
+    app.dependency_overrides[get_db] = lambda: db
+
+    with patch("api.routes.schedule.ScheduleBillingExportService") as service_class:
+        service_class.return_value.export.return_value = ScheduleBillingExportResult(
+            content=None,
+            row_count=0,
+        )
+        response = _billing_export_request("/api/schedule/export/billing?year=2026&month=7")
+
+    assert response.status_code == 204
+    assert response.content == b""
+    assert "content-type" not in response.headers
+    assert "content-disposition" not in response.headers
+    assert "cache-control" not in response.headers
+
+
+def test_billing_export_maps_the_row_limit_domain_error_without_file_headers() -> None:
+    db = MagicMock()
+    app.dependency_overrides[get_db] = lambda: db
+
+    with patch("api.routes.schedule.ScheduleBillingExportService") as service_class:
+        service_class.return_value.export.side_effect = ExportRowLimitExceededError()
+        response = _billing_export_request("/api/schedule/export/billing?year=2026&month=7")
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == {
+        "code": "EXPORT_ROW_LIMIT_EXCEEDED",
+        "message": (
+            "Esta competência possui mais de 50.000 plantões publicados e não pode ser "
+            "exportada em um único arquivo."
+        ),
+    }
+    assert "content-disposition" not in response.headers
+    assert "cache-control" not in response.headers
+
+
+def test_billing_export_fails_closed_when_rate_limiting_is_unavailable(monkeypatch) -> None:
+    monkeypatch.setattr(rate_limit_settings, "rate_limit_enabled", True)
+    app.dependency_overrides[get_db] = lambda: MagicMock()
+
+    with patch("middleware.auth.session_manager.get_session", return_value=None), patch(
+        "middleware.auth.SessionValidationMiddleware._get_session_from_bearer",
+        return_value=MANAGER,
+    ), patch(
+        "utils.rate_limiter.rate_limiter.check_rate_limit",
+        new=AsyncMock(side_effect=RateLimiterUnavailable("unavailable")),
+    ):
+        response = client.get("/api/schedule/export/billing?year=2026&month=7")
+
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "RATE_LIMITER_UNAVAILABLE"
+    assert response.headers["retry-after"] == "30"
+    assert "content-disposition" not in response.headers
+    assert "cache-control" not in response.headers
+
+
+def test_billing_export_returns_rate_limit_response_without_file_headers(monkeypatch) -> None:
+    monkeypatch.setattr(rate_limit_settings, "rate_limit_enabled", True)
+    app.dependency_overrides[get_db] = lambda: MagicMock()
+
+    with patch("middleware.auth.session_manager.get_session", return_value=None), patch(
+        "middleware.auth.SessionValidationMiddleware._get_session_from_bearer",
+        return_value=MANAGER,
+    ), patch(
+        "utils.rate_limiter.rate_limiter.check_rate_limit",
+        new=AsyncMock(return_value=(False, 173)),
+    ):
+        response = client.get("/api/schedule/export/billing?year=2026&month=7")
+
+    assert response.status_code == 429
+    assert response.json()["detail"]["code"] == "RATE_LIMITED"
+    assert response.headers["retry-after"] == "173"
+    assert "content-disposition" not in response.headers
+    assert "cache-control" not in response.headers
+
+
+def test_billing_export_fails_closed_when_profile_revalidation_is_unavailable() -> None:
+    cookie_session = {**MANAGER, "has_access_token": False, "has_refresh_token": False}
+
+    with patch(
+        "middleware.auth.session_manager.get_session",
+        return_value=cookie_session,
+    ), patch(
+        "middleware.auth.Database.get_client",
+        side_effect=RuntimeError("profile lookup unavailable"),
+    ):
+        response = client.get(
+            "/api/schedule/export/billing?year=2026&month=7",
+            cookies={"sl_academy_session": "test-session"},
+        )
+
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "AUTH_PROFILE_LOOKUP_UNAVAILABLE"
+    assert response.headers["retry-after"] == "30"
+    assert "content-disposition" not in response.headers
+    assert "cache-control" not in response.headers
+
+
+def test_billing_export_returns_a_centralized_500_without_file_headers() -> None:
+    db = MagicMock()
+    app.dependency_overrides[get_db] = lambda: db
+
+    with patch("api.routes.schedule.ScheduleBillingExportService") as service_class:
+        service_class.return_value.export.side_effect = RuntimeError("database failure")
+        response = _billing_export_request("/api/schedule/export/billing?year=2026&month=7")
+
+    assert response.status_code == 500
+    assert response.json()["detail"]["code"] == "INTERNAL_ERROR"
+    assert "content-disposition" not in response.headers
+    assert "cache-control" not in response.headers

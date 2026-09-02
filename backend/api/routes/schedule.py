@@ -4,6 +4,7 @@ On-call doctor scheduling with Kanban board
 """
 
 import logging
+from calendar import monthrange
 from datetime import date, datetime, time, timedelta
 from typing import List, Optional
 from uuid import UUID
@@ -27,10 +28,16 @@ from models.calendar_feed import (
 )
 from models.shifts import HospitalShiftsListResponse
 from services.calendar_feed_service import CalendarFeedService
+from services.schedule_billing_export_service import (
+    ExportRowLimitExceededError,
+    ScheduleBillingExportService,
+)
 from services.team_service import INACTIVE_TEAM_OPERATION_MESSAGE
 from services.shift_service import ShiftService
+from middleware.auth import require_role
 from utils.session import get_current_user
 from utils.csrf import validate_mutation_source as _validate_shared_mutation_source
+from utils.rate_limiter import rate_limit_by_user_and_hospital
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/schedule", tags=["schedule"])
@@ -38,6 +45,51 @@ router = APIRouter(prefix="/api/schedule", tags=["schedule"])
 _SCHEDULE_WITH_SLOTS_SELECT = (
     "*, " "schedule_slots(id, schedule_id, doctor_id, team_id, slot_date, shift, notes, created_at)"
 )
+
+_billing_export_manager_role = require_role("manager")
+
+
+def _get_billing_export_manager(
+    current_user: dict = Depends(get_current_user),
+    authorized_user: dict = Depends(_billing_export_manager_role),
+) -> dict:
+    """Require the official session dependency and a revalidated manager role."""
+    del current_user
+    return authorized_user
+
+
+check_billing_export_rate_limit = rate_limit_by_user_and_hospital(
+    max_requests=10,
+    window_seconds=5 * 60,
+    prefix="schedule_billing_export",
+    user_dependency=_get_billing_export_manager,
+)
+
+
+def _get_billing_export_period(
+    request: Request,
+    year: int = Query(..., ge=1, le=9999),
+    month: int = Query(..., ge=1, le=12),
+) -> tuple[date, date]:
+    """Validate the fixed monthly export contract and derive its inclusive range."""
+    allowed_parameters = {"year", "month"}
+    supplied_parameters = [key for key, _ in request.query_params.multi_items()]
+    if (
+        any(key not in allowed_parameters for key in supplied_parameters)
+        or len(supplied_parameters) != len(allowed_parameters)
+        or set(supplied_parameters) != allowed_parameters
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={
+                "code": "REQUEST_VALIDATION_ERROR",
+                "message": "Only year and month may be supplied for billing exports",
+            },
+        )
+
+    period_start = date(year, month, 1)
+    period_end = date(year, month, monthrange(year, month)[1])
+    return period_start, period_end
 
 
 # ── CREDENTIALING ENGINE ───────────────────────────────────────────────────────
@@ -524,6 +576,51 @@ def _create_schedule_slot(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to add slot",
         )
+
+
+@router.get("/export/billing")
+async def export_monthly_billing_schedule(
+    period: tuple[date, date] = Depends(_get_billing_export_period),
+    current_user: dict = Depends(_get_billing_export_manager),
+    _: None = Depends(check_billing_export_rate_limit),
+    db: Client = Depends(get_db),
+):
+    """Export a manager's published monthly schedule as a private XLSX file."""
+    period_start, period_end = period
+    try:
+        export = ScheduleBillingExportService(db=db, current_user=current_user).export(
+            period_start=period_start,
+            period_end=period_end,
+        )
+    except ExportRowLimitExceededError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
+    except Exception as exc:
+        logger.error(
+            "Schedule billing export failed",
+            extra={
+                "event": "schedule_billing_export_failed",
+                "hospital_id": current_user["hospital_id"],
+                "user_id": current_user["user_id"],
+                "error_type": type(exc).__name__,
+            },
+        )
+        raise
+
+    if export.content is None:
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    filename = f"escala-faturamento-{period_start:%Y-%m}.xlsx"
+    return Response(
+        content=export.content,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store, private",
+        },
+    )
 
 
 @router.get("/doctors")

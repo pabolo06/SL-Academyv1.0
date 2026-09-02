@@ -65,6 +65,7 @@ _ALLOWED_CODES_BY_STATUS = {
     },
     422: {
         "REQUEST_VALIDATION_ERROR",
+        "EXPORT_ROW_LIMIT_EXCEEDED",
     },
     429: {"RATE_LIMITED", "quota_exceeded", "resend_rate_limit_exceeded"},
     503: {

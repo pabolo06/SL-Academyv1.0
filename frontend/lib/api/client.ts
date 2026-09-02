@@ -84,6 +84,35 @@ function getApiErrorMessage(body: unknown): string {
   return 'Request failed';
 }
 
+/**
+ * Converts a failed HTTP response to the shared error contract, including the
+ * session cleanup and notification required after an invalid cookie session.
+ */
+export async function createApiErrorFromResponse(
+  response: Response,
+  notifyInvalidSession = true,
+): Promise<ApiError> {
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch {
+    body = { message: 'Unknown error' };
+  }
+
+  const code = getApiErrorCode(body);
+  if (notifyInvalidSession && response.status === 401 && isInvalidSessionCode(code)) {
+    await notifySessionExpired();
+  }
+
+  return new ApiError(
+    response.status,
+    getApiErrorMessage(body),
+    body,
+    code,
+    parseRetryAfterSeconds(response.headers, response.status),
+  );
+}
+
 export async function getCsrfToken(force = false): Promise<string> {
   if (_csrfPromise) return _csrfPromise;
   if (_csrfToken && !force) return _csrfToken;
@@ -237,31 +266,17 @@ export async function fetchApi<T>(
       });
 
       if (!response.ok) {
-        let body: unknown;
-        try {
-          body = await response.json();
-        } catch {
-          body = { message: 'Unknown error' };
-        }
-        const code = getApiErrorCode(body);
+        const apiError = await createApiErrorFromResponse(response, false);
+        const code = apiError.code ?? null;
         if (isMutation && attempt === 0 && isRetryableCsrfError(code)) {
           clearCsrfToken();
           continue;
         }
-        if (
-          response.status === 401
-          && isInvalidSessionCode(code)
-        ) {
+        if (response.status === 401 && isInvalidSessionCode(code)) {
           await notifySessionExpired();
         }
 
-        throw new ApiError(
-          response.status,
-          getApiErrorMessage(body),
-          body,
-          code,
-          parseRetryAfterSeconds(response.headers, response.status),
-        );
+        throw apiError;
       }
 
       if (expectedStatus !== undefined && response.status !== expectedStatus) {

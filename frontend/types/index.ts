@@ -198,6 +198,15 @@ export interface ScheduleSlotTeamUpdateApi {
   team_id: string;
 }
 
+export interface BillingExportParams {
+  year: number;
+  month: number;
+}
+
+export type BillingExportResult =
+  | { kind: 'no_data' }
+  | { kind: 'file'; blob: Blob; filename: string };
+
 // Question and Test Types
 export type QuestionType = 'pre' | 'post';
 

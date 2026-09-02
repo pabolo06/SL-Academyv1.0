@@ -215,11 +215,23 @@ def rate_limit_by_user_and_hospital(
                 detail="Not authenticated",
             )
 
-        is_allowed, retry_after = await rate_limiter.check_rate_limit(
-            identifier=f"{prefix}:{hospital_id}:{user_id}",
-            max_requests=max_requests,
-            window_seconds=window_seconds,
-        )
+        try:
+            is_allowed, retry_after = await rate_limiter.check_rate_limit(
+                identifier=f"{prefix}:{hospital_id}:{user_id}",
+                max_requests=max_requests,
+                window_seconds=window_seconds,
+            )
+        except RateLimiterUnavailable as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="RATE_LIMIT_UNAVAILABLE",
+                headers={
+                    "Retry-After": str(
+                        settings.rate_limit_unavailable_retry_after_seconds
+                    ),
+                },
+            ) from exc
+
         if not is_allowed:
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
