@@ -82,6 +82,9 @@ class Settings(BaseSettings):
 
     # Session Configuration
     session_secret_key: str = Field(default="temporary_secret_key_change_me_in_production_32_chars")
+    # Janela deslizante da sessão: renovada a cada request, expira só após esse
+    # tempo de inatividade. Mín. 5min, máx. 7 dias.
+    session_max_age: int = Field(default=43200, ge=300, le=604800)
 
     # AI Configuration — OpenAI (embeddings/RAG) + Groq (LLM completions)
     openai_api_key: str = Field(default="")

@@ -11,6 +11,7 @@ import {
   clearCsrfToken,
   fetchApi,
   getApiErrorCode,
+  markSessionPresence,
 } from './api/client';
 
 export type LoginMode = 'doctor' | 'manager';
@@ -41,12 +42,6 @@ function toUserProfile(value: unknown): UserProfile {
     display_name: typeof user.display_name === 'string' ? user.display_name : undefined,
     is_focal_point: typeof user.is_focal_point === 'boolean' ? user.is_focal_point : undefined,
   };
-}
-
-function setSessionPresence(): void {
-  if (typeof document === 'undefined') return;
-  const secure = window.location.protocol === 'https:' ? '; secure' : '';
-  document.cookie = `sl_session_presence=1; path=/; max-age=14400; samesite=lax${secure}`;
 }
 
 async function parseResponseBody(response: Response): Promise<unknown> {
@@ -163,7 +158,7 @@ export async function logout(): Promise<void> {
 }
 
 export function markSessionAuthenticated(): void {
-  setSessionPresence();
+  markSessionPresence();
 }
 
 /**

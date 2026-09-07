@@ -21,7 +21,9 @@ from core.monitoring import metrics, security_dependency_unavailable_alert
 
 logger = logging.getLogger(__name__)
 SESSION_TOKEN_TTL_SECONDS = 60 * 60
-SESSION_REFRESH_TOKEN_TTL_SECONDS = 60 * 60 * 4
+# Precisa acompanhar a janela da sessão: se o refresh token sumisse antes, a
+# sessão morreria no Redis mesmo com o cookie ainda válido.
+SESSION_REFRESH_TOKEN_TTL_SECONDS = settings.session_max_age
 SESSION_STORAGE_TIMEOUT_SECONDS = 2.0
 
 
@@ -199,7 +201,7 @@ class SessionManager:
     """Manages encrypted session cookies"""
 
     SESSION_COOKIE_NAME = "sl_academy_session"
-    SESSION_MAX_AGE = 60 * 60 * 4  # 4h
+    SESSION_MAX_AGE = settings.session_max_age
 
     def __init__(self):
         import hashlib

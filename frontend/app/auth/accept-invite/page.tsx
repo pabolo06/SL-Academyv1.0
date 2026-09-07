@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
+import { clearSupabaseAuthCookies, markSessionPresence } from '@/lib/api/client';
 import { API_URL } from '@/lib/config';
 import { motion } from 'framer-motion';
 import { CheckCircle2, AlertCircle, Loader2, Lock, ShieldCheck } from 'lucide-react';
@@ -121,8 +122,13 @@ export default function AcceptInvitePage() {
                 return;
             }
 
-            const secure = window.location.protocol === 'https:' ? '; secure' : '';
-            document.cookie = `sl_session_presence=1; path=/; max-age=14400; samesite=lax${secure}`;
+            // A partir daqui quem autentica é o cookie httpOnly do backend; a
+            // sessão Supabase já cumpriu seu papel (trocar a senha) e não deve
+            // sobreviver no navegador.
+            await supabase.auth.signOut({ scope: 'local' }).catch(() => undefined);
+            clearSupabaseAuthCookies();
+
+            markSessionPresence();
             setStage('success');
             setTimeout(
                 () => router.push(login.user?.role === 'manager' ? '/manager/dashboard' : '/dashboard'),

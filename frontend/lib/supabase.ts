@@ -13,7 +13,19 @@ export function createSupabaseClient(): SupabaseClient<Database> {
   if (_client) return _client
   _client = createBrowserClient<Database>(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+    {
+      // A sessão real do app é o cookie httpOnly emitido pelo backend. Persistir
+      // aqui gravaria access/refresh token do Supabase num cookie legível por
+      // JavaScript (sb-<ref>-auth-token) — credencial válida exposta a XSS e
+      // enviada em toda requisição do domínio.
+      //
+      // O único fluxo que abre sessão Supabase no navegador é o aceite de
+      // convite (verifyOtp -> updateUser da senha), que acontece inteiro em uma
+      // carga de página; em memória basta. Realtime e o resto do app usam a
+      // anon key sob RLS e nunca dependeram desta sessão.
+      auth: { persistSession: false },
+    }
   )
   return _client
 }

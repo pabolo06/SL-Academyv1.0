@@ -177,10 +177,53 @@ export function clearCsrfToken(): void {
   _csrfToken = null;
 }
 
+// Espelha a janela deslizante do backend (SESSION_MAX_AGE). No deploy dividido
+// Vercel/Railway o middleware do Next só enxerga este cookie, então ele precisa
+// ser renovado com o uso — senão o usuário ativo é mandado para /login quando o
+// marcador vence, com a sessão do backend ainda válida.
+const SESSION_PRESENCE_MAX_AGE_SECONDS = 43200;
+
+function sessionPresenceCookie(value: string, maxAgeSeconds: number): string {
+  const secure = window.location.protocol === 'https:' ? '; secure' : '';
+  return `sl_session_presence=${value}; path=/; max-age=${maxAgeSeconds}; samesite=lax${secure}`;
+}
+
+/** Marca presença de sessão após um login confirmado. */
+export function markSessionPresence(): void {
+  if (typeof document === 'undefined') return;
+  document.cookie = sessionPresenceCookie('1', SESSION_PRESENCE_MAX_AGE_SECONDS);
+}
+
+/**
+ * Desliza o marcador existente. Nunca cria um novo: criar presença a partir de
+ * uma chamada pública deixaria o middleware liberar rota protegida sem sessão.
+ */
+function renewSessionPresence(): void {
+  if (typeof document === 'undefined') return;
+  if (!document.cookie.includes('sl_session_presence=')) return;
+  markSessionPresence();
+}
+
 function clearSessionPresence(): void {
   if (typeof document === 'undefined') return;
+  document.cookie = sessionPresenceCookie('', 0);
+}
+
+/**
+ * Apaga tokens do Supabase que tenham ficado no navegador. O cliente browser
+ * roda com persistSession=false, mas sessões abertas antes disso gravaram um
+ * cookie legível por JS (sb-<ref>-auth-token, possivelmente fatiado em .0/.1)
+ * com access e refresh token. Limpar no encerramento da sessão faz o resíduo
+ * desaparecer conforme os usuários passam pelo logout.
+ */
+export function clearSupabaseAuthCookies(): void {
+  if (typeof document === 'undefined') return;
   const secure = window.location.protocol === 'https:' ? '; secure' : '';
-  document.cookie = `sl_session_presence=; path=/; max-age=0; samesite=lax${secure}`;
+  for (const entry of document.cookie.split(';')) {
+    const name = entry.split('=')[0]?.trim();
+    if (!name || !name.startsWith('sb-') || !name.includes('-auth-token')) continue;
+    document.cookie = `${name}=; path=/; max-age=0; samesite=lax${secure}`;
+  }
 }
 
 async function clearRemoteSWRCache(): Promise<void> {
@@ -199,6 +242,7 @@ export async function clearClientSessionState(): Promise<void> {
   cacheClear();
   await clearRemoteSWRCache();
   clearSessionPresence();
+  clearSupabaseAuthCookies();
 }
 
 async function notifySessionExpired(): Promise<void> {
@@ -278,6 +322,10 @@ export async function fetchApi<T>(
 
         throw apiError;
       }
+
+      // O backend acabou de aceitar a sessão e deslizou a janela dele; o
+      // marcador visto pelo middleware precisa deslizar junto.
+      renewSessionPresence();
 
       if (expectedStatus !== undefined && response.status !== expectedStatus) {
         throw new ApiError(

@@ -166,9 +166,13 @@ def test_create_session_stores_refresh_token_in_redis_not_cookie():
         60 * 60,
         "supabase-token",
     )
+    # O TTL do refresh acompanha a janela da sessão (settings.session_max_age),
+    # então a asserção lê a constante em vez de congelar o número.
+    from utils.session import SESSION_REFRESH_TOKEN_TTL_SECONDS
+
     redis_client.setex.assert_any_call(
         f"session_token:{session_data['session_id']}:refresh",
-        60 * 60 * 4,
+        SESSION_REFRESH_TOKEN_TTL_SECONDS,
         "supabase-refresh-token",
     )
 
