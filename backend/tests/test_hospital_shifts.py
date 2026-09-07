@@ -17,7 +17,7 @@ from fastapi import HTTPException
 
 from models.shifts import HospitalShiftCreate, slugify_shift_key
 from services.shift_service import ShiftService
-from services.shift_swap_service import _check_11h_rest
+from services.shift_swap_service import _evaluate_rest
 
 HOSPITAL_ID = "11111111-1111-1111-1111-111111111111"
 OTHER_HOSPITAL_ID = "22222222-2222-2222-2222-222222222222"
@@ -148,29 +148,18 @@ class TestShiftWindows:
 class TestRestRuleUsesConfiguredHours:
     def _run(self, windows: dict, adjacent_shift: str, swap_shift: str) -> list:
         swap_date = date(2026, 8, 20)
-        db = _db(
-            {
-                "schedule_slots": [
-                    {
-                        "doctor_id": "doc-1",
-                        "schedule_id": "sched-1",
-                        "slot_date": (swap_date - timedelta(days=1)).isoformat(),
-                        "shift": adjacent_shift,
-                    }
-                ]
-            }
-        )
-        warnings: list = []
-        _check_11h_rest(
-            db=db,
-            doctor_id="doc-1",
+        return _evaluate_rest(
             swap_date=swap_date,
             swap_shift=swap_shift,
-            schedule_ids=["sched-1"],
-            warnings=warnings,
+            adjacent_rows=[
+                {
+                    "doctor_id": "doc-1",
+                    "slot_date": (swap_date - timedelta(days=1)).isoformat(),
+                    "shift": adjacent_shift,
+                }
+            ],
             shift_windows=windows,
         )
-        return warnings
 
     def test_custom_shift_with_enough_rest_does_not_warn(self):
         # Night ends 06:00, custom day shift starts 18:00 → 12h gap.

@@ -2031,8 +2031,9 @@ class TestValidateSwapConstraintsPerRuleIsolation:
                         ]
                     )
                 if n == 2:
-                    # Rule 1: conflict — target already has a slot on this day
-                    return _chainable_exec([{"id": "other-slot"}])
+                    # Rule 1: conflict — target already has a slot on this day.
+                    # The batch validator groups by doctor_id, so the row carries it.
+                    return _chainable_exec([{"id": "other-slot", "doctor_id": DOC2_ID}])
                 return _chainable_exec([])
 
             if name == "profiles":
@@ -2151,8 +2152,8 @@ class TestAvailableDoctors:
         patches = _auth_patches(MOCK_DOCTOR)
         with patches[0], patches[1]:
             with patch(
-                "api.routes.shift_swap.validate_swap_constraints",
-                return_value=valid,
+                "api.routes.shift_swap.validate_swap_constraints_batch",
+                return_value={DOC2_ID: valid},
             ):
                 resp = client.get(f"/api/shift-swap/available-doctors/{SLOT_ID}")
 
@@ -2255,8 +2256,8 @@ class TestAvailableDoctors:
         patches = _auth_patches(MOCK_DOCTOR)
         with patches[0], patches[1]:
             with patch(
-                "api.routes.shift_swap.validate_swap_constraints",
-                return_value=blocked,
+                "api.routes.shift_swap.validate_swap_constraints_batch",
+                return_value={DOC2_ID: blocked},
             ):
                 resp = client.get(
                     f"/api/shift-swap/available-doctors/{SLOT_ID}"
@@ -2317,8 +2318,8 @@ class TestAvailableDoctors:
         patches = _auth_patches(MOCK_DOCTOR)
         with patches[0], patches[1]:
             with patch(
-                "api.routes.shift_swap.validate_swap_constraints",
-                return_value=blocked,
+                "api.routes.shift_swap.validate_swap_constraints_batch",
+                return_value={DOC2_ID: blocked},
             ):
                 resp = client.get(
                     f"/api/shift-swap/available-doctors/{SLOT_ID}"

@@ -10,6 +10,7 @@ from services.shift_swap_service import (
     _get_hospital_schedule_ids,
     check_elite_status,
     validate_swap_constraints,
+    validate_swap_constraints_batch,
 )
 
 
@@ -42,8 +43,7 @@ def _mock_db(overrides: dict | None = None) -> MagicMock:
         ],
         "schedule_slots_conflict": [],
         "schedule_slots_adj": [],
-        "schedule_slots_week_req": [],
-        "schedule_slots_week_tgt": [],
+        "schedule_slots_week": [],
         "profiles": [
             {"id": REQUESTER_ID, "role": "doctor", "specialty": "cardiology"},
             {"id": TARGET_ID, "role": "doctor", "specialty": "cardiology"},
@@ -81,13 +81,14 @@ def _mock_db(overrides: dict | None = None) -> MagicMock:
             return _make_builder(defaults["schedules"])
 
         if name == "schedule_slots":
-            # 1st call = slot fetch, 2nd = conflict, 3rd = adj rest, 4th = week req, 5th = week tgt
+            # 1st call = slot fetch, 2nd = conflict, 3rd = adj rest, 4th = week.
+            # The batch validator reads every candidate in one query per rule, so
+            # each row must carry doctor_id for the grouping to work.
             mapping = {
                 1: defaults["schedule_slots_for_slot"],
                 2: defaults["schedule_slots_conflict"],
                 3: defaults["schedule_slots_adj"],
-                4: defaults["schedule_slots_week_req"],
-                5: defaults["schedule_slots_week_tgt"],
+                4: defaults["schedule_slots_week"],
             }
             return _make_builder(mapping.get(count, []))
 
@@ -183,7 +184,9 @@ class TestValidateSwapConstraintsHardBlocks:
         assert any(w.code == "SLOT_NOT_FOUND" for w in result.warnings)
 
     def test_target_conflict_blocks(self):
-        db = _mock_db({"schedule_slots_conflict": [{"id": "other-slot"}]})
+        db = _mock_db(
+            {"schedule_slots_conflict": [{"id": "other-slot", "doctor_id": TARGET_ID}]}
+        )
         result = validate_swap_constraints(
             db=db,
             requester_id=REQUESTER_ID,
@@ -216,7 +219,11 @@ class TestValidateSwapConstraintsHardBlocks:
     def test_rest_violation_blocks(self):
         prev_day = (date.fromisoformat(TOMORROW) - timedelta(days=1)).isoformat()
         db = _mock_db(
-            {"schedule_slots_adj": [{"slot_date": prev_day, "shift": "noite"}]}
+            {
+                "schedule_slots_adj": [
+                    {"doctor_id": TARGET_ID, "slot_date": prev_day, "shift": "noite"}
+                ]
+            }
         )
         # "manhã" next day after "noite" = 07:00 - 07:00 (next day end) = 0h gap < 11h
         result = validate_swap_constraints(
@@ -233,7 +240,9 @@ class TestValidateSwapConstraintsHardBlocks:
         # 5 slots in same week = warning only, not error
         db = _mock_db(
             {
-                "schedule_slots_week_req": [{"id": f"s{i}"} for i in range(5)],
+                "schedule_slots_week": [
+                    {"id": f"s{i}", "doctor_id": REQUESTER_ID} for i in range(5)
+                ],
             }
         )
         result = validate_swap_constraints(
@@ -284,7 +293,15 @@ class TestValidateSwapConstraintsUnknownShift:
     def test_unknown_adjacent_shift_skipped_silently(self):
         prev_day = (date.fromisoformat(TOMORROW) - timedelta(days=1)).isoformat()
         db = _mock_db(
-            {"schedule_slots_adj": [{"slot_date": prev_day, "shift": "unknown_shift"}]}
+            {
+                "schedule_slots_adj": [
+                    {
+                        "doctor_id": TARGET_ID,
+                        "slot_date": prev_day,
+                        "shift": "unknown_shift",
+                    }
+                ]
+            }
         )
         # No REST_VIOLATION should fire — unknown adjacent shift is skipped
         result = validate_swap_constraints(
@@ -295,6 +312,65 @@ class TestValidateSwapConstraintsUnknownShift:
             hospital_id=HOSPITAL_ID,
         )
         assert not any(w.code == "REST_VIOLATION" for w in result.warnings)
+
+
+# ── validate_swap_constraints_batch ───────────────────────────────────────────
+
+
+class TestValidateSwapConstraintsBatch:
+    def test_query_count_does_not_grow_with_candidates(self):
+        """
+        Regression guard for the "Request timeout" on the swap screen: the old
+        per-candidate loop made the round-trips scale with team size.
+        """
+
+        def _count_queries(candidates: int) -> int:
+            db = _mock_db()
+            validate_swap_constraints_batch(
+                db=db,
+                requester_id=REQUESTER_ID,
+                target_ids=[f"doc-{i}" for i in range(candidates)],
+                slot_id=SLOT_ID,
+                hospital_id=HOSPITAL_ID,
+            )
+            return db.table.call_count
+
+        assert _count_queries(2) == _count_queries(50)
+
+    def test_returns_one_result_per_candidate(self):
+        db = _mock_db()
+        results = validate_swap_constraints_batch(
+            db=db,
+            requester_id=REQUESTER_ID,
+            target_ids=[TARGET_ID, "doc-3", TARGET_ID],
+            slot_id=SLOT_ID,
+            hospital_id=HOSPITAL_ID,
+        )
+        # Duplicates collapse; every distinct candidate gets a verdict.
+        assert set(results) == {TARGET_ID, "doc-3"}
+
+    def test_conflict_blocks_only_the_affected_candidate(self):
+        db = _mock_db(
+            {
+                "schedule_slots_conflict": [{"id": "other-slot", "doctor_id": "doc-3"}],
+                "profiles": [
+                    {"id": REQUESTER_ID, "role": "doctor"},
+                    {"id": TARGET_ID, "role": "doctor"},
+                    {"id": "doc-3", "role": "doctor"},
+                ],
+            }
+        )
+        results = validate_swap_constraints_batch(
+            db=db,
+            requester_id=REQUESTER_ID,
+            target_ids=[TARGET_ID, "doc-3"],
+            slot_id=SLOT_ID,
+            hospital_id=HOSPITAL_ID,
+        )
+
+        assert results[TARGET_ID].is_valid is True
+        assert results["doc-3"].is_valid is False
+        assert any(w.code == "TARGET_CONFLICT" for w in results["doc-3"].warnings)
 
 
 # ── check_elite_status ────────────────────────────────────────────────────────

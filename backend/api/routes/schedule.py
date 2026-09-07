@@ -205,6 +205,37 @@ def _validate_mutation_source(request: Request) -> None:
     _validate_shared_mutation_source(request, getattr(request.state, "session", None))
 
 
+# A published schedule spans at most a couple of years of slots per doctor; the
+# cap keeps a crafted range from pulling the whole table into one response.
+_MAX_SLOT_RANGE_DAYS = 400
+_MAX_SLOTS_PER_QUERY = 2000
+
+
+def _parse_slot_range(start: Optional[str], end: Optional[str]) -> tuple[date, date]:
+    """Resolve an optional YYYY-MM-DD window, defaulting to the current week."""
+    if start is None and end is None:
+        week_monday = get_week_start(date.today())
+        return week_monday, week_monday + timedelta(days=6)
+
+    if start is None or end is None:
+        raise HTTPException(status_code=400, detail="Both start and end are required")
+
+    try:
+        range_start = date.fromisoformat(start)
+        range_end = date.fromisoformat(end)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Dates must be in YYYY-MM-DD format")
+
+    if range_end < range_start:
+        raise HTTPException(status_code=400, detail="end must not be before start")
+    if (range_end - range_start).days > _MAX_SLOT_RANGE_DAYS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Range must not exceed {_MAX_SLOT_RANGE_DAYS} days",
+        )
+    return range_start, range_end
+
+
 def _normalize_slot_for_response(slot: dict) -> dict:
     """Expose shift_type while keeping the database column name private."""
     normalized = dict(slot)
@@ -1168,30 +1199,37 @@ async def set_required_track(
 
 @router.get("/my-shifts", response_model=List[ScheduleSlotResponse])
 async def get_my_shifts(
+    start: Optional[str] = Query(default=None, description="YYYY-MM-DD, inclusive"),
+    end: Optional[str] = Query(default=None, description="YYYY-MM-DD, inclusive"),
     current_user: dict = Depends(get_current_user),
     db: Client = Depends(get_db),
 ):
     """
-    Get shifts for current doctor this week
+    Get shifts for the current doctor.
+
+    Without a range this returns the current week, which is what the agenda used
+    to show. Doctors scheduled only in a later week saw an empty screen, so the
+    caller can now ask for an explicit window.
     """
     # Doctor only
     if current_user.get("role") != "doctor":
         raise HTTPException(status_code=403, detail="Only doctors can view their shifts")
 
-    try:
-        # Get this week's Monday
-        today = date.today()
-        week_monday = get_week_start(today)
+    range_start, range_end = _parse_slot_range(start, end)
 
-        # Get all slots for this doctor this week
+    try:
+        # Get all slots for this doctor in the window
         response = (
             db.table("schedule_slots")
-            .select("*, schedules(week_start)")
+            .select("*, schedules!inner(week_start, status)")
             .eq("doctor_id", current_user["user_id"])
-            .gte("slot_date", week_monday.isoformat())
-            .lt("slot_date", (week_monday + timedelta(days=7)).isoformat())
+            .gte("slot_date", range_start.isoformat())
+            .lte("slot_date", range_end.isoformat())
+            # `!inner` is required: filtering an embedded resource without it
+            # narrows the embed, not the parent row, and drafts leak through.
             .eq("schedules.status", "published")
             .order("slot_date", desc=False)
+            .limit(_MAX_SLOTS_PER_QUERY)
             .execute()
         )
 
@@ -1236,6 +1274,71 @@ async def get_my_next_shift(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to retrieve next shift",
         )
+
+
+@router.get("/month", response_model=List[ScheduleSlotResponse])
+async def get_month_schedule(
+    year: int = Query(ge=2000, le=2100),
+    month: int = Query(ge=1, le=12),
+    scope: str = Query(default="mine", pattern="^(mine|team)$"),
+    current_user: dict = Depends(get_current_user),
+    db: Client = Depends(get_db),
+):
+    """
+    Published slots for one calendar month, for the doctor's own agenda or for
+    the teams they belong to.
+
+    `scope=team` is deliberately narrower than the RLS policy, which allows any
+    user to read every slot in their hospital: a doctor should see who is on
+    call beside them, not the roster of sectors they do not work in.
+    """
+    hospital_id = current_user["hospital_id"]
+    first_day = date(year, month, 1)
+    last_day = date(year, month, monthrange(year, month)[1])
+
+    query = (
+        db.table("schedule_slots")
+        .select("*, schedules!inner(hospital_id, status)")
+        .eq("schedules.hospital_id", hospital_id)
+        .eq("schedules.status", "published")
+        .gte("slot_date", first_day.isoformat())
+        .lte("slot_date", last_day.isoformat())
+    )
+
+    if scope == "mine":
+        query = query.eq("doctor_id", current_user["user_id"])
+    elif current_user.get("role") != "manager":
+        team_ids = _get_active_team_ids(db, hospital_id, str(current_user["user_id"]))
+        if not team_ids:
+            return []
+        query = query.in_("team_id", team_ids)
+
+    try:
+        response = query.order("slot_date", desc=False).limit(_MAX_SLOTS_PER_QUERY).execute()
+    except Exception as exc:
+        logger.error(
+            "Error retrieving month schedule",
+            extra={"error_type": type(exc).__name__},
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to retrieve schedule",
+        )
+
+    return _enrich_slots(db, response.data or [])
+
+
+def _get_active_team_ids(db: Client, hospital_id: str, doctor_id: str) -> list[str]:
+    """Teams the doctor currently belongs to, used to scope the team calendar."""
+    response = (
+        db.table("doctor_team_assignments")
+        .select("team_id")
+        .eq("hospital_id", hospital_id)
+        .eq("doctor_id", doctor_id)
+        .is_("ended_at", "null")
+        .execute()
+    )
+    return sorted({row["team_id"] for row in (response.data or []) if row.get("team_id")})
 
 
 # ── Assinatura de calendário externo ──────────────────────────────────────────

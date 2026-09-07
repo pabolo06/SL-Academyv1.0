@@ -26,6 +26,19 @@ export interface ScheduleFilters {
   sectorId?: string | null;
 }
 
+export interface MyShiftsRange {
+  start?: string;
+  end?: string;
+}
+
+export type ScheduleScope = 'mine' | 'team';
+
+export interface MonthScheduleParams {
+  year: number;
+  month: number;
+  scope?: ScheduleScope;
+}
+
 export class ScheduleConflictError extends Error {
   readonly status = 409;
 
@@ -225,8 +238,23 @@ export const scheduleApi = {
     });
     return normalizeSchedule(schedule);
   },
-  getMyShifts: async (options: RequestInit = {}) => {
-    const slots = await fetchApi<ScheduleSlotApi[]>('/api/schedule/my-shifts', options);
+  /** Without a range the backend answers with the current week, as it always did. */
+  getMyShifts: async (range: MyShiftsRange = {}, options: RequestInit = {}) => {
+    const query = buildQueryString({ start: range.start, end: range.end });
+    const slots = await fetchApi<ScheduleSlotApi[]>(
+      `/api/schedule/my-shifts${query}`,
+      options
+    );
+    return slots.map(normalizeScheduleSlot);
+  },
+  /** Published slots of one calendar month, for the doctor or for their teams. */
+  getMonth: async (params: MonthScheduleParams, options: RequestInit = {}) => {
+    const query = buildQueryString({
+      year: params.year,
+      month: params.month,
+      scope: params.scope ?? 'mine',
+    });
+    const slots = await fetchApi<ScheduleSlotApi[]>(`/api/schedule/month${query}`, options);
     return slots.map(normalizeScheduleSlot);
   },
   getMyNextShift: async (options: RequestInit = {}): Promise<NextShiftResponse> => {

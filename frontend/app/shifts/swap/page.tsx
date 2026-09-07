@@ -120,20 +120,27 @@ export default function ShiftSwapPage() {
   const [requestsError, setRequestsError] = useState<string | null>(null);
 
   const today = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  // The agenda used to answer with the current week only, so a doctor scheduled
+  // for a later week had nothing to swap. Ask for the whole horizon ahead.
+  const swapHorizon = useMemo(() => {
+    const end = new Date();
+    end.setDate(end.getDate() + 180);
+    return end.toISOString().slice(0, 10);
+  }, []);
   const eligibleCandidates = candidates.filter((candidate) => candidate.eligible && candidate.isAvailable);
 
   const loadSlots = useCallback(async () => {
     setIsLoadingSlots(true);
     setSlotsError(null);
     try {
-      const shifts = await scheduleApi.getMyShifts();
+      const shifts = await scheduleApi.getMyShifts({ start: today, end: swapHorizon });
       setSlots(shifts.filter((slot) => slot.slotDate >= today));
     } catch (error: unknown) {
       setSlotsError(error instanceof Error ? error.message : 'Erro ao carregar plantões.');
     } finally {
       setIsLoadingSlots(false);
     }
-  }, [today]);
+  }, [today, swapHorizon]);
 
   const loadRequests = useCallback(async () => {
     setIsLoadingRequests(true);

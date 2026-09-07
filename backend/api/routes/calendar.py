@@ -17,21 +17,49 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from core.database import get_admin_db
 from services.calendar_feed_service import CalendarFeedService
-from utils.rate_limiter import rate_limit
+from utils.rate_limiter import RateLimiterUnavailable, rate_limit, rate_limiter
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/calendar", tags=["calendar"])
 
 _DEFAULT_HOSPITAL_TIMEZONE = "America/Sao_Paulo"
 
-_feed_rate_limit = rate_limit(
-    max_requests=60,
+# Balde largo por IP, só para conter sondagem de tokens inválidos. Ele não pode
+# ser apertado: o feed chega pelo proxy do frontend e `_get_client_ip` lê a
+# última entrada de X-Forwarded-For, que é o IP da função — todos os médicos
+# caem no mesmo balde. A cota que realmente protege o feed é a por token.
+_probe_rate_limit = rate_limit(
+    max_requests=600,
     window_seconds=3600,
-    prefix="calendar_feed",
+    prefix="calendar_feed_probe",
     message="Too many calendar feed requests. Please try again later.",
-    # Sem sessão para identificar o chamador; o balde é por IP.
     use_ip=True,
 )
+
+_FEED_MAX_REQUESTS_PER_TOKEN = 60
+_FEED_WINDOW_SECONDS = 3600
+
+
+async def _enforce_token_rate_limit(token_id: str) -> None:
+    """Cota por assinatura, para um cliente de calendário não afetar os demais."""
+    try:
+        is_allowed, retry_after = await rate_limiter.check_rate_limit(
+            identifier=f"calendar_feed:{token_id}",
+            max_requests=_FEED_MAX_REQUESTS_PER_TOKEN,
+            window_seconds=_FEED_WINDOW_SECONDS,
+        )
+    except RateLimiterUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="RATE_LIMIT_UNAVAILABLE",
+        ) from exc
+
+    if not is_allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many calendar feed requests. Please try again later.",
+            headers={"Retry-After": str(retry_after)},
+        )
 
 
 def _hospital_timezone(db, hospital_id: str) -> ZoneInfo:
@@ -54,7 +82,7 @@ def _hospital_timezone(db, hospital_id: str) -> ZoneInfo:
 @router.get(
     "/{token}.ics",
     response_class=Response,
-    dependencies=[Depends(_feed_rate_limit)],
+    dependencies=[Depends(_probe_rate_limit)],
 )
 async def get_calendar_feed(token: str):
     """Devolve os plantões publicados do médico dono do token, em iCalendar."""
@@ -65,6 +93,8 @@ async def get_calendar_feed(token: str):
         # sinal a quem estiver sondando links.
         logger.info("Calendar feed rejected: unknown or revoked token")
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Calendar not found")
+
+    await _enforce_token_rate_limit(str(record["id"]))
 
     hospital_id = str(record["hospital_id"])
     doctor_id = str(record["doctor_id"])

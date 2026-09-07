@@ -315,3 +315,45 @@ class TestPublicPrefixIsolation:
         # movidos para baixo de /api/calendar/, este teste quebra.
         assert middleware._is_public_route("/api/schedule/calendar-token") is False
         assert middleware._is_public_route("/api/schedule/shifts") is False
+
+
+# ── Rate limiting ────────────────────────────────────────────────────────────
+
+
+class TestFeedRateLimitIsPerToken:
+    def test_bucket_is_keyed_by_token_and_not_by_ip(self):
+        """
+        The feed is fetched through the frontend proxy, so every calendar client
+        looks like the same IP to the backend (`_get_client_ip` reads the last
+        X-Forwarded-For entry). Keying the quota by IP would let one doctor's
+        calendar app exhaust the budget for the whole hospital.
+        """
+        import asyncio
+        from unittest.mock import AsyncMock, patch
+
+        from api.routes import calendar as calendar_routes
+
+        checker = AsyncMock(return_value=(True, 0))
+        with patch.object(calendar_routes.rate_limiter, "check_rate_limit", checker):
+            asyncio.run(calendar_routes._enforce_token_rate_limit("tok-1"))
+            asyncio.run(calendar_routes._enforce_token_rate_limit("tok-2"))
+
+        identifiers = [call.kwargs["identifier"] for call in checker.await_args_list]
+        assert identifiers == ["calendar_feed:tok-1", "calendar_feed:tok-2"]
+
+    def test_exhausted_token_bucket_returns_429_with_retry_after(self):
+        import asyncio
+        from unittest.mock import AsyncMock, patch
+
+        import pytest
+        from fastapi import HTTPException
+
+        from api.routes import calendar as calendar_routes
+
+        checker = AsyncMock(return_value=(False, 900))
+        with patch.object(calendar_routes.rate_limiter, "check_rate_limit", checker):
+            with pytest.raises(HTTPException) as excinfo:
+                asyncio.run(calendar_routes._enforce_token_rate_limit("tok-1"))
+
+        assert excinfo.value.status_code == 429
+        assert excinfo.value.headers["Retry-After"] == "900"

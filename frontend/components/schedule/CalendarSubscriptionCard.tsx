@@ -1,11 +1,33 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { AlertCircle, CalendarPlus, Check, Copy, Link2, Loader, Trash2 } from 'lucide-react';
+import { AlertCircle, CalendarPlus, Check, Copy, ExternalLink, Loader, Trash2 } from 'lucide-react';
 import { calendarFeedApi, CalendarSubscriptionStatus } from '@/lib/api';
 
 function getErrorMessage(error: unknown, fallback: string) {
   return error instanceof Error ? error.message : fallback;
+}
+
+const CALENDAR_NAME = 'Meus plantões';
+
+/**
+ * Deep links that hand the feed straight to each calendar, instead of leaving the
+ * doctor with a raw .ics URL. Opening that URL on Windows downloads the file and
+ * hands it to Outlook, which is why "the link only goes to Outlook".
+ *
+ * Google and Outlook subscribe by URL over https; Apple Calendar and most desktop
+ * clients register the `webcal:` scheme, which is the same URL with another
+ * protocol. All three keep polling, so the schedule stays in sync.
+ */
+function subscriptionTargets(feedUrl: string) {
+  const encoded = encodeURIComponent(feedUrl);
+  return {
+    google: `https://calendar.google.com/calendar/r?cid=${encoded}`,
+    outlook:
+      'https://outlook.live.com/calendar/0/addfromweb?' +
+      `url=${encoded}&name=${encodeURIComponent(CALENDAR_NAME)}`,
+    webcal: feedUrl.replace(/^https?:/, 'webcal:'),
+  };
 }
 
 function formatDateTime(value?: string) {
@@ -39,6 +61,33 @@ export default function CalendarSubscriptionCard() {
   useEffect(() => {
     loadStatus();
   }, [loadStatus]);
+
+  /**
+   * Issues the token and opens Google Calendar in the same gesture: the plaintext
+   * token exists only in this response, so there is nothing to reuse later.
+   */
+  const handleAddToGoogle = async () => {
+    setIsBusy(true);
+    setError(null);
+    // Opened before the await so the browser still attributes it to the click.
+    const googleTab = window.open('', '_blank', 'noopener,noreferrer');
+    try {
+      const url = await calendarFeedApi.createSubscription();
+      setFreshUrl(url);
+      const target = subscriptionTargets(url).google;
+      if (googleTab) {
+        googleTab.location.href = target;
+      } else {
+        window.location.href = target;
+      }
+      await loadStatus();
+    } catch (err: unknown) {
+      googleTab?.close();
+      setError(getErrorMessage(err, 'Não foi possível gerar o link de calendário.'));
+    } finally {
+      setIsBusy(false);
+    }
+  };
 
   const handleGenerate = async () => {
     setIsBusy(true);
@@ -98,8 +147,9 @@ export default function CalendarSubscriptionCard() {
               Assinar no seu calendário
             </h2>
             <p className="max-w-xl text-xs font-semibold leading-relaxed text-[#76849f] dark:text-slate-400">
-              Gere um link para acompanhar seus plantões no Google Agenda, Outlook ou
-              Apple Calendário. Ele atualiza sozinho conforme a escala é publicada.
+              Leve seus plantões para o Google Agenda em um clique. A assinatura fica
+              ativa: novos plantões aparecem sozinhos, na frequência em que o Google
+              revalida o calendário — pode levar algumas horas.
             </p>
             {isActive && !freshUrl && (
               <p className="pt-1 text-[11px] font-bold text-[#76849f] dark:text-slate-500">
@@ -111,12 +161,23 @@ export default function CalendarSubscriptionCard() {
 
         <div className="flex flex-shrink-0 items-center gap-3">
           <button
-            onClick={handleGenerate}
+            onClick={handleAddToGoogle}
             disabled={isBusy}
             className="flex items-center gap-2 rounded-2xl bg-[#E9C349] px-6 py-3.5 text-xs font-black uppercase tracking-widest text-[#041329] transition-all hover:bg-[#facc15] disabled:opacity-40"
           >
-            {isBusy ? <Loader size={16} className="animate-spin" /> : <Link2 size={16} />}
-            {isActive ? 'Gerar novo link' : 'Gerar link'}
+            {isBusy ? (
+              <Loader size={16} className="animate-spin" />
+            ) : (
+              <CalendarPlus size={16} />
+            )}
+            Adicionar ao Google Agenda
+          </button>
+          <button
+            onClick={handleGenerate}
+            disabled={isBusy}
+            className="rounded-2xl px-4 py-3.5 text-[10px] font-black uppercase tracking-widest text-[#76849f] transition-all hover:text-[#041329] disabled:opacity-40 dark:hover:text-white"
+          >
+            Outro calendário
           </button>
           {isActive && (
             <button
@@ -141,8 +202,28 @@ export default function CalendarSubscriptionCard() {
       {freshUrl && (
         <div className="mt-5 space-y-3 rounded-2xl bg-[#f7f9fb] p-5 dark:bg-[#041329]">
           <p className="text-[10px] font-black uppercase tracking-widest text-[#76849f] dark:text-slate-400">
-            Copie agora — este link não será exibido de novo
+            Assine agora — este link não será exibido de novo
           </p>
+          <div className="flex flex-wrap gap-2">
+            {(
+              [
+                ['google', 'Google Agenda'],
+                ['outlook', 'Outlook'],
+                ['webcal', 'Apple / outros'],
+              ] as const
+            ).map(([key, label]) => (
+              <a
+                key={key}
+                href={subscriptionTargets(freshUrl)[key]}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-2 rounded-xl bg-white px-4 py-3 text-[10px] font-black uppercase tracking-widest text-[#041329] shadow-sm transition-all hover:opacity-80 dark:bg-[#0d1c32] dark:text-white"
+              >
+                <ExternalLink size={14} />
+                {label}
+              </a>
+            ))}
+          </div>
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
             <input
               readOnly

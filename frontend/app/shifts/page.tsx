@@ -1,12 +1,13 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Calendar, Sun, Sunset, Moon, Loader, AlertCircle, Send, Bot, User, RefreshCw, ChevronRight, ArrowLeftRight } from 'lucide-react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { Calendar, Sun, Sunset, Moon, Loader, AlertCircle, Send, Bot, User, RefreshCw, ChevronLeft, ChevronRight, ArrowLeftRight } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { DashboardLayout } from '@/components/DashboardLayout';
 import CalendarSubscriptionCard from '@/components/schedule/CalendarSubscriptionCard';
 import { useAuth } from '@/lib/hooks/useAuth';
 import { scheduleApi, rosteringApi, shiftsApi } from '@/lib/api';
+import type { ScheduleScope } from '@/lib/api/schedule';
 import { HospitalShift, ScheduleSlot, RosteringChatMessage } from '@/types';
 import { motion } from 'framer-motion';
 
@@ -31,17 +32,10 @@ function getShiftIcon(startTime: string) {
 }
 
 const DAY_NAMES = ['DOM', 'SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SÁB'];
-const MONTH_NAMES = ['JAN', 'FEV', 'MAR', 'ABR', 'MAI', 'JUN', 'JUL', 'AGO', 'SET', 'OUT', 'NOV', 'DEZ'];
-
-function formatDate(dateStr: string) {
-  const [y, m, d] = dateStr.split('-').map(Number);
-  const date = new Date(y, m - 1, d);
-  return {
-    dayName: DAY_NAMES[date.getDay()],
-    dayNum: d,
-    month: MONTH_NAMES[m - 1]
-  };
-}
+const MONTH_LABELS = [
+  'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
+  'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro',
+];
 
 function groupByDate(slots: ScheduleSlot[]) {
   const map: Record<string, ScheduleSlot[]> = {};
@@ -49,7 +43,38 @@ function groupByDate(slots: ScheduleSlot[]) {
     if (!map[slot.slotDate]) map[slot.slotDate] = [];
     map[slot.slotDate].push(slot);
   }
-  return Object.entries(map).sort(([a], [b]) => a.localeCompare(b));
+  return map;
+}
+
+/** Local YYYY-MM-DD — toISOString would shift the day in negative timezones. */
+function toIsoDate(date: Date) {
+  const month = `${date.getMonth() + 1}`.padStart(2, '0');
+  const day = `${date.getDate()}`.padStart(2, '0');
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
+/**
+ * Full weeks covering the month, so the grid never has ragged edges. Days that
+ * spill in from the neighbouring months are kept and dimmed.
+ */
+function buildMonthGrid(year: number, month: number) {
+  const firstOfMonth = new Date(year, month - 1, 1);
+  const cursor = new Date(firstOfMonth);
+  cursor.setDate(cursor.getDate() - cursor.getDay());
+
+  const weeks: Date[][] = [];
+  while (weeks.length < 6) {
+    const week = Array.from({ length: 7 }, (_, index) => {
+      const day = new Date(cursor);
+      day.setDate(cursor.getDate() + index);
+      return day;
+    });
+    weeks.push(week);
+    cursor.setDate(cursor.getDate() + 7);
+    // Stop as soon as the following week starts after the month ends.
+    if (cursor.getMonth() !== month - 1 && cursor > new Date(year, month, 0)) break;
+  }
+  return weeks;
 }
 
 export default function ShiftsPage() {
@@ -60,6 +85,11 @@ export default function ShiftsPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showChat, setShowChat] = useState(false);
+  const [scope, setScope] = useState<ScheduleScope>('mine');
+  const [viewDate, setViewDate] = useState(() => {
+    const now = new Date();
+    return { year: now.getFullYear(), month: now.getMonth() + 1 };
+  });
 
   const [messages, setMessages] = useState<RosteringChatMessage[]>([
     { role: 'assistant', content: 'Central Operacional Oslo. Protocolo de remanejamento ativo. Como posso apoiar a sua escala hoje?' }
@@ -76,7 +106,7 @@ export default function ShiftsPage() {
       // The shift definitions carry the hours shown on each card; a failure there
       // must not blank out the schedule itself.
       const [slotsResult, shiftsResult] = await Promise.allSettled([
-        scheduleApi.getMyShifts(),
+        scheduleApi.getMonth({ year: viewDate.year, month: viewDate.month, scope }),
         shiftsApi.listShifts(),
       ]);
       if (slotsResult.status === 'fulfilled') {
@@ -90,9 +120,21 @@ export default function ShiftsPage() {
     } finally {
       setIsLoading(false);
     }
-  }, [user]);
+  }, [user, viewDate, scope]);
 
   useEffect(() => { loadShifts(); }, [loadShifts]);
+
+  const goToMonth = (delta: number) => {
+    setViewDate((current) => {
+      const shifted = new Date(current.year, current.month - 1 + delta, 1);
+      return { year: shifted.getFullYear(), month: shifted.getMonth() + 1 };
+    });
+  };
+
+  const goToToday = () => {
+    const now = new Date();
+    setViewDate({ year: now.getFullYear(), month: now.getMonth() + 1 });
+  };
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -118,8 +160,16 @@ export default function ShiftsPage() {
     }
   };
 
-  const grouped = groupByDate(slots);
-  const today = new Date().toISOString().slice(0, 10);
+  const slotsByDate = useMemo(() => groupByDate(slots), [slots]);
+  const weeks = useMemo(
+    () => buildMonthGrid(viewDate.year, viewDate.month),
+    [viewDate]
+  );
+  const shiftByKey = useMemo(
+    () => new Map(shifts.map((shift) => [shift.key, shift])),
+    [shifts]
+  );
+  const today = toIsoDate(new Date());
 
   return (
     <DashboardLayout requiredRole="doctor">
@@ -143,7 +193,7 @@ export default function ShiftsPage() {
               Sua Escala <span className="text-[#E9C349]">Operacional</span>
             </h1>
             <p className="text-sm font-semibold text-[#44474d] dark:text-slate-300 leading-relaxed max-w-2xl">
-              Visualização sincronizada dos seus turnos no hospital sede. Solicite remanejamentos diretamente à inteligência central.
+              Calendário completo da escala publicada — navegue entre os meses e alterne entre os seus plantões e os da sua equipe. Solicite remanejamentos diretamente à inteligência central.
             </p>
           </motion.div>
 
@@ -267,13 +317,62 @@ export default function ShiftsPage() {
           </motion.div>
         )}
 
-        {/* Shifts Grid/List */}
+        {/* Month navigation and scope toggle */}
+        <div className="mb-6 flex flex-col gap-4 rounded-[2rem] bg-white dark:bg-[#0d1c32] border border-transparent dark:border-white/5 p-4 md:p-6 shadow-[0_20px_40px_-15px_rgba(4,19,41,0.04)] dark:shadow-none md:flex-row md:items-center md:justify-between">
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => goToMonth(-1)}
+              aria-label="Mês anterior"
+              className="rounded-xl bg-[#f7f9fb] dark:bg-[#041329] p-3 text-[#041329] dark:text-white transition-all hover:bg-[#e9edf3] dark:hover:bg-white/10"
+            >
+              <ChevronLeft size={18} />
+            </button>
+            <span className="min-w-[11rem] text-center text-base font-black tracking-tighter text-[#041329] dark:text-white">
+              {MONTH_LABELS[viewDate.month - 1]} {viewDate.year}
+            </span>
+            <button
+              onClick={() => goToMonth(1)}
+              aria-label="Próximo mês"
+              className="rounded-xl bg-[#f7f9fb] dark:bg-[#041329] p-3 text-[#041329] dark:text-white transition-all hover:bg-[#e9edf3] dark:hover:bg-white/10"
+            >
+              <ChevronRight size={18} />
+            </button>
+            <button
+              onClick={goToToday}
+              className="ml-2 rounded-xl px-4 py-3 text-[10px] font-black uppercase tracking-widest text-[#76849f] transition-all hover:text-[#041329] dark:hover:text-white"
+            >
+              Hoje
+            </button>
+          </div>
+
+          <div className="flex rounded-2xl bg-[#f7f9fb] dark:bg-[#041329] p-1">
+            {([
+              ['mine', 'Meus plantões'],
+              ['team', 'Escala da equipe'],
+            ] as const).map(([value, label]) => (
+              <button
+                key={value}
+                onClick={() => setScope(value)}
+                aria-pressed={scope === value}
+                className={`rounded-xl px-5 py-2.5 text-[10px] font-black uppercase tracking-widest transition-all ${
+                  scope === value
+                    ? 'bg-[#E9C349] text-[#041329] shadow-sm'
+                    : 'text-[#76849f] hover:text-[#041329] dark:hover:text-white'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Month calendar */}
         {isLoading ? (
           <div className="flex flex-col items-center justify-center py-40 space-y-8 bg-white dark:bg-[#0d1c32] rounded-[3rem] shadow-[0_20px_40px_-15px_rgba(4,19,41,0.04)] dark:shadow-none">
             <Loader size={48} className="text-[#E9C349] animate-spin" />
             <span className="text-xs font-black text-[#76849f] dark:text-slate-400 uppercase tracking-widest">Mapeando Escala Operacional</span>
           </div>
-        ) : grouped.length === 0 ? (
+        ) : slots.length === 0 ? (
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -284,77 +383,90 @@ export default function ShiftsPage() {
             </div>
             <div className="space-y-3">
               <p className="text-2xl font-black text-[#041329] dark:text-white tracking-tighter">Nenhuma Unidade Alocada</p>
-              <p className="text-sm font-semibold text-[#76849f] dark:text-slate-400 max-w-xs mx-auto">Aguardando publicação oficial do comitê diretivo para a quinzena vigente.</p>
+              <p className="text-sm font-semibold text-[#76849f] dark:text-slate-400 max-w-sm mx-auto">
+                {scope === 'mine'
+                  ? `Nenhum plantão publicado para você em ${MONTH_LABELS[viewDate.month - 1]}. Navegue entre os meses para ver o restante da escala.`
+                  : `Nenhum plantão publicado para a sua equipe em ${MONTH_LABELS[viewDate.month - 1]}.`}
+              </p>
             </div>
           </motion.div>
         ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-6">
-            {grouped.map(([date, daySlots], idx) => {
-              const { dayName, dayNum, month } = formatDate(date);
-              const isToday = date === today;
-
-              return (
-                <motion.div
-                  initial={{ opacity: 0, y: 20 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: idx * 0.1 }}
-                  key={date}
-                  className={`bg-white dark:bg-[#0d1c32] rounded-[2rem] md:rounded-[2.5rem] p-6 md:p-10 flex flex-col gap-6 md:gap-8 transition-all border shadow-[0_20px_40px_-15px_rgba(4,19,41,0.04)] dark:shadow-none ${isToday ? 'border-[#E9C349]/30 dark:border-[#E9C349]/40 ring-4 ring-[#E9C349]/5' : 'border-transparent dark:border-white/5 hover:border-[#f2f4f6] dark:hover:border-white/10'
-                    }`}
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="overflow-hidden rounded-[2rem] border border-transparent bg-white p-3 shadow-[0_20px_40px_-15px_rgba(4,19,41,0.04)] dark:border-white/5 dark:bg-[#0d1c32] dark:shadow-none md:p-5"
+          >
+            <div className="grid grid-cols-7 gap-1 md:gap-2">
+              {DAY_NAMES.map(dayName => (
+                <div
+                  key={dayName}
+                  className="pb-2 text-center text-[10px] font-black uppercase tracking-widest text-[#76849f] dark:text-slate-500"
                 >
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-6">
-                      <div className={`w-16 h-16 rounded-2xl flex flex-col items-center justify-center font-black shadow-sm ${isToday ? 'bg-[#E9C349] text-[#041329]' : 'bg-[#f7f9fb] dark:bg-[#041329] text-[#041329] dark:text-white'
-                        }`}>
-                        <span className="text-[10px] leading-tight uppercase font-bold opacity-80">{month}</span>
-                        <span className="text-2xl leading-none">{dayNum}</span>
-                      </div>
-                      <div className="space-y-1">
-                        <span className="text-sm font-black text-[#041329] dark:text-white uppercase tracking-widest">{dayName}</span>
-                        {isToday && (
-                          <span className="block text-[10px] font-black text-[#00dce5] bg-[#00dce5]/10 px-2 py-0.5 rounded-md uppercase tracking-wider w-fit">Live Status</span>
-                        )}
-                      </div>
+                  {dayName}
+                </div>
+              ))}
+
+              {weeks.flat().map(day => {
+                const isoDate = toIsoDate(day);
+                const daySlots = slotsByDate[isoDate] ?? [];
+                const isCurrentMonth = day.getMonth() === viewDate.month - 1;
+                const isToday = isoDate === today;
+
+                return (
+                  <div
+                    key={isoDate}
+                    className={`min-h-[6rem] rounded-xl border p-1.5 transition-all md:min-h-[8rem] md:p-2.5 ${
+                      isToday
+                        ? 'border-[#E9C349]/40 bg-[#E9C349]/5'
+                        : 'border-transparent bg-[#f7f9fb] dark:bg-[#041329]'
+                    } ${isCurrentMonth ? '' : 'opacity-40'}`}
+                  >
+                    <span
+                      className={`mb-1.5 block text-xs font-black tabular-nums ${
+                        isToday ? 'text-[#E9C349]' : 'text-[#041329] dark:text-white'
+                      }`}
+                    >
+                      {day.getDate()}
+                    </span>
+
+                    <div className="space-y-1">
+                      {daySlots.map(slot => {
+                        const shift = shiftByKey.get(slot.shiftType);
+                        const color = shift ? SHIFT_PALETTE[shift.color] : '#E9C349';
+                        const Icon = getShiftIcon(shift?.startTime ?? '06:00');
+                        return (
+                          <div
+                            key={slot.id}
+                            title={
+                              shift
+                                ? `${shift.label} · ${shift.startTime}—${shift.endTime}`
+                                : slot.shiftType
+                            }
+                            className="rounded-lg px-1.5 py-1"
+                            style={{ backgroundColor: `${color}1f`, color }}
+                          >
+                            <div className="flex items-center gap-1.5">
+                              <Icon size={12} strokeWidth={2.5} className="shrink-0" />
+                              <span className="truncate text-[10px] font-black uppercase tracking-wide">
+                                {shift?.label ?? slot.shiftType}
+                              </span>
+                            </div>
+                            {/* Whose shift it is only matters when colleagues are shown.
+                                doctorEmail carries the full name — see _enrich_slots. */}
+                            {scope === 'team' && slot.doctorEmail && (
+                              <span className="mt-0.5 block truncate text-[10px] font-semibold text-[#76849f] dark:text-slate-400">
+                                {slot.doctorEmail}
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
-
-                  <div className="space-y-4 border-t border-[#f2f4f6] dark:border-white/5 pt-6">
-                    {daySlots.map(slot => {
-                      const shift = shifts.find(item => item.key === slot.shiftType);
-                      const color = shift ? SHIFT_PALETTE[shift.color] : '#E9C349';
-                      const Icon = getShiftIcon(shift?.startTime ?? '06:00');
-                      return (
-                        <div key={slot.id} className="group flex flex-col gap-4 p-5 bg-[#f7f9fb] dark:bg-[#041329] rounded-2xl border border-transparent dark:border-white/5 hover:border-slate-200 dark:hover:border-white/10 transition-all">
-                          <div className="flex items-center justify-between">
-                            <div className="flex items-center gap-4">
-                              <div className="w-10 h-10 rounded-xl flex items-center justify-center shadow-sm" style={{ backgroundColor: `${color}20`, color }}>
-                                <Icon size={20} strokeWidth={2.5} />
-                              </div>
-                              <div className="space-y-1">
-                                <span className="block text-xs font-black text-[#041329] dark:text-white uppercase tracking-widest">
-                                  {shift?.label ?? slot.shiftType}
-                                </span>
-                                {shift && (
-                                  <span className="block text-[11px] font-bold text-[#76849f] dark:text-slate-400 tabular-nums">
-                                    {shift.startTime} — {shift.endTime}
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                          {slot.notes && (
-                            <p className="text-xs font-medium text-[#76849f] dark:text-slate-400 border-t border-[#e2e8f0] dark:border-white/5 pt-4 leading-relaxed line-clamp-2">
-                              {slot.notes}
-                            </p>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </motion.div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          </motion.div>
         )}
       </div>
     </DashboardLayout>

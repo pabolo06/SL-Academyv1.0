@@ -4,7 +4,7 @@ Route contract tests for /api/schedule slots.
 
 import os
 import sys
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from io import BytesIO
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -359,9 +359,7 @@ class _ExportDatabase:
                 if field.startswith("schedules."):
                     schedule_field = field.removeprefix("schedules.")
                     rows = [
-                        row
-                        for row in rows
-                        if row.get("schedules", {}).get(schedule_field) == value
+                        row for row in rows if row.get("schedules", {}).get(schedule_field) == value
                     ]
                 else:
                     rows = [row for row in rows if row.get(field) == value]
@@ -531,9 +529,15 @@ def test_billing_export_filters_scoped_slots_and_pages_after_one_thousand_rows()
             "schedule_slots": [*eligible_slots, *excluded_slots],
             "profiles": [
                 {"id": "eligible-doctor", "full_name": "Eligible professional"},
-                {"id": "other-hospital-doctor", "full_name": "Other hospital professional"},
+                {
+                    "id": "other-hospital-doctor",
+                    "full_name": "Other hospital professional",
+                },
                 {"id": "draft-doctor", "full_name": "Draft professional"},
-                {"id": "previous-month-doctor", "full_name": "Previous month professional"},
+                {
+                    "id": "previous-month-doctor",
+                    "full_name": "Previous month professional",
+                },
                 {"id": "next-month-doctor", "full_name": "Next month professional"},
             ],
         }
@@ -695,7 +699,9 @@ def test_billing_export_maps_the_row_limit_domain_error_without_file_headers() -
     assert "cache-control" not in response.headers
 
 
-def test_billing_export_fails_closed_when_rate_limiting_is_unavailable(monkeypatch) -> None:
+def test_billing_export_fails_closed_when_rate_limiting_is_unavailable(
+    monkeypatch,
+) -> None:
     monkeypatch.setattr(rate_limit_settings, "rate_limit_enabled", True)
     app.dependency_overrides[get_db] = lambda: MagicMock()
 
@@ -715,7 +721,9 @@ def test_billing_export_fails_closed_when_rate_limiting_is_unavailable(monkeypat
     assert "cache-control" not in response.headers
 
 
-def test_billing_export_returns_rate_limit_response_without_file_headers(monkeypatch) -> None:
+def test_billing_export_returns_rate_limit_response_without_file_headers(
+    monkeypatch,
+) -> None:
     monkeypatch.setattr(rate_limit_settings, "rate_limit_enabled", True)
     app.dependency_overrides[get_db] = lambda: MagicMock()
 
@@ -769,3 +777,152 @@ def test_billing_export_returns_a_centralized_500_without_file_headers() -> None
     assert response.json()["detail"]["code"] == "INTERNAL_ERROR"
     assert "content-disposition" not in response.headers
     assert "cache-control" not in response.headers
+
+
+# ── Doctor agenda: date range and month calendar ─────────────────────────────
+
+
+class _RecordingChain:
+    """Chain that returns fixed rows while recording the filters it received."""
+
+    def __init__(self, table: str, data: list[dict], calls: list[tuple]) -> None:
+        self.table = table
+        self.data = data
+        self.calls = calls
+
+    def _record(self, name, *args):
+        self.calls.append((self.table, name, *args))
+        return self
+
+    def select(self, *args, **kwargs):
+        return self._record("select", *args)
+
+    def eq(self, *args, **kwargs):
+        return self._record("eq", *args)
+
+    def gte(self, *args, **kwargs):
+        return self._record("gte", *args)
+
+    def lte(self, *args, **kwargs):
+        return self._record("lte", *args)
+
+    def lt(self, *args, **kwargs):
+        return self._record("lt", *args)
+
+    def in_(self, *args, **kwargs):
+        return self._record("in_", *args)
+
+    def is_(self, *args, **kwargs):
+        return self._record("is_", *args)
+
+    def limit(self, *args, **kwargs):
+        return self._record("limit", *args)
+
+    def order(self, *args, **kwargs):
+        return self._record("order", *args)
+
+    def execute(self):
+        response = MagicMock()
+        response.data = self.data
+        return response
+
+
+def _recording_db(tables: dict[str, list[dict]]) -> tuple[MagicMock, list[tuple]]:
+    calls: list[tuple] = []
+    db = MagicMock()
+    db.table.side_effect = lambda name: _RecordingChain(name, tables.get(name, []), calls)
+    return db, calls
+
+
+_AGENDA_SLOT = {
+    "id": "50000000-0000-0000-0000-00000000000a",
+    "schedule_id": "70000000-0000-0000-0000-00000000000a",
+    "doctor_id": DOCTOR["user_id"],
+    "team_id": "10000000-0000-0000-0000-000000000001",
+    "slot_date": "2026-10-05",
+    "shift": "morning",
+    "notes": None,
+    "created_at": "2026-09-01T12:00:00+00:00",
+}
+
+
+def test_my_shifts_accepts_an_explicit_range_and_filters_unpublished() -> None:
+    db, calls = _recording_db({"schedule_slots": [_AGENDA_SLOT]})
+    app.dependency_overrides[get_current_user] = lambda: DOCTOR
+    app.dependency_overrides[get_db] = lambda: db
+
+    response = _authenticated_get("/api/schedule/my-shifts?start=2026-10-01&end=2026-10-31", DOCTOR)
+
+    assert response.status_code == 200
+    assert [slot["id"] for slot in response.json()] == [_AGENDA_SLOT["id"]]
+    assert ("schedule_slots", "gte", "slot_date", "2026-10-01") in calls
+    assert ("schedule_slots", "lte", "slot_date", "2026-10-31") in calls
+    # Without `!inner` PostgREST filters the embed, not the row, and drafts leak.
+    assert any(call[1] == "select" and "schedules!inner" in call[2] for call in calls)
+    assert ("schedule_slots", "eq", "schedules.status", "published") in calls
+
+
+def test_my_shifts_without_range_still_returns_the_current_week() -> None:
+    db, calls = _recording_db({"schedule_slots": []})
+    app.dependency_overrides[get_current_user] = lambda: DOCTOR
+    app.dependency_overrides[get_db] = lambda: db
+
+    response = _authenticated_get("/api/schedule/my-shifts", DOCTOR)
+
+    assert response.status_code == 200
+    week_monday = date.today() - timedelta(days=date.today().weekday())
+    assert ("schedule_slots", "gte", "slot_date", week_monday.isoformat()) in calls
+
+
+def test_my_shifts_rejects_an_oversized_range() -> None:
+    db, _ = _recording_db({"schedule_slots": []})
+    app.dependency_overrides[get_current_user] = lambda: DOCTOR
+    app.dependency_overrides[get_db] = lambda: db
+
+    response = _authenticated_get("/api/schedule/my-shifts?start=2024-01-01&end=2026-12-31", DOCTOR)
+
+    assert response.status_code == 400
+    db.table.assert_not_called()
+
+
+def test_month_scope_mine_bounds_the_calendar_month_for_the_caller() -> None:
+    db, calls = _recording_db({"schedule_slots": [_AGENDA_SLOT]})
+    app.dependency_overrides[get_current_user] = lambda: DOCTOR
+    app.dependency_overrides[get_db] = lambda: db
+
+    response = _authenticated_get("/api/schedule/month?year=2026&month=10", DOCTOR)
+
+    assert response.status_code == 200
+    assert ("schedule_slots", "gte", "slot_date", "2026-10-01") in calls
+    assert ("schedule_slots", "lte", "slot_date", "2026-10-31") in calls
+    assert ("schedule_slots", "eq", "doctor_id", DOCTOR["user_id"]) in calls
+
+
+def test_month_scope_team_is_limited_to_the_doctors_active_teams() -> None:
+    team_id = "10000000-0000-0000-0000-000000000001"
+    db, calls = _recording_db(
+        {
+            "schedule_slots": [_AGENDA_SLOT],
+            "doctor_team_assignments": [{"team_id": team_id}],
+        }
+    )
+    app.dependency_overrides[get_current_user] = lambda: DOCTOR
+    app.dependency_overrides[get_db] = lambda: db
+
+    response = _authenticated_get("/api/schedule/month?year=2026&month=10&scope=team", DOCTOR)
+
+    assert response.status_code == 200
+    assert ("schedule_slots", "in_", "team_id", [team_id]) in calls
+    # The team calendar shows colleagues, so it must not narrow to the caller.
+    assert ("schedule_slots", "eq", "doctor_id", DOCTOR["user_id"]) not in calls
+
+
+def test_month_scope_team_returns_empty_when_the_doctor_has_no_team() -> None:
+    db, _ = _recording_db({"schedule_slots": [_AGENDA_SLOT], "doctor_team_assignments": []})
+    app.dependency_overrides[get_current_user] = lambda: DOCTOR
+    app.dependency_overrides[get_db] = lambda: db
+
+    response = _authenticated_get("/api/schedule/month?year=2026&month=10&scope=team", DOCTOR)
+
+    assert response.status_code == 200
+    assert response.json() == []

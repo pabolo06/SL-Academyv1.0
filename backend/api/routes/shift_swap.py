@@ -26,6 +26,7 @@ from services.idempotency_service import idempotency_service
 from services.shift_swap_service import (
     check_elite_status,
     validate_swap_constraints,
+    validate_swap_constraints_batch,
 )
 from utils.rate_limiter import (
     check_constraints_rate_limit,
@@ -545,15 +546,19 @@ async def available_doctors_for_slot(
         key=lambda item: (item.get("full_name") or "").lower(),
     )
 
+    # One batch call, not one per candidate: the per-candidate loop made ~7
+    # sequential PostgREST round-trips each, and a 35-member team timed out.
+    validations = validate_swap_constraints_batch(
+        db=db,
+        requester_id=slot["doctor_id"],
+        target_ids=[profile["id"] for profile in profiles],
+        slot_id=str(slot_id),
+        hospital_id=hospital_id,
+    )
+
     candidates: list[dict] = []
     for profile in profiles:
-        validation = validate_swap_constraints(
-            db=db,
-            requester_id=slot["doctor_id"],
-            target_id=profile["id"],
-            slot_id=str(slot_id),
-            hospital_id=hospital_id,
-        )
+        validation = validations[profile["id"]]
         blocking = [
             warning for warning in validation.warnings if warning.severity == "error"
         ]
