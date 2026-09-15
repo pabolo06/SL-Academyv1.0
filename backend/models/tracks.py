@@ -46,12 +46,52 @@ class Track(TrackBase):
         extra = "ignore"
 
 
+class TrackModuleBase(BaseModel):
+    """Base track module model"""
+
+    title: str = Field(..., min_length=1, max_length=200, description="Module title")
+    description: Optional[str] = Field(
+        None, max_length=2000, description="Module description"
+    )
+    position: int = Field(0, ge=0, description="Module position within track")
+
+
+class TrackModuleCreate(TrackModuleBase):
+    """Track module creation request"""
+
+    pass
+
+
+class TrackModuleUpdate(BaseModel):
+    """Track module update request"""
+
+    title: Optional[str] = Field(None, min_length=1, max_length=200)
+    description: Optional[str] = Field(None, max_length=2000)
+    position: Optional[int] = Field(None, ge=0)
+
+
+class TrackModule(TrackModuleBase):
+    """Track module response model"""
+
+    id: UUID
+    track_id: UUID
+    created_at: datetime
+    deleted_at: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True
+        extra = "ignore"
+
+
 class LessonBase(BaseModel):
     """Base lesson model"""
 
     title: str = Field(..., min_length=1, max_length=200, description="Lesson title")
     description: Optional[str] = Field(
         None, max_length=2000, description="Lesson description"
+    )
+    module_id: Optional[UUID] = Field(
+        None, description="Module grouping this lesson. None means ungrouped."
     )
     video_url: str = Field(..., description="Video URL")
     duration_seconds: int = Field(..., gt=0, description="Video duration in seconds")
@@ -83,6 +123,9 @@ class LessonUpdate(BaseModel):
 
     title: Optional[str] = Field(None, min_length=1, max_length=200)
     description: Optional[str] = Field(None, max_length=2000)
+    # Omitir o campo mantém o módulo atual; enviar null move a aula para "Geral".
+    # A rota distingue os dois casos por model_fields_set.
+    module_id: Optional[UUID] = None
     video_url: Optional[str] = None
     duration_seconds: Optional[int] = Field(None, gt=0)
     position: Optional[int] = Field(None, ge=0)
@@ -130,6 +173,7 @@ class LessonDetail(Lesson):
 class TrackWithLessons(Track):
     """Track with lessons list"""
 
+    modules: List[TrackModule] = []
     lessons: List[Lesson] = []
 
     class Config:

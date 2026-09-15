@@ -283,7 +283,7 @@ export default function TrackManagementPage() {
                       </div>
                     </div>
                     <div className="border border-white/10 bg-[#041329] px-3 py-2 text-[9px] font-black uppercase tracking-widest text-white">
-                      {track.lesson_count || 0} módulos
+                      {track.lesson_count || 0} aulas
                     </div>
                   </div>
 

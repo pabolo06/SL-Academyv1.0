@@ -4,8 +4,8 @@ import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { DashboardLayout } from '@/components/DashboardLayout';
-import { trackApi, trackAttachmentApi, lessonApi, testAttemptApi } from '@/lib/api';
-import { Track, TrackAttachment, Lesson } from '@/types';
+import { trackApi, trackAttachmentApi, trackModuleApi, lessonApi, testAttemptApi } from '@/lib/api';
+import { Track, TrackAttachment, TrackModule, Lesson } from '@/types';
 import { motion } from 'framer-motion';
 
 import { ArrowLeft, Clock, Play, ChevronRight, BookOpen, Lock, CheckCircle2, AlertCircle, FileText, Download } from 'lucide-react';
@@ -30,6 +30,7 @@ export default function TrackDetailClient() {
 
     const [track, setTrack] = useState<Track | null>(null);
     const [lessons, setLessons] = useState<Lesson[]>([]);
+    const [modules, setModules] = useState<TrackModule[]>([]);
     const [attachments, setAttachments] = useState<TrackAttachment[]>([]);
     const [completedIds, setCompletedIds] = useState<Set<string>>(new Set());
     const [loading, setLoading] = useState(true);
@@ -56,14 +57,16 @@ export default function TrackDetailClient() {
         try {
             setLoading(true);
             setError('');
-            const [trackData, lessonsData, completionData, attachmentsData] = await Promise.all([
+            const [trackData, lessonsData, modulesData, completionData, attachmentsData] = await Promise.all([
                 trackApi.getById(trackId),
                 lessonApi.getByTrack(trackId),
+                trackModuleApi.getByTrack(trackId).catch(() => [] as TrackModule[]),
                 testAttemptApi.getCompletedInTrack(trackId).catch(() => ({ completed_lesson_ids: [] })),
                 trackAttachmentApi.getByTrack(trackId).catch(() => []),
             ]);
             setTrack(trackData);
             setLessons(lessonsData.filter(l => !l.deleted_at).sort((a, b) => a.position - b.position));
+            setModules(modulesData.filter(m => !m.deleted_at).sort((a, b) => a.position - b.position));
             setCompletedIds(new Set(completionData.completed_lesson_ids));
             setAttachments(attachmentsData);
         } catch (err: any) {
@@ -94,6 +97,21 @@ export default function TrackDetailClient() {
             setError(err.message || 'Erro ao abrir o documento');
         }
     };
+
+    // Aulas sem módulo ficam em "Geral", no topo; depois cada módulo na ordem
+    // definida pelo gestor. A numeração segue contínua ao longo da trilha.
+    const lessonGroups: { module: TrackModule | null; lessons: Lesson[] }[] = [
+        { module: null, lessons: lessons.filter(l => !l.module_id) },
+        ...modules.map(module => ({
+            module,
+            lessons: lessons.filter(l => l.module_id === module.id),
+        })),
+    ].filter(group => group.lessons.length > 0);
+
+    const lessonNumber = new Map<string, number>();
+    lessonGroups.forEach(group =>
+        group.lessons.forEach(lesson => lessonNumber.set(lesson.id, lessonNumber.size + 1))
+    );
 
     return (
         <DashboardLayout>
@@ -194,8 +212,26 @@ export default function TrackDetailClient() {
                                     <p className="text-sm font-semibold text-[#76849f] dark:text-slate-400">Novas unidades clínicas serão operacionalizadas em breve nesta trilha.</p>
                                 </div>
                             ) : (
-                                <div className="grid grid-cols-1 gap-4">
-                                    {lessons.map((lesson, index) => (
+                                <div className="space-y-10">
+                                  {lessonGroups.map(({ module, lessons: groupLessons }) => (
+                                    <div key={module?.id || 'ungrouped'} className="space-y-4">
+                                        {module && (
+                                            <div className="flex items-baseline gap-4 ml-2">
+                                                <h3 className="text-xs font-black text-[#041329] dark:text-white uppercase tracking-[0.25em]">
+                                                    {module.title}
+                                                </h3>
+                                                <span className="text-[10px] font-black text-[#76849f] dark:text-slate-500 uppercase tracking-widest">
+                                                    {groupLessons.length} {groupLessons.length === 1 ? 'aula' : 'aulas'}
+                                                </span>
+                                            </div>
+                                        )}
+                                        {module?.description && (
+                                            <p className="text-sm font-medium text-[#76849f] dark:text-slate-400 ml-2 -mt-2">
+                                                {module.description}
+                                            </p>
+                                        )}
+                                        <div className="grid grid-cols-1 gap-4">
+                                    {groupLessons.map((lesson, index) => (
                                         <motion.div
                                             initial={{ opacity: 0, scale: 0.98 }}
                                             animate={{ opacity: 1, scale: 1 }}
@@ -226,14 +262,14 @@ export default function TrackDetailClient() {
                                                         <CheckCircle2 size={28} className="text-[#22c55e]" strokeWidth={2} />
                                                     ) : (
                                                         <span className="text-2xl font-black text-[#041329]/20 dark:text-white/20 group-hover:text-[#00dce5] transition-colors relative z-10">
-                                                            {(index + 1).toString().padStart(2, '0')}
+                                                            {(lessonNumber.get(lesson.id) || index + 1).toString().padStart(2, '0')}
                                                         </span>
                                                     )}
                                                 </div>
 
                                                 <div className="flex-1 space-y-2">
                                                     <div className="flex items-center gap-4 mb-1">
-                                                        <span className="text-[10px] font-black text-[#E9C349] uppercase tracking-[0.2em] bg-[#E9C349]/10 px-2 py-0.5 rounded-md">Módulo Clínico</span>
+                                                        <span className="text-[10px] font-black text-[#E9C349] uppercase tracking-[0.2em] bg-[#E9C349]/10 px-2 py-0.5 rounded-md">Aula Clínica</span>
                                                         {completedIds.has(lesson.id) && (
                                                             <span className="text-[10px] font-black text-[#22c55e] uppercase tracking-[0.2em] bg-[#22c55e]/10 px-2 py-0.5 rounded-md">Concluído</span>
                                                         )}
@@ -265,6 +301,9 @@ export default function TrackDetailClient() {
                                             </Link>
                                         </motion.div>
                                     ))}
+                                        </div>
+                                    </div>
+                                  ))}
                                 </div>
                             )}
                         </div>

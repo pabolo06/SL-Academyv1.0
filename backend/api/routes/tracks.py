@@ -19,6 +19,9 @@ from models.tracks import (
     Track,
     TrackAttachment,
     TrackCreate,
+    TrackModule,
+    TrackModuleCreate,
+    TrackModuleUpdate,
     TrackUpdate,
     TrackWithLessons,
 )
@@ -97,7 +100,7 @@ async def get_track(
     try:
         response = (
             db.table("tracks")
-            .select("*, lessons(*)")
+            .select("*, lessons(*), track_modules(*)")
             .eq("id", str(track_id))
             .is_("deleted_at", "null")
             .single()
@@ -118,9 +121,22 @@ async def get_track(
         # Extract lessons and remove from track_data to avoid duplicate kwarg in Pydantic model
         raw_lessons = track_data.pop("lessons", [])
         lessons = [lesson for lesson in raw_lessons if lesson.get("deleted_at") is None]
-        lessons.sort(key=lambda x: x.get("position", x.get("order", 0)))
 
-        return TrackWithLessons(**track_data, lessons=lessons)
+        raw_modules = track_data.pop("track_modules", [])
+        modules = [module for module in raw_modules if module.get("deleted_at") is None]
+        modules.sort(key=lambda x: (x.get("position", 0), x.get("created_at") or ""))
+
+        # Aulas sem módulo primeiro ("Geral"), depois cada módulo na sua ordem.
+        # Espelha o ORDER BY de get_mandatory_campaign_next_lesson.
+        module_rank = {module["id"]: index for index, module in enumerate(modules)}
+        lessons.sort(
+            key=lambda x: (
+                module_rank.get(x.get("module_id"), -1),
+                x.get("position", x.get("order", 0)),
+            )
+        )
+
+        return TrackWithLessons(**track_data, modules=modules, lessons=lessons)
 
     except HTTPException:
         raise
@@ -333,6 +349,222 @@ def _get_attachment_or_404(db: Client, track_id: UUID, attachment_id: UUID) -> d
             status_code=status.HTTP_404_NOT_FOUND, detail="Attachment not found"
         )
     return response.data[0]
+
+
+def _get_module_or_404(db: Client, track_id: UUID, module_id: UUID) -> dict:
+    """Return the module if visible to the caller (RLS applies), else 404."""
+    response = (
+        db.table("track_modules")
+        .select("*")
+        .eq("id", str(module_id))
+        .eq("track_id", str(track_id))
+        .is_("deleted_at", "null")
+        .limit(1)
+        .execute()
+    )
+    if not response.data:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Module not found"
+        )
+    return response.data[0]
+
+
+@router.get("/{track_id}/modules", response_model=List[TrackModule])
+async def list_track_modules(
+    track_id: UUID,
+    current_user: dict = Depends(get_current_user),
+    db: Client = Depends(get_db),
+):
+    """List the modules of a track, ordered by position."""
+    try:
+        _get_visible_track_or_404(db, track_id)
+
+        response = (
+            db.table("track_modules")
+            .select("*")
+            .eq("track_id", str(track_id))
+            .is_("deleted_at", "null")
+            .order("position", desc=False)
+            .execute()
+        )
+        return [TrackModule(**module) for module in response.data]
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error listing modules for track {track_id}: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=INTERNAL_ERROR_MESSAGE,
+        )
+
+
+@router.post(
+    "/{track_id}/modules",
+    response_model=TrackModule,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_track_module(
+    track_id: UUID,
+    module: TrackModuleCreate,
+    current_user: dict = Depends(require_role("manager")),
+    db: Client = Depends(get_db),
+):
+    """Create a module inside a track (manager only)."""
+    try:
+        _get_visible_track_or_404(db, track_id)
+
+        response = (
+            db.table("track_modules")
+            .insert(
+                {
+                    "track_id": str(track_id),
+                    "title": module.title,
+                    "description": module.description,
+                    "position": module.position,
+                }
+            )
+            .execute()
+        )
+
+        if not response.data:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=INTERNAL_ERROR_MESSAGE,
+            )
+
+        await invalidate_cache(f"lessons:get_track_lessons:*{track_id}*")
+
+        logger.info(
+            f"Track module created: {response.data[0]['id']} by {current_user['email']}"
+        )
+
+        return TrackModule(**response.data[0])
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error creating module for track {track_id}: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=INTERNAL_ERROR_MESSAGE,
+        )
+
+
+@router.patch("/{track_id}/modules/{module_id}", response_model=TrackModule)
+async def update_track_module(
+    track_id: UUID,
+    module_id: UUID,
+    module_update: TrackModuleUpdate,
+    current_user: dict = Depends(require_role("manager")),
+    db: Client = Depends(get_db),
+):
+    """Update a module (manager only)."""
+    try:
+        _get_visible_track_or_404(db, track_id)
+        _get_module_or_404(db, track_id, module_id)
+
+        update_data = module_update.model_dump(exclude_unset=True)
+        if not update_data:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, detail="No fields to update"
+            )
+
+        response = (
+            db.table("track_modules")
+            .update(update_data)
+            .eq("id", str(module_id))
+            .eq("track_id", str(track_id))
+            .is_("deleted_at", "null")
+            .execute()
+        )
+
+        if not response.data:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Module not found"
+            )
+
+        await invalidate_cache(f"lessons:get_track_lessons:*{track_id}*")
+
+        logger.info(f"Track module updated: {module_id} by {current_user['email']}")
+
+        return TrackModule(**response.data[0])
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error updating module {module_id}: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=INTERNAL_ERROR_MESSAGE,
+        )
+
+
+@router.delete(
+    "/{track_id}/modules/{module_id}", status_code=status.HTTP_204_NO_CONTENT
+)
+async def delete_track_module(
+    track_id: UUID,
+    module_id: UUID,
+    current_user: dict = Depends(require_role("manager")),
+    db: Client = Depends(get_db),
+    admin_db: Client = Depends(get_admin_db),
+):
+    """
+    Soft delete a module (manager only).
+
+    As aulas do módulo não são apagadas: voltam para o grupo "Geral" da trilha.
+    Excluir o agrupamento não pode custar o conteúdo.
+    """
+    try:
+        from datetime import datetime
+
+        _get_visible_track_or_404(db, track_id)
+        _get_module_or_404(db, track_id, module_id)
+
+        # Desvincula as aulas antes do soft delete: o trigger
+        # validate_lesson_module_track rejeita module_id apontando para módulo
+        # já deletado, e a FK é ON DELETE SET NULL, que não dispara em soft
+        # delete.
+        (
+            admin_db.table("lessons")
+            .update({"module_id": None}, returning=ReturnMethod.minimal)
+            .eq("module_id", str(module_id))
+            .eq("track_id", str(track_id))
+            .execute()
+        )
+
+        # Soft delete com service role + return=minimal: um update RLS com o
+        # return=representation padrão tentaria reler a linha, que a policy de
+        # SELECT já esconde, resultando em 404/500 falso.
+        (
+            admin_db.table("track_modules")
+            .update(
+                {"deleted_at": datetime.utcnow().isoformat()},
+                returning=ReturnMethod.minimal,
+            )
+            .eq("id", str(module_id))
+            .eq("track_id", str(track_id))
+            .is_("deleted_at", "null")
+            .execute()
+        )
+
+        await invalidate_cache(f"lessons:get_track_lessons:*{track_id}*")
+
+        logger.info(
+            f"Track module soft deleted: {module_id} by {current_user['email']}"
+        )
+
+        return None
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error deleting module {module_id}: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=INTERNAL_ERROR_MESSAGE,
+        )
 
 
 @router.get("/{track_id}/attachments", response_model=List[TrackAttachment])

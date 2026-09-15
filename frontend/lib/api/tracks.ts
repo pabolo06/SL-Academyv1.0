@@ -3,6 +3,7 @@ import {
   LessonCompletionInput,
   Track,
   TrackAttachment,
+  TrackModule,
   Lesson,
   LessonDetail,
   Question,
@@ -63,6 +64,23 @@ export const trackAttachmentApi = {
     fetchApi<void>(`/api/tracks/${trackId}/attachments/${attachmentId}`, { method: 'DELETE' }),
   getDownloadUrl: (trackId: string, attachmentId: string) =>
     fetchApi<{ url: string }>(`/api/tracks/${trackId}/attachments/${attachmentId}/download`),
+};
+
+export const trackModuleApi = {
+  getByTrack: (trackId: string, options: RequestInit = {}) =>
+    fetchApi<TrackModule[]>(`/api/tracks/${trackId}/modules`, options),
+  create: (trackId: string, data: Partial<TrackModule>) =>
+    fetchApi<TrackModule>(`/api/tracks/${trackId}/modules`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  update: (trackId: string, moduleId: string, data: Partial<TrackModule>) =>
+    fetchApi<TrackModule>(`/api/tracks/${trackId}/modules/${moduleId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
+  delete: (trackId: string, moduleId: string) =>
+    fetchApi<void>(`/api/tracks/${trackId}/modules/${moduleId}`, { method: 'DELETE' }),
 };
 
 export const lessonApi = {

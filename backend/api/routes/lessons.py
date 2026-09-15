@@ -5,7 +5,7 @@ Handles lesson CRUD operations with ordering and RBAC
 
 import logging
 from datetime import datetime
-from typing import List, Optional
+from typing import List, Optional, Union
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
@@ -27,6 +27,66 @@ from .manager import _validate_mutation_source
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+
+def _assert_module_belongs_to_track(
+    db: Client, module_id: Optional[UUID], track_id: Union[UUID, str]
+) -> None:
+    """Reject a module that does not exist or belongs to another track.
+
+    O trigger validate_lesson_module_track (migration 064) já fecha essa porta no
+    banco, mas ali o erro chega como 500. Aqui vira 400/404 com mensagem útil.
+    """
+    if module_id is None:
+        return
+
+    response = (
+        db.table("track_modules")
+        .select("id")
+        .eq("id", str(module_id))
+        .eq("track_id", str(track_id))
+        .is_("deleted_at", "null")
+        .limit(1)
+        .execute()
+    )
+    if not response.data:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Module not found in this track",
+        )
+
+
+def _assert_position_available(
+    db: Client,
+    track_id: Union[UUID, str],
+    module_id: Union[UUID, str, None],
+    position: int,
+    exclude_lesson_id: Optional[UUID] = None,
+) -> None:
+    """Enforce one lesson per position within the same module.
+
+    A unicidade é por (trilha, módulo), não por trilha: duas aulas em módulos
+    diferentes podem — e devem — ocupar a posição 1.
+    """
+    query = (
+        db.table("lessons")
+        .select("id")
+        .eq("track_id", str(track_id))
+        .eq("position", position)
+        .is_("deleted_at", "null")
+    )
+    if module_id is None:
+        query = query.is_("module_id", "null")
+    else:
+        query = query.eq("module_id", str(module_id))
+    if exclude_lesson_id is not None:
+        query = query.neq("id", str(exclude_lesson_id))
+
+    if query.execute().data:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Lesson with position {position} already exists in this module",
+        )
 
 
 def _require_completion_idempotency_key(value: Optional[str]) -> str:
@@ -143,7 +203,8 @@ async def get_track_lessons(
     """
     Get all lessons for a track
 
-    Returns lessons ordered by position field
+    Returns lessons ordered by module then position; ungrouped lessons come
+    first, which is how they are rendered under "Geral".
     Automatically filtered by hospital_id via RLS
     Cached for 10 minutes
     """
@@ -163,12 +224,15 @@ async def get_track_lessons(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Track not found"
             )
 
-        # Get lessons ordered by position field
+        # Agrupa por módulo com as aulas sem módulo ("Geral") no topo. A ordem
+        # entre módulos não sai daqui — é o frontend que ordena os grupos por
+        # track_modules.position; aqui só garantimos a ordem dentro do grupo.
         response = (
             db.table("lessons")
             .select("*")
             .eq("track_id", str(track_id))
             .is_("deleted_at", "null")
+            .order("module_id", desc=False, nullsfirst=True)
             .order("position", desc=False)
             .execute()
         )
@@ -278,21 +342,14 @@ async def create_lesson(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Track not found"
             )
 
-        # Check for duplicate position in track
-        existing_order = (
-            db.table("lessons")
-            .select("id")
-            .eq("track_id", str(lesson.track_id))
-            .eq("position", lesson.position)
-            .is_("deleted_at", "null")
-            .execute()
-        )
+        _assert_module_belongs_to_track(db, lesson.module_id, lesson.track_id)
 
-        if existing_order.data:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Lesson with position {lesson.position} already exists in this track",
-            )
+        _assert_position_available(
+            db,
+            track_id=lesson.track_id,
+            module_id=lesson.module_id,
+            position=lesson.position,
+        )
 
         # Create lesson
         response = (
@@ -300,6 +357,7 @@ async def create_lesson(
             .insert(
                 {
                     "track_id": str(lesson.track_id),
+                    "module_id": str(lesson.module_id) if lesson.module_id else None,
                     "title": lesson.title,
                     "description": lesson.description,
                     "video_url": lesson.video_url,
@@ -356,7 +414,7 @@ async def update_lesson(
         # Get current lesson
         current_lesson = (
             db.table("lessons")
-            .select("track_id, position")
+            .select("track_id, module_id, position")
             .eq("id", str(lesson_id))
             .is_("deleted_at", "null")
             .single()
@@ -368,6 +426,8 @@ async def update_lesson(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Lesson not found"
             )
 
+        track_id = current_lesson.data["track_id"]
+
         # Build update data
         update_data = {}
         if lesson_update.title is not None:
@@ -378,25 +438,42 @@ async def update_lesson(
             update_data["video_url"] = lesson_update.video_url
         if lesson_update.duration_seconds is not None:
             update_data["duration_seconds"] = lesson_update.duration_seconds
+
+        # Omitir module_id mantém o módulo atual; enviar null move para "Geral".
+        module_changed = "module_id" in lesson_update.model_fields_set
+        if module_changed:
+            _assert_module_belongs_to_track(db, lesson_update.module_id, track_id)
+            update_data["module_id"] = (
+                str(lesson_update.module_id) if lesson_update.module_id else None
+            )
+
+        target_module_id = (
+            lesson_update.module_id
+            if module_changed
+            else current_lesson.data["module_id"]
+        )
+
         if lesson_update.position is not None:
-            # Check for duplicate position in track
-            if lesson_update.position != current_lesson.data["position"]:
-                existing_order = (
-                    db.table("lessons")
-                    .select("id")
-                    .eq("track_id", current_lesson.data["track_id"])
-                    .eq("position", lesson_update.position)
-                    .is_("deleted_at", "null")
-                    .execute()
-                )
-
-                if existing_order.data:
-                    raise HTTPException(
-                        status_code=status.HTTP_400_BAD_REQUEST,
-                        detail=f"Lesson with position {lesson_update.position} already exists in this track",
-                    )
-
             update_data["position"] = lesson_update.position
+
+        # Revalida a posição sempre que a aula muda de módulo, mesmo com a
+        # posição inalterada: a posição 1 pode já estar ocupada no destino.
+        target_position = (
+            lesson_update.position
+            if lesson_update.position is not None
+            else current_lesson.data["position"]
+        )
+        if module_changed or (
+            lesson_update.position is not None
+            and lesson_update.position != current_lesson.data["position"]
+        ):
+            _assert_position_available(
+                db,
+                track_id=track_id,
+                module_id=target_module_id,
+                position=target_position,
+                exclude_lesson_id=lesson_id,
+            )
 
         if not update_data:
             raise HTTPException(

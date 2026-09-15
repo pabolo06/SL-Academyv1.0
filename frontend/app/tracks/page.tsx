@@ -93,7 +93,7 @@ export default function TracksPage() {
               Protocolos <span className="text-[#00dce5]">Clínicos</span>
             </h1>
             <p className="text-sm font-semibold text-[#44474d] dark:text-slate-300 leading-relaxed max-w-2xl">
-              Diretrizes operacionais e materiais de treinamento sincronizados com o Oslo Core. Selecione um módulo para iniciar o aprimoramento contínuo.
+              Diretrizes operacionais e materiais de treinamento sincronizados com o Oslo Core. Selecione uma trilha para iniciar o aprimoramento contínuo.
             </p>
           </motion.div>
 
@@ -231,7 +231,7 @@ export default function TracksPage() {
                           {isComplete ? <CheckCircle2 size={12} strokeWidth={3} /> : <Play size={12} strokeWidth={3} className="ml-0.5" />}
                         </div>
                         <span className="text-[11px] font-black text-[#041329] dark:text-white uppercase tracking-widest">
-                          {total} {total === 1 ? 'Módulo' : 'Módulos'}
+                          {total} {total === 1 ? 'Aula' : 'Aulas'}
                         </span>
                       </div>
                       <div className={`w-10 h-10 rounded-full flex items-center justify-center shadow-sm transition-colors ${

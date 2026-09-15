@@ -50,9 +50,21 @@ export interface TrackAttachment {
   created_at: string;
 }
 
+export interface TrackModule {
+  id: string;
+  track_id: string;
+  title: string;
+  description?: string;
+  position: number;
+  created_at: string;
+  deleted_at?: string;
+}
+
 export interface Lesson {
   id: string;
   track_id: string;
+  /** Módulo que agrupa a aula. null = aula solta, exibida em "Geral". */
+  module_id?: string | null;
   title: string;
   description?: string;
   video_url: string;
