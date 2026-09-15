@@ -212,6 +212,7 @@ from api.routes import (
     manager,
     monitoring,
     occupational,
+    on_call,
     pa_results,
     questions,
     rostering,
@@ -264,6 +265,7 @@ app.include_router(
     health.router, prefix="/api"
 )  # /api/healthz/worker — aligns with frontend proxy /api/*
 app.include_router(shift_swap.router)  # prefix="/api/shift-swap" already set in router
+app.include_router(on_call.router)  # prefix="/api/on-call" already set in router
 
 logger.info("All routers imported and registered successfully")
 

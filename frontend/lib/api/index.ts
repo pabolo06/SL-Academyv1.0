@@ -30,6 +30,7 @@ export {
 } from './tracks';
 export { indicatorApi, occupationalApi, watcherApi, feedbackApi } from './indicators';
 export { shiftSwapApi } from './shift_swap';
+export { onCallApi, formatPhone, whatsappLink } from './on_call';
 export { cockpitApi } from './cockpit';
 export { managerApi } from './manager';
 export { teamsApi } from './teams';

@@ -5,7 +5,7 @@ import { usePathname } from 'next/navigation';
 import {
   LayoutDashboard, BookOpen, Calendar, HelpCircle,
   Settings, MessageSquare, ArrowLeftRight,
-  Users, Stethoscope, Gauge, ClipboardList, UserRoundCheck, BarChart3
+  Users, Stethoscope, Gauge, ClipboardList, UserRoundCheck, BarChart3, PhoneCall
 } from 'lucide-react';
 import { useAuth } from '@/lib/hooks/useAuth';
 
@@ -20,6 +20,7 @@ export function Sidebar() {
     { name: 'Minha equipe', href: '/my-team', icon: UserRoundCheck },
     { name: 'Trilhas', href: '/tracks', icon: BookOpen },
     { name: 'Escala', href: '/shifts', icon: Calendar },
+    { name: 'Sobreaviso', href: '/on-call', icon: PhoneCall },
     { name: 'Troca de Plantão', href: '/shifts/swap', icon: ArrowLeftRight },
     { name: 'Dúvidas', href: '/doubts', icon: HelpCircle },
   ];
@@ -30,6 +31,7 @@ export function Sidebar() {
     { name: 'Resultados do PA', href: '/manager/pa-results', icon: BarChart3 },
     { name: 'Painel de Escala IA', href: '/manager/rostering', icon: ArrowLeftRight },
     { name: 'Escala Operacional', href: '/manager/schedule', icon: Calendar },
+    { name: 'Escala de Sobreaviso', href: '/manager/on-call', icon: PhoneCall },
     { name: 'Trocas de Plantão', href: '/manager/shift-swaps', icon: ArrowLeftRight },
     { name: 'Trilhas', href: '/manager/tracks', icon: Settings },
     { name: 'Equipe Hospitalar', href: '/manager/users', icon: Users },

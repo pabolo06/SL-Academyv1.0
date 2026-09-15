@@ -81,6 +81,62 @@ export interface LessonDetail extends Lesson {
   post_test_questions_count?: number;
 }
 
+// On-Call (Sobreaviso) Types
+
+export interface OnCallSpecialty {
+  id: string;
+  name: string;
+  position: number;
+  is_active: boolean;
+  created_at?: string;
+}
+
+export interface OnCallContact {
+  id: string;
+  specialty_id: string;
+  full_name: string;
+  /** Sempre em E.164 (+5511999998888) — o backend normaliza na escrita. */
+  phone: string;
+  crm?: string | null;
+  notes?: string | null;
+  profile_id?: string | null;
+  is_active: boolean;
+  created_at?: string;
+}
+
+export interface OnCallAssignment {
+  id: string;
+  specialty_id: string;
+  specialty_name: string;
+  contact_id: string;
+  contact_name: string;
+  phone: string;
+  crm?: string | null;
+  starts_at: string;
+  ends_at: string;
+  notes?: string | null;
+}
+
+export interface OnCallNowEntry {
+  specialty_id: string;
+  specialty_name: string;
+  /** Vazio = especialidade sem cobertura agora (diferente de não cadastrada). */
+  on_call: OnCallAssignment[];
+}
+
+export interface OnCallNowResponse {
+  as_of: string;
+  timezone: string;
+  specialties: OnCallNowEntry[];
+}
+
+export interface OnCallRosterResponse {
+  start: string;
+  end: string;
+  timezone: string;
+  assignments: OnCallAssignment[];
+}
+
 // Schedule and Shift Types
 
 /**
