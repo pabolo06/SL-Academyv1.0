@@ -5,7 +5,7 @@ Business logic, hard-rule validation, and Elite auto-approval scoring.
 
 import logging
 from datetime import date, timedelta
-from typing import Iterable, List, Optional, Tuple
+from typing import Iterable, Optional, Tuple
 
 from supabase import Client
 
@@ -22,7 +22,8 @@ logger = logging.getLogger(__name__)
 _MINUTES_PER_DAY = 24 * 60
 _MIN_REST_MINUTES = 11 * 60
 
-# Max shifts per week before workload warning (configurable here)
+# Max shifts per week before workload warning (configurable here). Nunca foi um
+# veto: a partir daqui a troca só é sinalizada, nunca recusada.
 _MAX_WEEKLY_SHIFTS = 5
 
 # PostgREST sends `in_` filters on the query string, so a whole team of ids in a
@@ -49,48 +50,6 @@ def _get_hospital_schedule_ids(db: Client, hospital_id: str) -> list[str]:
     except Exception as e:
         logger.error(f"_get_hospital_schedule_ids error: {e}")
         raise
-
-
-def get_available_doctors(
-    db: Client,
-    slot_date: date,
-    hospital_id: str,
-    exclude_doctor_id: str,
-) -> List[dict]:
-    """
-    Returns doctors in the hospital who have no slot on slot_date.
-    Excludes the requesting doctor.
-    """
-    try:
-        schedule_ids = _get_hospital_schedule_ids(db, hospital_id)
-        if not schedule_ids:
-            busy_ids = set()
-        else:
-            busy_resp = (
-                db.table("schedule_slots")
-                .select("doctor_id")
-                .eq("slot_date", slot_date.isoformat())
-                .in_("schedule_id", schedule_ids)
-                .execute()
-            )
-            busy_ids = {row["doctor_id"] for row in (busy_resp.data or [])}
-
-        busy_ids.add(exclude_doctor_id)
-
-        doctors_resp = (
-            db.table("profiles")
-            .select("id, full_name")
-            .eq("hospital_id", hospital_id)
-            .eq("role", "doctor")
-            .is_("deleted_at", "null")
-            .execute()
-        )
-        available = [d for d in (doctors_resp.data or []) if d["id"] not in busy_ids]
-        return available
-
-    except Exception as e:
-        logger.error(f"get_available_doctors error: {e}")
-        return []
 
 
 # ── Hard Rules Validation ─────────────────────────────────────────────────────
@@ -147,11 +106,21 @@ def validate_swap_constraints_batch(
     candidates in one query instead, so the number of round-trips is bounded by
     the number of rules, not by team size.
 
+    Rules 1-3 are informative: they produce warnings the manager sees on the swap
+    screen, but they no longer block the swap. O hospital escala o mesmo médico em
+    manhã, tarde e noite do mesmo dia, então tratar plantão no mesmo dia ou
+    intervalo curto como erro impedia trocas legítimas. A leitura de fadiga
+    continua sendo feita, só deixou de ser veto — quem decide é o gestor, com o
+    burnout analyzer como segundo sinal.
+
+    Only rule 4 still blocks, because trocar plantão com quem não é médico não é
+    uma decisão de escala, é um furo de autorização.
+
     Rules:
-      1. Schedule conflict — target already has a slot on the same day
-      2. 11h minimum rest — consecutive shifts must be separated by >= 11h
-      3. Weekly workload — neither doctor exceeds _MAX_WEEKLY_SHIFTS in same week
-      4. Role/specialty match — both doctors must be doctors (role guard)
+      1. Schedule conflict — target already has a slot on the same day (warning)
+      2. 11h minimum rest — consecutive shifts separated by < 11h (warning)
+      3. Weekly workload — doctor exceeds _MAX_WEEKLY_SHIFTS in same week (warning)
+      4. Role/specialty match — both doctors must be doctors (blocking)
     """
     # Deduplicate while keeping the caller's ordering.
     targets = list(dict.fromkeys(target_ids))
@@ -220,10 +189,9 @@ def validate_swap_constraints_batch(
                     SwapConstraintWarning(
                         code="TARGET_CONFLICT",
                         message=f"Médico alvo já possui plantão em {slot_date.isoformat()}.",
-                        severity="error",
+                        severity="warning",
                     )
                 )
-                is_valid[target_id] = False
     except Exception:
         logger.warning("validate_swap_constraints: Rule 1 (conflict) check failed", exc_info=True)
         block_all("VALIDATION_ERROR", "Não foi possível validar conflito de agenda.")
@@ -245,8 +213,6 @@ def validate_swap_constraints_batch(
                 shift_windows=shift_windows,
             )
             warnings[target_id].extend(rest_warnings)
-            if any(w.code == "REST_VIOLATION" and w.severity == "error" for w in rest_warnings):
-                is_valid[target_id] = False
     except Exception:
         logger.warning("validate_swap_constraints: Rule 2 (rest) check failed", exc_info=True)
         block_all(
@@ -462,7 +428,7 @@ def _evaluate_rest(
                         f"(mínimo exigido: 11h). "
                         f"Conflito com plantão em {adj_date.isoformat()} ({adj_shift})."
                     ),
-                    severity="error",
+                    severity="warning",
                 )
             )
     return warnings

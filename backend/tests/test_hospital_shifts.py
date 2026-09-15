@@ -171,7 +171,7 @@ class TestRestRuleUsesConfiguredHours:
 
         assert not any(w.code == "REST_VIOLATION" for w in warnings)
 
-    def test_custom_shift_violating_rest_is_blocked(self):
+    def test_custom_shift_violating_rest_is_flagged(self):
         # Night ends 06:00, custom shift starts 12:00 → only 6h gap.
         warnings = self._run(
             windows={"night": (22 * 60, 6 * 60), "custom": (12 * 60, 20 * 60)},
@@ -181,7 +181,8 @@ class TestRestRuleUsesConfiguredHours:
 
         violations = [w for w in warnings if w.code == "REST_VIOLATION"]
         assert violations, "expected the configured hours to trigger the rest rule"
-        assert violations[0].severity == "error"
+        # Sinaliza a fadiga sem vetar a troca — quem decide é o gestor.
+        assert violations[0].severity == "warning"
 
     def test_half_hour_gap_is_reported_with_minutes(self):
         # Night ends 06:30, custom shift starts 15:00 → 8h30 gap.

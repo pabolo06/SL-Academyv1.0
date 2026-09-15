@@ -761,17 +761,58 @@ class TestApproveSwapRequest:
 
     # ── Hard Rules block approval ─────────────────────────────────────────────
 
-    def test_hard_rules_violation_returns_422(self):
-        """validate_swap_constraints returns is_valid=False → 422."""
+    def _approve_with_validation(self, validation):
+        """Drive the approval endpoint with a canned validation result."""
         _override_user(MOCK_MANAGER)
 
         db = MagicMock()
         db.table.return_value = _chainable_exec([_SWAP_RECORD])
         _override_db(db)
 
+        patches = _auth_patches(MOCK_MANAGER)
+        with patches[0], patches[1]:
+            with patch(
+                "api.routes.shift_swap.validate_swap_constraints",
+                return_value=validation,
+            ):
+                with patch(
+                    "services.idempotency_service.IdempotencyService.check_and_execute",
+                    side_effect=lambda **kw: kw["handler"](),
+                ):
+                    return client.post(f"/api/shift-swap/approve/{REQ_ID}")
+
+    def test_role_mismatch_returns_422(self):
+        """Trocar plantão com quem não é médico continua sendo recusado."""
         from models.shift_swap import SwapConstraintWarning, SwapValidationResult
 
         blocked = SwapValidationResult(
+            is_valid=False,
+            warnings=[
+                SwapConstraintWarning(
+                    code="ROLE_MISMATCH",
+                    message="Ambos os profissionais devem ser médicos.",
+                    severity="error",
+                )
+            ],
+        )
+
+        resp = self._approve_with_validation(blocked)
+
+        assert resp.status_code == 422
+        detail = resp.json()["detail"]
+        assert "errors" in detail
+
+    def test_same_day_conflict_does_not_block_approval(self):
+        """Plantão no mesmo dia é aviso ao gestor, não impedimento.
+
+        O warning chega aqui como severity='error' de propósito: é o cenário que
+        o serviço não produz mais, mas que uma regressão poderia reintroduzir. A
+        aprovação não pode devolver 422, porque o gestor escala o mesmo médico em
+        mais de um turno no mesmo dia deliberadamente.
+        """
+        from models.shift_swap import SwapConstraintWarning, SwapValidationResult
+
+        flagged = SwapValidationResult(
             is_valid=False,
             warnings=[
                 SwapConstraintWarning(
@@ -782,20 +823,9 @@ class TestApproveSwapRequest:
             ],
         )
 
-        patches = _auth_patches(MOCK_MANAGER)
-        with patches[0], patches[1]:
-            with patch(
-                "api.routes.shift_swap.validate_swap_constraints", return_value=blocked
-            ):
-                with patch(
-                    "services.idempotency_service.IdempotencyService.check_and_execute",
-                    side_effect=lambda **kw: kw["handler"](),
-                ):
-                    resp = client.post(f"/api/shift-swap/approve/{REQ_ID}")
+        resp = self._approve_with_validation(flagged)
 
-        assert resp.status_code == 422
-        detail = resp.json()["detail"]
-        assert "errors" in detail
+        assert resp.status_code != 422
 
     # ── Race condition: RPC says swap_not_pending → 409 ──────────────────────
 

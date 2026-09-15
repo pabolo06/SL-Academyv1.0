@@ -671,9 +671,11 @@ async def approve_swap_request(
             # SLOT_NOT_FOUND can occur when the service client has limited visibility
             # (sb_secret_ key falling back to anon). The atomic RPC runs in a transaction
             # with SELECT FOR UPDATE and is the true final check for slot state.
-            # ROLE_MISMATCH is already handled in the service layer (only fires when
-            # profiles are readable AND roles are wrong). So block only on business rules.
-            blocking_codes = {"TARGET_CONFLICT", "REST_VIOLATION", "ROLE_MISMATCH"}
+            #
+            # TARGET_CONFLICT e REST_VIOLATION saíram desta lista: plantão no mesmo dia
+            # e intervalo curto viraram aviso ao gestor, não impedimento. Se o gestor
+            # está aprovando, ele já viu os avisos na tela e decidiu.
+            blocking_codes = {"ROLE_MISMATCH"}
             blocking = [
                 w
                 for w in validation.warnings

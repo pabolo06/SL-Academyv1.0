@@ -183,7 +183,12 @@ class TestValidateSwapConstraintsHardBlocks:
         assert result.is_valid is False
         assert any(w.code == "SLOT_NOT_FOUND" for w in result.warnings)
 
-    def test_target_conflict_blocks(self):
+    def test_target_conflict_warns_without_blocking(self):
+        """Plantão no mesmo dia é sinalizado, não recusado.
+
+        O hospital escala o mesmo médico em manhã, tarde e noite do mesmo dia, e
+        tratar isso como erro impedia trocas legítimas.
+        """
         db = _mock_db(
             {"schedule_slots_conflict": [{"id": "other-slot", "doctor_id": TARGET_ID}]}
         )
@@ -194,8 +199,10 @@ class TestValidateSwapConstraintsHardBlocks:
             slot_id=SLOT_ID,
             hospital_id=HOSPITAL_ID,
         )
-        assert result.is_valid is False
-        assert any(w.code == "TARGET_CONFLICT" for w in result.warnings)
+        assert result.is_valid is True
+        conflicts = [w for w in result.warnings if w.code == "TARGET_CONFLICT"]
+        assert conflicts, "o gestor precisa continuar vendo o plantão no mesmo dia"
+        assert all(w.severity == "warning" for w in conflicts)
 
     def test_role_mismatch_blocks(self):
         db = _mock_db(
@@ -216,7 +223,7 @@ class TestValidateSwapConstraintsHardBlocks:
         assert result.is_valid is False
         assert any(w.code == "ROLE_MISMATCH" for w in result.warnings)
 
-    def test_rest_violation_blocks(self):
+    def test_rest_violation_warns_without_blocking(self):
         prev_day = (date.fromisoformat(TOMORROW) - timedelta(days=1)).isoformat()
         db = _mock_db(
             {
@@ -233,8 +240,11 @@ class TestValidateSwapConstraintsHardBlocks:
             slot_id=SLOT_ID,
             hospital_id=HOSPITAL_ID,
         )
-        assert result.is_valid is False
-        assert any(w.code == "REST_VIOLATION" for w in result.warnings)
+        # O intervalo curto continua visível para o gestor, mas não veta a troca.
+        assert result.is_valid is True
+        violations = [w for w in result.warnings if w.code == "REST_VIOLATION"]
+        assert violations, "o risco de fadiga precisa continuar sendo sinalizado"
+        assert all(w.severity == "warning" for w in violations)
 
     def test_workload_warning_does_not_block(self):
         # 5 slots in same week = warning only, not error
@@ -349,7 +359,7 @@ class TestValidateSwapConstraintsBatch:
         # Duplicates collapse; every distinct candidate gets a verdict.
         assert set(results) == {TARGET_ID, "doc-3"}
 
-    def test_conflict_blocks_only_the_affected_candidate(self):
+    def test_conflict_warns_only_the_affected_candidate(self):
         db = _mock_db(
             {
                 "schedule_slots_conflict": [{"id": "other-slot", "doctor_id": "doc-3"}],
@@ -368,8 +378,10 @@ class TestValidateSwapConstraintsBatch:
             hospital_id=HOSPITAL_ID,
         )
 
+        # Ambos seguem elegíveis; só o candidato com plantão no dia recebe o aviso.
         assert results[TARGET_ID].is_valid is True
-        assert results["doc-3"].is_valid is False
+        assert results["doc-3"].is_valid is True
+        assert not any(w.code == "TARGET_CONFLICT" for w in results[TARGET_ID].warnings)
         assert any(w.code == "TARGET_CONFLICT" for w in results["doc-3"].warnings)
 
 
