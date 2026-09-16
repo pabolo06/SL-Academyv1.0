@@ -4,6 +4,7 @@ import asyncio
 import os
 import sys
 from datetime import date
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -52,60 +53,81 @@ def test_bulk_model_limits_payload_to_400_slots() -> None:
         ScheduleSlotBulkCreate(slots=[_slot(date(2026, 1, 1))] * 401)
 
 
-def test_bulk_groups_schedule_resolution_by_week_and_is_idempotent() -> None:
+class _BulkDatabase:
+    def __init__(self, rows_by_table: dict[str, list[dict]], rpc_result: dict) -> None:
+        self.rows_by_table = rows_by_table
+        self.rpc_result = rpc_result
+        self.table_calls: list[str] = []
+        self.rpc_calls: list[tuple[str, dict]] = []
+
+    def table(self, name: str):
+        self.table_calls.append(name)
+        return _Query(self.rows_by_table.get(name, []))
+
+    def rpc(self, name: str, params: dict):
+        self.rpc_calls.append((name, params))
+        return _Query(self.rpc_result)
+
+
+def test_bulk_validates_sets_once_and_writes_with_one_atomic_rpc() -> None:
     slots = [
         _slot(date(2026, 2, 2)),
         _slot(date(2026, 2, 3), "night"),
         _slot(date(2026, 2, 9)),
     ]
-    schedule_ids = iter(
-        [
-            {"id": "40000000-0000-0000-0000-000000000001", "required_track_id": None},
-            {"id": "40000000-0000-0000-0000-000000000002", "required_track_id": None},
-        ]
+    db = _BulkDatabase(
+        {
+            "schedules": [],
+            "hospital_teams": [{"id": TEAM_ID}],
+            "hospital_shifts": [{"key": "morning"}, {"key": "night"}],
+            "profiles": [{"id": DOCTOR_ID}],
+        },
+        {"created": [], "skipped": 1, "skipped_published_weeks": []},
     )
-    created_slot = {
-        "id": "50000000-0000-0000-0000-000000000001",
-        "schedule_id": "40000000-0000-0000-0000-000000000001",
-        "doctor_id": DOCTOR_ID,
-        "team_id": TEAM_ID,
-        "slot_date": "2026-02-02",
-        "shift_type": "morning",
-        "doctor_email": "Doctor",
-        "created_at": "2026-01-01T00:00:00",
-    }
 
-    with patch.object(
-        schedule_routes,
-        "_get_or_create_schedule_for_date",
-        side_effect=lambda *_: next(schedule_ids),
-    ) as resolve_schedule, patch.object(
-        schedule_routes, "_validate_active_team", return_value={}
-    ) as validate_team, patch.object(
-        schedule_routes,
-        "_create_schedule_slot_result",
-        side_effect=[(created_slot, True), (created_slot, False), (created_slot, True)],
-    ):
-        result = schedule_routes._create_slots_grouped_by_week(MagicMock(), slots, MANAGER)
+    with patch.object(schedule_routes, "get_admin_db", return_value=db):
+        result = schedule_routes._create_slots_grouped_by_week(db, slots, MANAGER)
 
-    assert resolve_schedule.call_count == 2
-    assert validate_team.call_count == 1
-    assert len(result["created"]) == 2
+    assert db.table_calls == ["schedules", "hospital_teams", "hospital_shifts", "profiles"]
+    assert len(db.rpc_calls) == 1
+    rpc_name, params = db.rpc_calls[0]
+    assert rpc_name == "bulk_create_schedule_slots_atomic"
+    assert params["p_hospital_id"] == MANAGER["hospital_id"]
+    assert params["p_actor_id"] == MANAGER["user_id"]
+    assert params["p_skip_published"] is True
+    assert len(params["p_slots"]) == 3
+    assert result["created"] == []
     assert result["skipped"] == 1
 
 
 def test_bulk_skips_every_slot_in_a_published_week() -> None:
     slots = [_slot(date(2026, 3, 2)), _slot(date(2026, 3, 3), "night")]
-    with patch.object(schedule_routes, "_get_or_create_schedule_for_date") as resolve_schedule:
-        result = schedule_routes._create_slots_grouped_by_week(
-            MagicMock(), slots, MANAGER, published_weeks={date(2026, 3, 2)}
-        )
+    db = _BulkDatabase(
+        {
+            "schedules": [
+                {
+                    "week_start": "2026-03-02",
+                    "status": "published",
+                    "required_track_id": None,
+                }
+            ]
+        },
+        {
+            "created": [],
+            "skipped": 2,
+            "skipped_published_weeks": ["2026-03-02"],
+        },
+    )
 
-    resolve_schedule.assert_not_called()
+    with patch.object(schedule_routes, "get_admin_db", return_value=db):
+        result = schedule_routes._create_slots_grouped_by_week(db, slots, MANAGER)
+
+    assert db.table_calls == ["schedules"]
+    assert len(db.rpc_calls) == 1
     assert result == {
         "created": [],
         "skipped": 2,
-        "skipped_published_weeks": [date(2026, 3, 2)],
+        "skipped_published_weeks": ["2026-03-02"],
     }
 
 
@@ -145,6 +167,9 @@ class _Query:
         return self
 
     def in_(self, *_args, **_kwargs):
+        return self
+
+    def is_(self, *_args, **_kwargs):
         return self
 
     def order(self, *_args, **_kwargs):
@@ -213,6 +238,32 @@ def test_copy_preserves_weekdays_across_a_five_week_source_period() -> None:
     assert ("schedules.hospital_id", MANAGER["hospital_id"]) in db.source_query.filters
 
 
+def test_copy_rejects_source_above_400_slots_without_writing() -> None:
+    source_row = {
+        "doctor_id": DOCTOR_ID,
+        "team_id": TEAM_ID,
+        "slot_date": "2026-01-05",
+        "shift": "morning",
+        "notes": None,
+    }
+    db = _CopyDatabase([source_row] * 401)
+    payload = ScheduleCopyRequest(
+        source_start=date(2026, 1, 5),
+        source_end=date(2026, 1, 11),
+        target_start=date(2026, 1, 12),
+    )
+
+    with patch.object(schedule_routes, "_validate_mutation_source"):
+        with pytest.raises(HTTPException) as error:
+            asyncio.run(
+                schedule_routes.copy_schedule_range(
+                    request=MagicMock(), payload=payload, current_user=MANAGER, db=db
+                )
+            )
+
+    assert error.value.status_code == 422
+
+
 def test_manager_range_scopes_the_query_to_the_current_hospital() -> None:
     query = _Query([])
     db = MagicMock()
@@ -229,3 +280,26 @@ def test_manager_range_scopes_the_query_to_the_current_hospital() -> None:
 
     assert result == []
     assert ("hospital_id", MANAGER["hospital_id"]) in query.filters
+
+
+def test_atomic_bulk_migration_restricts_execution_and_validates_actor() -> None:
+    migration = (
+        Path(__file__).resolve().parents[2]
+        / "supabase/migrations/067_schedule_slots_bulk_atomic.sql"
+    ).read_text(encoding="utf-8")
+
+    assert "SECURITY DEFINER" in migration
+    assert "p.role = 'manager'" in migration
+    assert "p.hospital_id = p_hospital_id" in migration
+    assert "schedule_bulk_invalid_doctor" in migration
+    assert "schedule_bulk_invalid_team" in migration
+    assert "schedule_bulk_invalid_shift" in migration
+    assert "REVOKE EXECUTE" in migration
+    assert "FROM PUBLIC, anon" in migration
+    assert "FROM PUBLIC, anon, authenticated" in migration
+    assert "TO service_role" in migration
+    assert "ON CONFLICT (schedule_id, doctor_id, slot_date, shift) DO NOTHING" in migration
+    assert "FOR UPDATE OF s" in migration
+    eligible_filter = migration.index("WHERE NOT p_skip_published OR s.status <> 'published'")
+    validation = migration.index("schedule_bulk_invalid_doctor")
+    assert eligible_filter < validation

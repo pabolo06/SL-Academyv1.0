@@ -66,9 +66,19 @@ describe('TeamsPanel', () => {
     });
   });
 
-  it('exclui a equipe somente após o clique de confirmação', async () => {
-    const onDeleteTeam = jest.fn().mockResolvedValue({});
-    const onChanged = jest.fn();
+  const renderTeam = (
+    overrides: Partial<{ isActive: boolean; activeDoctorsCount: number }>,
+    handlers: Partial<{
+      onDeleteTeam: jest.Mock;
+      onUpdateTeam: jest.Mock;
+      onChanged: jest.Mock;
+    }> = {}
+  ) => {
+    const props = {
+      onDeleteTeam: handlers.onDeleteTeam ?? jest.fn().mockResolvedValue({}),
+      onUpdateTeam: handlers.onUpdateTeam ?? jest.fn().mockResolvedValue({}),
+      onChanged: handlers.onChanged ?? jest.fn(),
+    };
 
     render(
       <TeamsPanel
@@ -79,8 +89,8 @@ describe('TeamsPanel', () => {
             sectorName: null,
             name: 'Equipe UTI',
             description: null,
-            isActive: true,
-            activeDoctorsCount: 0,
+            isActive: overrides.isActive ?? false,
+            activeDoctorsCount: overrides.activeDoctorsCount ?? 0,
             members: [],
           },
         ]}
@@ -88,11 +98,27 @@ describe('TeamsPanel', () => {
         loading={false}
         error=""
         onCreateTeam={jest.fn()}
-        onUpdateTeam={jest.fn()}
-        onDeleteTeam={onDeleteTeam}
-        onChanged={onChanged}
+        onUpdateTeam={props.onUpdateTeam}
+        onDeleteTeam={props.onDeleteTeam}
+        onChanged={props.onChanged}
       />
     );
+
+    return props;
+  };
+
+  it('não permite excluir enquanto a equipe estiver ativa', () => {
+    const { onDeleteTeam } = renderTeam({ isActive: true });
+
+    const deleteButton = screen.getByLabelText('Excluir equipe');
+
+    expect(deleteButton).toBeDisabled();
+    fireEvent.click(deleteButton);
+    expect(onDeleteTeam).not.toHaveBeenCalled();
+  });
+
+  it('exclui a equipe inativa somente após o clique de confirmação', async () => {
+    const { onDeleteTeam, onChanged } = renderTeam({ isActive: false });
 
     fireEvent.click(screen.getByLabelText('Excluir equipe'));
     expect(onDeleteTeam).not.toHaveBeenCalled();
@@ -102,6 +128,33 @@ describe('TeamsPanel', () => {
     await waitFor(() => {
       expect(onDeleteTeam).toHaveBeenCalledWith('team-1');
       expect(onChanged).toHaveBeenCalled();
+    });
+  });
+
+  it('desativa sem confirmação quando a equipe não tem médicos', async () => {
+    const { onUpdateTeam } = renderTeam({ isActive: true, activeDoctorsCount: 0 });
+
+    fireEvent.click(screen.getByLabelText('Desativar equipe'));
+
+    await waitFor(() => {
+      expect(onUpdateTeam).toHaveBeenCalledWith('team-1', { isActive: false });
+    });
+  });
+
+  it('exige confirmação para desativar equipe com médicos vinculados', async () => {
+    // Desativar encerra os vínculos: com gente na equipe, é destrutivo demais
+    // para um clique só.
+    const { onUpdateTeam } = renderTeam({ isActive: true, activeDoctorsCount: 35 });
+
+    fireEvent.click(screen.getByLabelText('Desativar equipe'));
+
+    expect(onUpdateTeam).not.toHaveBeenCalled();
+    expect(screen.getByText(/encerra o vínculo de 35 médicos/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByLabelText('Confirmar desativação da equipe'));
+
+    await waitFor(() => {
+      expect(onUpdateTeam).toHaveBeenCalledWith('team-1', { isActive: false });
     });
   });
 });

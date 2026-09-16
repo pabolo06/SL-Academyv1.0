@@ -10,7 +10,7 @@ import ShiftSettingsPanel from '@/components/schedule/ShiftSettingsPanel';
 import MonthGrid from '@/components/schedule/MonthGrid';
 import { Doctor, HospitalShift, HospitalTeamListItem, Schedule, ScheduleSlot } from '@/types';
 import { scheduleApi, shiftsApi, teamsApi } from '@/lib/api';
-import { cacheGet, cacheSet, TTL } from '@/lib/cache';
+import { cacheGet, cacheInvalidatePrefix, cacheSet, TTL } from '@/lib/cache';
 
 const DOCTORS_TTL  = TTL.DOCTORS;
 const SCHEDULE_TTL = TTL.SCHEDULE;
@@ -52,11 +52,13 @@ export default function SchedulePage() {
   const [selectedTeamId, setSelectedTeamId] = useState('');
   const [selectedSectorId, setSelectedSectorId] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [isMonthLoading, setIsMonthLoading] = useState(false);
   const [isPublishing, setIsPublishing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [isDirty, setIsDirty] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
+  const monthLoadIdRef = useRef(0);
 
   const weekStartStr = toWeekStr(weekStart);
   const weekEnd = new Date(weekStart);
@@ -143,18 +145,28 @@ export default function SchedulePage() {
   }, [selectedSectorId, selectedTeamId, weekEndStr, weekStartStr]);
 
   const loadMonth = useCallback(async () => {
+    const loadId = ++monthLoadIdRef.current;
     const firstDay = new Date(monthCursor.getFullYear(), monthCursor.getMonth(), 1);
     const lastDay = new Date(monthCursor.getFullYear(), monthCursor.getMonth() + 1, 0);
-    setIsLoading(true);
+    setIsMonthLoading(true);
     setError(null);
     try {
-      setMonthSchedules(await scheduleApi.getRange(toWeekStr(firstDay), toWeekStr(lastDay)));
+      const result = await scheduleApi.getRange(toWeekStr(firstDay), toWeekStr(lastDay));
+      if (monthLoadIdRef.current === loadId) setMonthSchedules(result);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Erro ao carregar o mês');
+      if (monthLoadIdRef.current === loadId) {
+        setError(err instanceof Error ? err.message : 'Erro ao carregar o mês');
+      }
     } finally {
-      setIsLoading(false);
+      if (monthLoadIdRef.current === loadId) setIsMonthLoading(false);
     }
   }, [monthCursor]);
+
+  const handleMonthChanged = useCallback(async () => {
+    cacheInvalidatePrefix('schedule:');
+    setSchedule(null);
+    await loadMonth();
+  }, [loadMonth]);
 
   // Pre-warm doctors cache on mount so it's ready before any week is loaded
   useEffect(() => {
@@ -296,10 +308,10 @@ export default function SchedulePage() {
 
             <button
               onClick={() => viewMode === 'week' ? loadSchedule(true) : loadMonth()}
-              disabled={isLoading}
+              disabled={viewMode === 'week' ? isLoading : isMonthLoading}
               className="flex items-center gap-2 px-5 py-3 bg-white/5 border border-white/10 rounded-xl text-[10px] font-black text-white uppercase tracking-widest hover:bg-white/10 transition-all disabled:opacity-40"
             >
-              <RefreshCw size={13} className={isLoading ? 'animate-spin text-[#E9C349]' : ''} />
+              <RefreshCw size={13} className={(viewMode === 'week' ? isLoading : isMonthLoading) ? 'animate-spin text-[#E9C349]' : ''} />
               Atualizar
             </button>
 
@@ -350,7 +362,11 @@ export default function SchedulePage() {
               <AlertCircle size={16} className="text-rose-400 flex-shrink-0" />
               <span className="text-[10px] font-black text-rose-400 uppercase tracking-widest flex-1">{error}</span>
               <button
-                onClick={() => { setError(null); loadSchedule(true); }}
+                onClick={() => {
+                  setError(null);
+                  if (viewMode === 'week') loadSchedule(true);
+                  else loadMonth();
+                }}
                 className="text-[9px] font-black text-rose-400/60 hover:text-rose-400 uppercase tracking-widest transition-all"
               >
                 Tentar novamente
@@ -435,10 +451,10 @@ export default function SchedulePage() {
             schedules={visibleMonthSchedules}
             doctors={doctors}
             teams={visibleTeams}
-            shifts={shifts}
-            isLoading={isLoading}
+            shifts={shifts.filter((shift) => shift.isActive)}
+            isLoading={isMonthLoading}
             onMonthChange={setMonthCursor}
-            onChanged={loadMonth}
+            onChanged={handleMonthChanged}
           />
         ) : schedule ? (
           <div className="space-y-5">

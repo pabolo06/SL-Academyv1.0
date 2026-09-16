@@ -51,6 +51,7 @@ export function TeamsPanel({
   const [submitting, setSubmitting] = useState(false);
   const [updatingTeamId, setUpdatingTeamId] = useState<string | null>(null);
   const [deleteConfirmTeamId, setDeleteConfirmTeamId] = useState<string | null>(null);
+  const [deactivateConfirmTeamId, setDeactivateConfirmTeamId] = useState<string | null>(null);
   const [formError, setFormError] = useState('');
 
   const handleCreate = async (event: FormEvent<HTMLFormElement>) => {
@@ -128,7 +129,9 @@ export function TeamsPanel({
       onChanged();
     } catch (deleteError: unknown) {
       if (deleteError instanceof ApiError && deleteError.status === 409) {
-        setFormError('Remova os vínculos de médicos desta equipe antes de excluí-la.');
+        // O backend explica qual regra barrou (equipe ainda ativa, por exemplo).
+        // Repetir a mensagem aqui já deixou o painel dizendo o motivo errado.
+        setFormError(deleteError.message || 'Não foi possível excluir a equipe.');
       } else if (deleteError instanceof Error && deleteError.message) {
         setFormError(deleteError.message);
       } else {
@@ -141,13 +144,29 @@ export function TeamsPanel({
   };
 
   const toggleTeamStatus = async (team: HospitalTeamListItem) => {
+    // Desativar encerra os vínculos dos médicos, que ficam sem equipe principal
+    // até serem realocados. Com gente vinculada isso é destrutivo demais para um
+    // clique só, então pede confirmação — reativar não precisa.
+    const willDeactivate = team.isActive;
+    if (willDeactivate && team.activeDoctorsCount > 0 && deactivateConfirmTeamId !== team.id) {
+      setDeactivateConfirmTeamId(team.id);
+      setFormError(
+        `Desativar encerra o vínculo de ${team.activeDoctorsCount} médico${
+          team.activeDoctorsCount !== 1 ? 's' : ''
+        } com esta equipe. Clique novamente para confirmar.`
+      );
+      return;
+    }
+
     setUpdatingTeamId(team.id);
     setFormError('');
     try {
       await onUpdateTeam(team.id, { isActive: !team.isActive });
+      setDeactivateConfirmTeamId(null);
       onChanged();
     } catch (updateError: unknown) {
       setFormError(teamErrorMessage(updateError));
+      setDeactivateConfirmTeamId(null);
     } finally {
       setUpdatingTeamId(null);
     }
@@ -322,24 +341,48 @@ export function TeamsPanel({
                           type="button"
                           onClick={() => toggleTeamStatus(team)}
                           disabled={isUpdating}
-                          aria-label={team.isActive ? 'Inativar equipe' : 'Reativar equipe'}
-                          className="p-2 rounded-lg text-[#76849f] hover:bg-white dark:hover:bg-[#041329] hover:text-[#00dce5] disabled:opacity-60"
+                          aria-label={
+                            deactivateConfirmTeamId === team.id
+                              ? 'Confirmar desativação da equipe'
+                              : team.isActive
+                                ? 'Desativar equipe'
+                                : 'Reativar equipe'
+                          }
+                          title={
+                            team.isActive
+                              ? 'Desativar equipe. Os vínculos dos médicos são encerrados e a equipe fica disponível para exclusão.'
+                              : 'Reativar equipe'
+                          }
+                          className={`p-2 rounded-lg disabled:opacity-60 ${
+                            deactivateConfirmTeamId === team.id
+                              ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300'
+                              : 'text-[#76849f] hover:bg-white dark:hover:bg-[#041329] hover:text-[#00dce5]'
+                          }`}
                         >
                           {isUpdating ? <Loader2 size={15} className="animate-spin" /> : <RotateCcw size={15} />}
                         </button>
+                        {/* Excluir é o segundo passo: só libera depois de desativar,
+                            que é reversível e já encerra os vínculos. */}
                         <button
                           type="button"
                           onClick={() => deleteTeam(team)}
-                          disabled={isUpdating}
+                          disabled={isUpdating || team.isActive}
                           aria-label={
                             deleteConfirmTeamId === team.id
                               ? 'Confirmar exclusão da equipe'
                               : 'Excluir equipe'
                           }
-                          className={`p-2 rounded-lg disabled:opacity-60 ${
+                          title={
+                            team.isActive
+                              ? 'Desative a equipe antes de excluí-la.'
+                              : deleteConfirmTeamId === team.id
+                                ? 'Clique novamente para confirmar a exclusão'
+                                : 'Excluir equipe'
+                          }
+                          className={`p-2 rounded-lg disabled:opacity-40 disabled:cursor-not-allowed ${
                             deleteConfirmTeamId === team.id
                               ? 'bg-red-100 text-red-600 dark:bg-red-900/30 dark:text-red-400'
-                              : 'text-[#76849f] hover:bg-white dark:hover:bg-[#041329] hover:text-red-500'
+                              : 'text-[#76849f] enabled:hover:bg-white dark:enabled:hover:bg-[#041329] enabled:hover:text-red-500'
                           }`}
                         >
                           {isUpdating ? <Loader2 size={15} className="animate-spin" /> : <Trash2 size={15} />}

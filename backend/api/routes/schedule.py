@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from supabase import Client
 
-from core.database import get_db
+from core.database import get_admin_db, get_db
 from models.schedule import (
     NextShiftResponse,
     ScheduleBulkResult,
@@ -551,12 +551,12 @@ def _ensure_no_blocking_swap(db: Client, slot_id: UUID, hospital_id: str) -> Non
         )
 
 
-def _create_schedule_slot_result(
+def _create_schedule_slot(
     db: Client,
     schedule_id: UUID,
     slot: ScheduleSlotCreate,
     hospital_id: str,
-) -> tuple[dict, bool]:
+) -> dict:
     # The shift is no longer a fixed enum, so the tenant's own configuration is
     # what decides whether this key is allowed.
     ShiftService(db=db).get_active_shift_or_400(hospital_id=hospital_id, key=slot.shift_type)
@@ -584,7 +584,7 @@ def _create_schedule_slot_result(
                 detail="Failed to create slot",
             )
 
-        return _enrich_slots(db, insert_response.data)[0], True
+        return _enrich_slots(db, insert_response.data)[0]
 
     except HTTPException:
         raise
@@ -603,7 +603,7 @@ def _create_schedule_slot_result(
             )
 
             if existing.data:
-                return _enrich_slots(db, existing.data)[0], False
+                return _enrich_slots(db, existing.data)[0]
 
         logger.error(f"Error adding schedule slot: {str(e)}")
         raise HTTPException(
@@ -612,68 +612,116 @@ def _create_schedule_slot_result(
         )
 
 
-def _create_schedule_slot(
-    db: Client,
-    schedule_id: UUID,
-    slot: ScheduleSlotCreate,
-    hospital_id: str,
-) -> dict:
-    slot_data, _ = _create_schedule_slot_result(db, schedule_id, slot, hospital_id)
-    return slot_data
-
-
 def _create_slots_grouped_by_week(
     db: Client,
     slots: list[ScheduleSlotCreate],
     current_user: dict,
-    published_weeks: Optional[set[date]] = None,
 ) -> dict:
-    grouped: dict[date, list[ScheduleSlotCreate]] = {}
-    for slot in slots:
-        grouped.setdefault(get_week_start(slot.slot_date), []).append(slot)
+    hospital_id = current_user["hospital_id"]
+    target_weeks = sorted({get_week_start(slot.slot_date) for slot in slots})
+    schedules_response = (
+        db.table("schedules")
+        .select("week_start, status, required_track_id")
+        .eq("hospital_id", hospital_id)
+        .in_("week_start", [week.isoformat() for week in target_weeks])
+        .execute()
+    )
+    schedule_by_week = {
+        date.fromisoformat(str(row["week_start"])[:10]): row
+        for row in (schedules_response.data or [])
+    }
+    eligible_slots = [
+        slot
+        for slot in slots
+        if schedule_by_week.get(get_week_start(slot.slot_date), {}).get("status") != "published"
+    ]
 
-    created: list[dict] = []
-    skipped = 0
-    skipped_published_weeks: set[date] = set()
-    validated_teams: set[UUID] = set()
-    validated_credentials: set[tuple[UUID, str]] = set()
+    team_ids = sorted({str(slot.team_id) for slot in eligible_slots})
+    if team_ids:
+        teams_response = (
+            db.table("hospital_teams")
+            .select("id")
+            .eq("hospital_id", hospital_id)
+            .in_("id", team_ids)
+            .eq("is_active", True)
+            .is_("deleted_at", "null")
+            .execute()
+        )
+        active_team_ids = {str(row["id"]) for row in (teams_response.data or [])}
+        if active_team_ids != set(team_ids):
+            raise HTTPException(status_code=400, detail=INACTIVE_TEAM_OPERATION_MESSAGE)
 
-    for week_start, week_slots in sorted(grouped.items()):
-        if published_weeks and week_start in published_weeks:
-            skipped += len(week_slots)
-            skipped_published_weeks.add(week_start)
-            continue
-
-        schedule_data = _get_or_create_schedule_for_date(db, week_start, current_user)
-        schedule_id = UUID(str(schedule_data["id"]))
-        required_track_id = schedule_data.get("required_track_id")
-
-        for slot in week_slots:
-            if slot.team_id not in validated_teams:
-                _validate_active_team(db, slot.team_id, current_user["hospital_id"])
-                validated_teams.add(slot.team_id)
-
-            credential_key = (slot.doctor_id, str(required_track_id))
-            if required_track_id and credential_key not in validated_credentials:
-                _validate_doctor_credentials(
-                    db=db,
-                    doctor_id=str(slot.doctor_id),
-                    track_id=str(required_track_id),
-                )
-                validated_credentials.add(credential_key)
-
-            slot_data, was_created = _create_schedule_slot_result(
-                db, schedule_id, slot, current_user["hospital_id"]
+    shift_keys = sorted({slot.shift_type for slot in eligible_slots})
+    if shift_keys:
+        shifts_response = (
+            db.table("hospital_shifts")
+            .select("key")
+            .eq("hospital_id", hospital_id)
+            .in_("key", shift_keys)
+            .eq("is_active", True)
+            .is_("deleted_at", "null")
+            .execute()
+        )
+        active_shift_keys = {str(row["key"]) for row in (shifts_response.data or [])}
+        missing_shifts = sorted(set(shift_keys) - active_shift_keys)
+        if missing_shifts:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Inactive or unknown shift: {missing_shifts[0]}",
             )
-            if was_created:
-                created.append(slot_data)
-            else:
-                skipped += 1
+
+    doctor_ids = sorted({str(slot.doctor_id) for slot in eligible_slots})
+    if doctor_ids:
+        doctors_response = (
+            db.table("profiles")
+            .select("id")
+            .eq("hospital_id", hospital_id)
+            .eq("role", "doctor")
+            .in_("id", doctor_ids)
+            .is_("deleted_at", "null")
+            .execute()
+        )
+        active_doctor_ids = {str(row["id"]) for row in (doctors_response.data or [])}
+        if active_doctor_ids != set(doctor_ids):
+            raise HTTPException(status_code=400, detail="Doctor is not active in this hospital")
+
+    validated_credentials: set[tuple[UUID, str]] = set()
+    for slot in eligible_slots:
+        required_track_id = schedule_by_week.get(get_week_start(slot.slot_date), {}).get(
+            "required_track_id"
+        )
+        credential_key = (slot.doctor_id, str(required_track_id))
+        if required_track_id and credential_key not in validated_credentials:
+            _validate_doctor_credentials(
+                db=db,
+                doctor_id=str(slot.doctor_id),
+                track_id=str(required_track_id),
+            )
+            validated_credentials.add(credential_key)
+
+    response = (
+        get_admin_db()
+        .rpc(
+            "bulk_create_schedule_slots_atomic",
+            {
+                "p_hospital_id": hospital_id,
+                "p_actor_id": current_user["user_id"],
+                "p_slots": [slot.model_dump(mode="json") for slot in slots],
+                "p_skip_published": True,
+            },
+        )
+        .execute()
+    )
+    result = response.data or {}
+    if isinstance(result, list):
+        result = result[0] if result else {}
+    if not isinstance(result, dict):
+        raise HTTPException(status_code=500, detail="Invalid bulk schedule response")
 
     return {
-        "created": created,
-        "skipped": skipped,
-        "skipped_published_weeks": sorted(skipped_published_weeks),
+        "created": _enrich_slots(db, result.get("created") or []),
+        "skipped": int(result.get("skipped") or 0),
+        "skipped_published_weeks": result.get("skipped_published_weeks") or [],
     }
 
 
@@ -965,10 +1013,15 @@ async def copy_schedule_range(
         .gte("slot_date", payload.source_start.isoformat())
         .lte("slot_date", payload.source_end.isoformat())
         .order("slot_date", desc=False)
-        .limit(_MAX_SLOTS_PER_QUERY)
+        .limit(401)
         .execute()
     )
     source_slots = source_response.data or []
+    if len(source_slots) > 400:
+        raise HTTPException(
+            status_code=422,
+            detail="Source range exceeds the 400-slot copy limit",
+        )
     copied_slots = [
         ScheduleSlotCreate.model_validate(
             {
@@ -984,24 +1037,7 @@ async def copy_schedule_range(
     if not copied_slots:
         return {"created": [], "skipped": 0, "skipped_published_weeks": []}
 
-    target_weeks = sorted({get_week_start(slot.slot_date) for slot in copied_slots})
-    published_response = (
-        db.table("schedules")
-        .select("week_start, status")
-        .eq("hospital_id", current_user["hospital_id"])
-        .in_("week_start", [week.isoformat() for week in target_weeks])
-        .eq("status", "published")
-        .execute()
-    )
-    published_weeks = {
-        date.fromisoformat(str(row["week_start"])[:10]) for row in (published_response.data or [])
-    }
-    return _create_slots_grouped_by_week(
-        db,
-        copied_slots,
-        current_user,
-        published_weeks=published_weeks,
-    )
+    return _create_slots_grouped_by_week(db, copied_slots, current_user)
 
 
 @router.get("/range", response_model=List[ScheduleResponse])

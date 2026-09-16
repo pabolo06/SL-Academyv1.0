@@ -405,7 +405,12 @@ class TestHospitalTeamSchemas:
         assert getattr(exc_info.value, "status_code", None) == 409
         linked_teams_query.update.assert_not_called()
 
-    def _delete_team_service(self, assignments: list[dict], profiles: list[dict]):
+    def _delete_team_service(
+        self,
+        assignments: list[dict],
+        profiles: list[dict],
+        is_active: bool = False,
+    ):
         db = _DeleteTeamDb(assignments=assignments, profiles=profiles)
         service = TeamService(db=db)
         service.get_team_or_404 = MagicMock(
@@ -413,12 +418,12 @@ class TestHospitalTeamSchemas:
                 "id": TEAM_ID,
                 "name": "Equipe A",
                 "description": None,
-                "is_active": True,
+                "is_active": is_active,
             }
         )
         return service, db
 
-    def test_delete_team_without_active_members_soft_deletes_it(self) -> None:
+    def test_delete_inactive_team_soft_deletes_it(self) -> None:
         service, db = self._delete_team_service(assignments=[], profiles=[])
 
         deleted = service.delete_team(UUID(TEAM_ID), HOSPITAL_ID, MANAGER_ID)
@@ -426,37 +431,28 @@ class TestHospitalTeamSchemas:
         assert deleted["is_active"] is False
         assert "hospital_teams" in db.updated_tables()
 
-    def test_delete_team_with_active_members_is_rejected(self) -> None:
+    def test_delete_active_team_is_rejected(self) -> None:
+        """Exclusão é o segundo passo do fluxo: desativar primeiro.
+
+        Desativar é reversível e já encerra os vínculos, então exigir esse passo
+        impede que um clique só apague uma equipe em uso.
+        """
         service, db = self._delete_team_service(
-            assignments=[
-                {
-                    "team_id": TEAM_ID,
-                    "doctor_id": DOCTOR_ID,
-                    "hospital_id": HOSPITAL_ID,
-                    "ended_at": None,
-                }
-            ],
-            profiles=[
-                {
-                    "id": DOCTOR_ID,
-                    "hospital_id": HOSPITAL_ID,
-                    "role": "doctor",
-                    "deleted_at": None,
-                }
-            ],
+            assignments=[], profiles=[], is_active=True
         )
 
         with pytest.raises(Exception) as exc_info:
             service.delete_team(UUID(TEAM_ID), HOSPITAL_ID, MANAGER_ID)
 
         assert getattr(exc_info.value, "status_code", None) == 409
+        assert "Desative a equipe" in str(getattr(exc_info.value, "detail", ""))
         assert db.updated_tables() == []
 
-    def test_delete_team_ignores_assignments_of_deleted_doctors(self) -> None:
+    def test_delete_team_closes_assignments_of_deleted_doctors(self) -> None:
         """
-        Regressão: vínculo com ended_at nulo apontando para médico já excluído
-        não conta como ativo (a listagem mostra "0 médicos ativos"), então não
-        pode devolver 409 — e o vínculo remanescente deve ser encerrado.
+        Regressão do 500 na tela de Equipes: vínculo com ended_at nulo apontando
+        para médico já excluído não aparece na contagem ("0 médicos ativos"), mas
+        precisa ser encerrado — senão a equipe some deixando vínculo órfão.
         """
         service, db = self._delete_team_service(
             assignments=[
@@ -483,6 +479,77 @@ class TestHospitalTeamSchemas:
         assert db.updated_tables() == ["doctor_team_assignments", "hospital_teams"]
         stale = dict(db.updates)["doctor_team_assignments"]
         assert stale["ended_at"] is not None
+
+    def _update_team_service(self, is_active: bool):
+        db = _DeleteTeamDb(assignments=[], profiles=[])
+        service = TeamService(db=db)
+        service.get_team_or_404 = MagicMock(
+            return_value={
+                "id": TEAM_ID,
+                "name": "Equipe A",
+                "description": None,
+                "is_active": is_active,
+            }
+        )
+        service._enrich_teams = MagicMock(side_effect=lambda hospital_id, teams: teams)
+        return service, db
+
+    def test_deactivating_team_ends_its_assignments(self) -> None:
+        """Equipe inativa não pode seguir sendo a equipe principal de ninguém.
+
+        É esse encerramento que deixa a equipe com zero vínculos e, portanto,
+        elegível para exclusão no passo seguinte.
+        """
+        service, db = self._update_team_service(is_active=True)
+
+        service.update_team(
+            team_id=UUID(TEAM_ID),
+            hospital_id=HOSPITAL_ID,
+            actor_id=MANAGER_ID,
+            payload=HospitalTeamUpdate(is_active=False),
+        )
+
+        assert "doctor_team_assignments" in db.updated_tables()
+        closed = dict(db.updates)["doctor_team_assignments"]
+        assert closed["ended_at"] is not None
+
+    def test_reactivating_team_does_not_touch_assignments(self) -> None:
+        """Reativar não pode reabrir nem mexer em vínculo encerrado."""
+        service, db = self._update_team_service(is_active=False)
+
+        service.update_team(
+            team_id=UUID(TEAM_ID),
+            hospital_id=HOSPITAL_ID,
+            actor_id=MANAGER_ID,
+            payload=HospitalTeamUpdate(is_active=True),
+        )
+
+        assert "doctor_team_assignments" not in db.updated_tables()
+
+    def test_renaming_team_does_not_touch_assignments(self) -> None:
+        """Só a transição para inativa encerra vínculos; editar nome não."""
+        service, db = self._update_team_service(is_active=True)
+
+        service.update_team(
+            team_id=UUID(TEAM_ID),
+            hospital_id=HOSPITAL_ID,
+            actor_id=MANAGER_ID,
+            payload=HospitalTeamUpdate(name="Equipe B"),
+        )
+
+        assert "doctor_team_assignments" not in db.updated_tables()
+
+
+class _CaseInsensitive:
+    """Marca um filtro que deve comparar sem diferenciar maiúsculas."""
+
+    def __init__(self, value: Any):
+        self.value = value
+
+    def __eq__(self, other: Any) -> bool:
+        if not isinstance(other, str) or not isinstance(self.value, str):
+            return self.value == other
+        return other.casefold() == self.value.casefold()
 
 
 class _DeleteTeamQuery:
@@ -511,6 +578,13 @@ class _DeleteTeamQuery:
 
     def in_(self, field: str, values: list):
         self.filters.append((field, list(values)))
+        return self
+
+    def ilike(self, field: str, value: Any):
+        # Usado pela checagem de nome duplicado. Comparação case-insensitive,
+        # como o ilike do PostgREST, para o stub não aprovar um nome que o banco
+        # recusaria.
+        self.filters.append((field, _CaseInsensitive(value)))
         return self
 
     def limit(self, _count: int):

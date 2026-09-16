@@ -264,29 +264,47 @@ class TeamService:
             raise HTTPException(status_code=500, detail="Failed to update team")
 
         updated = self._mutation_row(response, "Failed to update team")
+
+        # Desativar encerra os vínculos: uma equipe inativa não pode seguir
+        # sendo a equipe principal de ninguém, e é isso que a deixa elegível
+        # para exclusão. Feito depois do UPDATE porque o encerramento é isento
+        # da validação de tenant (migration 066), então a ordem não importa.
+        if updates.get("is_active") is False and team["is_active"]:
+            self._end_team_assignments(team_id=team_id, hospital_id=hospital_id)
+
         return self._enrich_teams(hospital_id=hospital_id, teams=[updated])[0]
+
+    def _end_team_assignments(self, team_id: UUID, hospital_id: str) -> None:
+        """Close every open assignment of a team.
+
+        Inclui vínculos de médicos já excluídos: são justamente os que a
+        contagem da listagem esconde e que, se ficassem abertos, bloqueariam a
+        exclusão da equipe mais tarde.
+        """
+        (
+            self.db.table("doctor_team_assignments")
+            .update({"ended_at": datetime.now(timezone.utc).isoformat()})
+            .eq("hospital_id", hospital_id)
+            .eq("team_id", str(team_id))
+            .is_("ended_at", "null")
+            .execute()
+        )
 
     def delete_team(self, team_id: UUID, hospital_id: str, actor_id: str) -> dict:
         team = self.get_team_or_404(team_id=team_id, hospital_id=hospital_id)
-        # Usa a mesma contagem exibida na listagem: vínculos que apontam para
-        # médicos já excluídos não contam como ativos e não podem bloquear a
-        # exclusão, senão a equipe mostra "0 médicos ativos" e mesmo assim dá 409.
-        active_doctors = self._count_active_doctors_by_team(
-            hospital_id=hospital_id, team_ids=[str(team_id)]
-        ).get(str(team_id), 0)
-        if active_doctors:
+        # Exclusão é o segundo passo de um fluxo de dois: desativar primeiro.
+        # Desativar é reversível e já encerra os vínculos; exigir esse passo
+        # evita que um clique só apague uma equipe em uso.
+        if team["is_active"]:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail="Remova os vínculos de médicos desta equipe antes de excluí-la.",
+                detail="Desative a equipe antes de excluí-la.",
             )
-
-        # Encerra vínculos remanescentes (de médicos excluídos) para a equipe não
-        # deixar para trás linhas que ainda se dizem ativas.
-        self.db.table("doctor_team_assignments").update(
-            {"ended_at": datetime.now(timezone.utc).isoformat()}
-        ).eq("hospital_id", hospital_id).eq("team_id", str(team_id)).is_(
-            "ended_at", "null"
-        ).execute()
+        # Rede de segurança: a desativação já encerrou os vínculos, mas uma
+        # equipe inativa vinda de antes desta regra pode ter linhas abertas.
+        # Fechá-las aqui evita deixar vínculo órfão apontando para equipe
+        # excluída.
+        self._end_team_assignments(team_id=team_id, hospital_id=hospital_id)
 
         response = (
             self.db.table("hospital_teams")

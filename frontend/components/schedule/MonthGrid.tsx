@@ -1,7 +1,7 @@
 'use client';
 
-import { useMemo, useState } from 'react';
-import { AlertCircle, CalendarRange, Check, ChevronLeft, ChevronRight, Copy, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AlertCircle, CalendarRange, Check, ChevronLeft, ChevronRight, Copy, Lock, X } from 'lucide-react';
 import { scheduleApi } from '@/lib/api';
 import type { Doctor, HospitalShift, HospitalTeamListItem, Schedule, ScheduleSlotCreate } from '@/types';
 
@@ -31,6 +31,14 @@ function addDays(value: Date, days: number): Date {
   return next;
 }
 
+function getMonday(value: Date): Date {
+  const next = new Date(value);
+  const weekday = next.getDay();
+  next.setDate(next.getDate() + (weekday === 0 ? -6 : 1 - weekday));
+  next.setHours(0, 0, 0, 0);
+  return next;
+}
+
 function formatShortDate(value: Date): string {
   return new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: 'short' }).format(value);
 }
@@ -51,6 +59,44 @@ export default function MonthGrid({
   const [isSaving, setIsSaving] = useState(false);
   const [isCopyOpen, setIsCopyOpen] = useState(false);
   const [feedback, setFeedback] = useState<{ kind: 'error' | 'success'; text: string } | null>(null);
+  const copyTriggerRef = useRef<HTMLButtonElement>(null);
+  const copyDialogRef = useRef<HTMLDivElement>(null);
+  const closeCopyButtonRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!isCopyOpen) return;
+    const copyTrigger = copyTriggerRef.current;
+    closeCopyButtonRef.current?.focus();
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIsCopyOpen(false);
+        return;
+      }
+      if (event.key !== 'Tab') return;
+
+      const focusableElements = Array.from(
+        copyDialogRef.current?.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        ) ?? []
+      );
+      if (focusableElements.length === 0) return;
+
+      const firstElement = focusableElements[0];
+      const lastElement = focusableElements[focusableElements.length - 1];
+      if (event.shiftKey && document.activeElement === firstElement) {
+        event.preventDefault();
+        lastElement.focus();
+      } else if (!event.shiftKey && document.activeElement === lastElement) {
+        event.preventDefault();
+        firstElement.focus();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      copyTrigger?.focus();
+    };
+  }, [isCopyOpen]);
 
   const days = useMemo(() => {
     const count = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
@@ -68,6 +114,14 @@ export default function MonthGrid({
   const doctorNames = useMemo(
     () => new Map(doctors.map((doctor) => [doctor.id, doctor.fullName])),
     [doctors]
+  );
+  const publishedWeeks = useMemo(
+    () => new Set(
+      schedules
+        .filter((schedule) => schedule.status === 'published')
+        .map((schedule) => schedule.weekStart)
+    ),
+    [schedules]
   );
 
   const firstMonthDay = new Date(month.getFullYear(), month.getMonth(), 1);
@@ -107,6 +161,11 @@ export default function MonthGrid({
         text: `${result.created.length} plantão(ões) criado(s)${result.skipped ? ` · ${result.skipped} já existia(m)` : ''}.`,
       });
     } catch (error: unknown) {
+      try {
+        await onChanged();
+      } catch {
+        // Preserve the mutation error; the explicit refresh button remains available.
+      }
       setFeedback({
         kind: 'error',
         text: error instanceof Error ? error.message : 'Não foi possível criar os plantões.',
@@ -133,6 +192,11 @@ export default function MonthGrid({
         text: `${result.created.length} plantão(ões) copiado(s)${result.skipped ? ` · ${result.skipped} ignorado(s)` : ''}${protectedWeeks ? ` · ${protectedWeeks} semana(s) publicada(s) protegida(s)` : ''}.`,
       });
     } catch (error: unknown) {
+      try {
+        await onChanged();
+      } catch {
+        // Preserve the mutation error; the explicit refresh button remains available.
+      }
       setFeedback({
         kind: 'error',
         text: error instanceof Error ? error.message : 'Não foi possível copiar o período.',
@@ -166,7 +230,7 @@ export default function MonthGrid({
             </p>
           </div>
 
-          <button onClick={() => setIsCopyOpen(true)} className="flex items-center justify-center gap-2 rounded-xl border border-[#E9C349]/30 bg-[#E9C349]/10 px-4 py-3 text-[10px] font-black uppercase tracking-widest text-[#E9C349] transition hover:bg-[#E9C349]/20">
+          <button ref={copyTriggerRef} onClick={() => setIsCopyOpen(true)} aria-haspopup="dialog" className="flex items-center justify-center gap-2 rounded-xl border border-[#E9C349]/30 bg-[#E9C349]/10 px-4 py-3 text-[10px] font-black uppercase tracking-widest text-[#E9C349] transition hover:bg-[#E9C349]/20">
             <Copy size={14} /> Copiar 4 semanas anteriores
           </button>
         </div>
@@ -194,7 +258,7 @@ export default function MonthGrid({
         </div>
 
         {feedback && (
-          <div className={`flex items-center gap-2 border-b px-5 py-3 text-xs font-bold ${feedback.kind === 'error' ? 'border-rose-500/20 bg-rose-500/10 text-rose-300' : 'border-cyan-400/20 bg-cyan-400/10 text-cyan-200'}`}>
+          <div role={feedback.kind === 'error' ? 'alert' : 'status'} aria-live="polite" className={`flex items-center gap-2 border-b px-5 py-3 text-xs font-bold ${feedback.kind === 'error' ? 'border-rose-500/20 bg-rose-500/10 text-rose-300' : 'border-cyan-400/20 bg-cyan-400/10 text-cyan-200'}`}>
             {feedback.kind === 'error' ? <AlertCircle size={14} /> : <Check size={14} />}
             {feedback.text}
           </div>
@@ -224,8 +288,10 @@ export default function MonthGrid({
                   const key = `${dateString}:${shift.key}`;
                   const cellSlots = slotsByCell.get(key) ?? [];
                   const selected = selectedCells.has(key);
+                  const isPublished = publishedWeeks.has(toDateString(getMonday(day)));
                   return (
-                    <button key={key} onClick={() => toggleCell(key)} aria-label={`${shift.label} em ${day.toLocaleDateString('pt-BR')}`} aria-pressed={selected} className={`group min-h-24 border-b border-r p-1 text-left transition ${selected ? 'border-[#E9C349]/50 bg-[#E9C349]/15' : 'border-white/[0.07] bg-white/[0.015] hover:bg-white/[0.06]'}`}>
+                    <button key={key} onClick={() => toggleCell(key)} disabled={isPublished} aria-label={`${shift.label} em ${day.toLocaleDateString('pt-BR')}${isPublished ? ' — semana publicada' : ''}`} aria-pressed={selected} className={`group min-h-24 border-b border-r p-1 text-left transition ${isPublished ? 'cursor-not-allowed border-white/[0.05] bg-white/[0.02] opacity-55' : selected ? 'border-[#E9C349]/50 bg-[#E9C349]/15' : 'border-white/[0.07] bg-white/[0.015] hover:bg-white/[0.06]'}`}>
+                      {isPublished && <Lock size={10} className="mx-auto mb-1 text-white/35" />}
                       {selected && <Check size={12} className="mx-auto mb-1 text-[#E9C349]" />}
                       <span className="space-y-1">
                         {cellSlots.slice(0, 3).map((slot) => (
@@ -246,21 +312,21 @@ export default function MonthGrid({
       </section>
 
       {isCopyOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#020814]/80 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="copy-schedule-title">
+        <div ref={copyDialogRef} className="fixed inset-0 z-50 flex items-center justify-center bg-[#020814]/80 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="copy-schedule-title">
           <div className="w-full max-w-lg rounded-2xl border border-white/10 bg-[#0a1b32] p-6 shadow-2xl">
             <div className="flex items-start justify-between gap-4">
               <div>
                 <p className="text-[9px] font-black uppercase tracking-[0.3em] text-[#E9C349]">Resumo da cópia</p>
                 <h3 id="copy-schedule-title" className="mt-2 text-2xl font-black text-white">Repetir quatro semanas</h3>
               </div>
-              <button aria-label="Fechar" onClick={() => setIsCopyOpen(false)} className="rounded-lg p-2 text-white/40 hover:bg-white/10 hover:text-white"><X size={18} /></button>
+              <button ref={closeCopyButtonRef} aria-label="Fechar" onClick={() => setIsCopyOpen(false)} className="rounded-lg p-2 text-white/40 hover:bg-white/10 hover:text-white"><X size={18} /></button>
             </div>
             <div className="mt-6 grid grid-cols-[1fr_auto_1fr] items-center gap-3 rounded-xl border border-white/10 bg-white/[0.03] p-4 text-center">
               <div><span className="block text-[9px] font-black uppercase tracking-widest text-white/30">Origem</span><strong className="mt-1 block text-sm text-white">{formatShortDate(sourceStart)} – {formatShortDate(sourceEnd)}</strong></div>
               <ChevronRight size={18} className="text-[#E9C349]" />
               <div><span className="block text-[9px] font-black uppercase tracking-widest text-white/30">Destino</span><strong className="mt-1 block text-sm text-white">a partir de {formatShortDate(firstMonthDay)}</strong></div>
             </div>
-            <p className="mt-4 text-sm font-semibold leading-relaxed text-[#D6E3FF]/55">Os dias da semana serão preservados. Semanas já publicadas não serão alteradas e plantões já existentes serão ignorados.</p>
+            <p className="mt-4 text-sm font-semibold leading-relaxed text-[#D6E3FF]/55">Os dias da semana serão preservados. A cópia considera toda a escala do hospital, mesmo quando a grade está filtrada por equipe ou setor. Semanas já publicadas não serão alteradas e plantões existentes serão ignorados.</p>
             <div className="mt-6 flex justify-end gap-3">
               <button onClick={() => setIsCopyOpen(false)} className="rounded-xl border border-white/10 px-4 py-3 text-[10px] font-black uppercase tracking-widest text-white/60 hover:bg-white/5">Cancelar</button>
               <button onClick={copyPreviousWeeks} disabled={isSaving} className="rounded-xl bg-[#E9C349] px-5 py-3 text-[10px] font-black uppercase tracking-widest text-[#041329] disabled:opacity-50">{isSaving ? 'Copiando...' : 'Confirmar cópia'}</button>
