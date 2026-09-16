@@ -3,10 +3,11 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import { motion, AnimatePresence } from 'framer-motion';
-import { CheckCircle2, AlertCircle, Send, RefreshCw, Settings2, Download } from 'lucide-react';
+import { CheckCircle2, AlertCircle, Send, RefreshCw, Settings2, Download, CalendarDays, Columns3 } from 'lucide-react';
 import { DashboardLayout } from '@/components/DashboardLayout';
 import KanbanBoard from '@/components/KanbanBoard';
 import ShiftSettingsPanel from '@/components/schedule/ShiftSettingsPanel';
+import MonthGrid from '@/components/schedule/MonthGrid';
 import { Doctor, HospitalShift, HospitalTeamListItem, Schedule, ScheduleSlot } from '@/types';
 import { scheduleApi, shiftsApi, teamsApi } from '@/lib/api';
 import { cacheGet, cacheSet, TTL } from '@/lib/cache';
@@ -36,12 +37,18 @@ function toWeekStr(d: Date): string {
 // ── Page ─────────────────────────────────────────────────────────────────────────
 
 export default function SchedulePage() {
+  const [viewMode, setViewMode] = useState<'week' | 'month'>('week');
   const [schedule, setSchedule] = useState<Schedule | null>(null);
+  const [monthSchedules, setMonthSchedules] = useState<Schedule[]>([]);
   const [doctors, setDoctors] = useState<Doctor[]>([]);
   const [teams, setTeams] = useState<HospitalTeamListItem[]>([]);
   const [shifts, setShifts] = useState<HospitalShift[]>([]);
   const [isShiftPanelOpen, setIsShiftPanelOpen] = useState(false);
   const [weekStart, setWeekStart] = useState<Date>(() => getMonday(new Date()));
+  const [monthCursor, setMonthCursor] = useState<Date>(() => {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth(), 1);
+  });
   const [selectedTeamId, setSelectedTeamId] = useState('');
   const [selectedSectorId, setSelectedSectorId] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -135,6 +142,20 @@ export default function SchedulePage() {
     }
   }, [selectedSectorId, selectedTeamId, weekEndStr, weekStartStr]);
 
+  const loadMonth = useCallback(async () => {
+    const firstDay = new Date(monthCursor.getFullYear(), monthCursor.getMonth(), 1);
+    const lastDay = new Date(monthCursor.getFullYear(), monthCursor.getMonth() + 1, 0);
+    setIsLoading(true);
+    setError(null);
+    try {
+      setMonthSchedules(await scheduleApi.getRange(toWeekStr(firstDay), toWeekStr(lastDay)));
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Erro ao carregar o mês');
+    } finally {
+      setIsLoading(false);
+    }
+  }, [monthCursor]);
+
   // Pre-warm doctors cache on mount so it's ready before any week is loaded
   useEffect(() => {
     const cached = cacheGet<Doctor[]>('doctors', DOCTORS_TTL);
@@ -167,7 +188,10 @@ export default function SchedulePage() {
     setShifts(sorted);
   };
 
-  useEffect(() => { loadSchedule(); }, [loadSchedule]);
+  useEffect(() => {
+    if (viewMode === 'week') loadSchedule();
+    else loadMonth();
+  }, [loadMonth, loadSchedule, viewMode]);
 
   const handlePublish = async () => {
     if (!schedule || isPublishing) return;
@@ -214,6 +238,24 @@ export default function SchedulePage() {
   const handleNextWeek = () =>
     setWeekStart((prev) => { const d = new Date(prev); d.setDate(d.getDate() + 7); return d; });
 
+  const visibleMonthSchedules = monthSchedules.map((item) => ({
+    ...item,
+    slots: item.slots.filter((slot) => {
+      if (selectedTeamId) return slot.teamId === selectedTeamId;
+      if (selectedSectorId) return slot.sectorId === selectedSectorId;
+      return true;
+    }),
+  }));
+  const visibleSlotCount = viewMode === 'week'
+    ? schedule?.slots.length ?? 0
+    : visibleMonthSchedules.reduce((total, item) => total + item.slots.length, 0);
+  const unclassifiedCount = viewMode === 'week'
+    ? schedule?.slots.filter((slot) => slot.isUnclassified).length ?? 0
+    : visibleMonthSchedules.reduce(
+        (total, item) => total + item.slots.filter((slot) => slot.isUnclassified).length,
+        0
+      );
+
   return (
     <DashboardLayout requiredRole="manager">
       <div className="max-w-[1800px] mx-auto space-y-6 pb-12">
@@ -253,7 +295,7 @@ export default function SchedulePage() {
             </button>
 
             <button
-              onClick={() => loadSchedule(true)}
+              onClick={() => viewMode === 'week' ? loadSchedule(true) : loadMonth()}
               disabled={isLoading}
               className="flex items-center gap-2 px-5 py-3 bg-white/5 border border-white/10 rounded-xl text-[10px] font-black text-white uppercase tracking-widest hover:bg-white/10 transition-all disabled:opacity-40"
             >
@@ -261,7 +303,7 @@ export default function SchedulePage() {
               Atualizar
             </button>
 
-            {schedule && (schedule.status === 'draft' || isDirty) && (
+            {viewMode === 'week' && schedule && (schedule.status === 'draft' || isDirty) && (
               <button
                 onClick={handlePublish}
                 disabled={isPublishing || isLoading}
@@ -272,13 +314,30 @@ export default function SchedulePage() {
               </button>
             )}
 
-            {schedule?.status === 'published' && !isDirty && (
+            {viewMode === 'week' && schedule?.status === 'published' && !isDirty && (
               <div className="flex items-center gap-2 px-5 py-3 bg-[#00dce5]/10 border border-[#00dce5]/20 rounded-xl">
                 <CheckCircle2 size={13} className="text-[#00dce5]" />
                 <span className="text-[10px] font-black text-[#00dce5] uppercase tracking-widest">Publicada</span>
               </div>
             )}
           </div>
+        </div>
+
+        <div className="inline-flex rounded-xl border border-white/10 bg-[#07172d] p-1" aria-label="Modo de visualização">
+          <button
+            onClick={() => setViewMode('week')}
+            aria-pressed={viewMode === 'week'}
+            className={`flex items-center gap-2 rounded-lg px-4 py-2.5 text-[10px] font-black uppercase tracking-widest transition ${viewMode === 'week' ? 'bg-[#E9C349] text-[#041329]' : 'text-white/45 hover:bg-white/5 hover:text-white'}`}
+          >
+            <Columns3 size={13} /> Semana
+          </button>
+          <button
+            onClick={() => setViewMode('month')}
+            aria-pressed={viewMode === 'month'}
+            className={`flex items-center gap-2 rounded-lg px-4 py-2.5 text-[10px] font-black uppercase tracking-widest transition ${viewMode === 'month' ? 'bg-[#E9C349] text-[#041329]' : 'text-white/45 hover:bg-white/5 hover:text-white'}`}
+          >
+            <CalendarDays size={13} /> Mês
+          </button>
         </div>
 
         {/* Feedback banners */}
@@ -356,7 +415,7 @@ export default function SchedulePage() {
             <p className="text-[9px] font-black uppercase tracking-[0.3em] text-white/30">
               Plantões filtrados
             </p>
-            <p className="mt-1 text-2xl font-black text-white">{schedule?.slots.length ?? 0}</p>
+            <p className="mt-1 text-2xl font-black text-white">{visibleSlotCount}</p>
           </div>
 
           <div className="rounded-xl border border-[#E9C349]/20 bg-[#E9C349]/10 px-4 py-3">
@@ -364,13 +423,24 @@ export default function SchedulePage() {
               Pendentes
             </p>
             <p className="mt-1 text-2xl font-black text-[#E9C349]">
-              {schedule?.slots.filter((slot) => slot.isUnclassified).length ?? 0}
+              {unclassifiedCount}
             </p>
           </div>
         </section>
 
-        {/* Kanban Board */}
-        {schedule ? (
+        {/* Week Kanban and month batch editor */}
+        {viewMode === 'month' ? (
+          <MonthGrid
+            month={monthCursor}
+            schedules={visibleMonthSchedules}
+            doctors={doctors}
+            teams={visibleTeams}
+            shifts={shifts}
+            isLoading={isLoading}
+            onMonthChange={setMonthCursor}
+            onChanged={loadMonth}
+          />
+        ) : schedule ? (
           <div className="space-y-5">
             {schedule.slots.length === 0 && !isLoading && (
               <div className="flex items-start gap-3 px-6 py-5 bg-[#E9C349]/10 border border-[#E9C349]/20 rounded-2xl">

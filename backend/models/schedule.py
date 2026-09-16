@@ -37,6 +37,32 @@ class ScheduleSlotCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class ScheduleSlotBulkCreate(BaseModel):
+    """Create several slots while preserving their weekly schedules."""
+
+    slots: List[ScheduleSlotCreate] = Field(..., min_length=1, max_length=400)
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class ScheduleCopyRequest(BaseModel):
+    """Copy a date range to another week-aligned period."""
+
+    source_start: date
+    source_end: date
+    target_start: date
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class ScheduleBulkResult(BaseModel):
+    """Result of an idempotent bulk schedule operation."""
+
+    created: List["ScheduleSlotResponse"] = Field(default_factory=list)
+    skipped: int = 0
+    skipped_published_weeks: List[date] = Field(default_factory=list)
+
+
 class ScheduleSlotUpdate(BaseModel):
     """Update schedule slot"""
 

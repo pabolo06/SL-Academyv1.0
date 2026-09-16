@@ -223,6 +223,18 @@ export interface ScheduleSlotCreate {
   notes?: string;
 }
 
+export interface ScheduleBulkResult {
+  created: ScheduleSlot[];
+  skipped: number;
+  skippedPublishedWeeks: string[];
+}
+
+export interface ScheduleCopyRequest {
+  sourceStart: string;
+  sourceEnd: string;
+  targetStart: string;
+}
+
 export interface ScheduleSlotUpdate extends ScheduleSlotCreate {}
 
 export interface ScheduleSlotTeamUpdate {
@@ -269,6 +281,12 @@ export interface ScheduleSlotCreateApi {
   slot_date: string;
   shift_type: ShiftType;
   notes?: string;
+}
+
+export interface ScheduleBulkResultApi {
+  created: ScheduleSlotApi[];
+  skipped: number;
+  skipped_published_weeks: string[];
 }
 
 export interface ScheduleSlotTeamUpdateApi {

@@ -16,7 +16,10 @@ from supabase import Client
 from core.database import get_db
 from models.schedule import (
     NextShiftResponse,
+    ScheduleBulkResult,
+    ScheduleCopyRequest,
     ScheduleResponse,
+    ScheduleSlotBulkCreate,
     ScheduleSlotCreate,
     ScheduleSlotResponse,
     ScheduleSlotTeamUpdate,
@@ -548,12 +551,12 @@ def _ensure_no_blocking_swap(db: Client, slot_id: UUID, hospital_id: str) -> Non
         )
 
 
-def _create_schedule_slot(
+def _create_schedule_slot_result(
     db: Client,
     schedule_id: UUID,
     slot: ScheduleSlotCreate,
     hospital_id: str,
-) -> dict:
+) -> tuple[dict, bool]:
     # The shift is no longer a fixed enum, so the tenant's own configuration is
     # what decides whether this key is allowed.
     ShiftService(db=db).get_active_shift_or_400(hospital_id=hospital_id, key=slot.shift_type)
@@ -581,7 +584,7 @@ def _create_schedule_slot(
                 detail="Failed to create slot",
             )
 
-        return _enrich_slots(db, insert_response.data)[0]
+        return _enrich_slots(db, insert_response.data)[0], True
 
     except HTTPException:
         raise
@@ -600,13 +603,78 @@ def _create_schedule_slot(
             )
 
             if existing.data:
-                return _enrich_slots(db, existing.data)[0]
+                return _enrich_slots(db, existing.data)[0], False
 
         logger.error(f"Error adding schedule slot: {str(e)}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to add slot",
         )
+
+
+def _create_schedule_slot(
+    db: Client,
+    schedule_id: UUID,
+    slot: ScheduleSlotCreate,
+    hospital_id: str,
+) -> dict:
+    slot_data, _ = _create_schedule_slot_result(db, schedule_id, slot, hospital_id)
+    return slot_data
+
+
+def _create_slots_grouped_by_week(
+    db: Client,
+    slots: list[ScheduleSlotCreate],
+    current_user: dict,
+    published_weeks: Optional[set[date]] = None,
+) -> dict:
+    grouped: dict[date, list[ScheduleSlotCreate]] = {}
+    for slot in slots:
+        grouped.setdefault(get_week_start(slot.slot_date), []).append(slot)
+
+    created: list[dict] = []
+    skipped = 0
+    skipped_published_weeks: set[date] = set()
+    validated_teams: set[UUID] = set()
+    validated_credentials: set[tuple[UUID, str]] = set()
+
+    for week_start, week_slots in sorted(grouped.items()):
+        if published_weeks and week_start in published_weeks:
+            skipped += len(week_slots)
+            skipped_published_weeks.add(week_start)
+            continue
+
+        schedule_data = _get_or_create_schedule_for_date(db, week_start, current_user)
+        schedule_id = UUID(str(schedule_data["id"]))
+        required_track_id = schedule_data.get("required_track_id")
+
+        for slot in week_slots:
+            if slot.team_id not in validated_teams:
+                _validate_active_team(db, slot.team_id, current_user["hospital_id"])
+                validated_teams.add(slot.team_id)
+
+            credential_key = (slot.doctor_id, str(required_track_id))
+            if required_track_id and credential_key not in validated_credentials:
+                _validate_doctor_credentials(
+                    db=db,
+                    doctor_id=str(slot.doctor_id),
+                    track_id=str(required_track_id),
+                )
+                validated_credentials.add(credential_key)
+
+            slot_data, was_created = _create_schedule_slot_result(
+                db, schedule_id, slot, current_user["hospital_id"]
+            )
+            if was_created:
+                created.append(slot_data)
+            else:
+                skipped += 1
+
+    return {
+        "created": created,
+        "skipped": skipped,
+        "skipped_published_weeks": sorted(skipped_published_weeks),
+    }
 
 
 @router.get("/export/billing")
@@ -845,6 +913,133 @@ async def create_schedule_slot(
         f"for {slot.slot_date} ({slot.shift_type})"
     )
     return slot_data
+
+
+@router.post("/slots/bulk", response_model=ScheduleBulkResult)
+async def create_schedule_slots_bulk(
+    request: Request,
+    payload: ScheduleSlotBulkCreate,
+    current_user: dict = Depends(get_current_user),
+    db: Client = Depends(get_db),
+):
+    """Create up to 400 slots, resolving each weekly schedule only once."""
+    _validate_mutation_source(request)
+    if current_user.get("role") != "manager":
+        raise HTTPException(status_code=403, detail="Only managers can schedule doctors")
+
+    return _create_slots_grouped_by_week(db, payload.slots, current_user)
+
+
+@router.post("/copy", response_model=ScheduleBulkResult)
+async def copy_schedule_range(
+    request: Request,
+    payload: ScheduleCopyRequest,
+    current_user: dict = Depends(get_current_user),
+    db: Client = Depends(get_db),
+):
+    """Copy slots to a week-aligned target, never changing published weeks."""
+    _validate_mutation_source(request)
+    if current_user.get("role") != "manager":
+        raise HTTPException(status_code=403, detail="Only managers can schedule doctors")
+    if payload.source_end < payload.source_start:
+        raise HTTPException(status_code=422, detail="source_end must not be before source_start")
+
+    range_days = (payload.source_end - payload.source_start).days
+    if range_days > _MAX_SLOT_RANGE_DAYS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Range must not exceed {_MAX_SLOT_RANGE_DAYS} days",
+        )
+
+    offset = payload.target_start - payload.source_start
+    if offset.days % 7 != 0:
+        raise HTTPException(
+            status_code=422,
+            detail="target_start must preserve weekdays (offset must be a multiple of 7 days)",
+        )
+
+    source_response = (
+        db.table("schedule_slots")
+        .select("doctor_id, team_id, slot_date, shift, notes, " "schedules!inner(hospital_id)")
+        .eq("schedules.hospital_id", current_user["hospital_id"])
+        .gte("slot_date", payload.source_start.isoformat())
+        .lte("slot_date", payload.source_end.isoformat())
+        .order("slot_date", desc=False)
+        .limit(_MAX_SLOTS_PER_QUERY)
+        .execute()
+    )
+    source_slots = source_response.data or []
+    copied_slots = [
+        ScheduleSlotCreate.model_validate(
+            {
+                "doctor_id": row["doctor_id"],
+                "team_id": row["team_id"],
+                "slot_date": date.fromisoformat(str(row["slot_date"])[:10]) + offset,
+                "shift_type": row["shift"],
+                "notes": row.get("notes"),
+            }
+        )
+        for row in source_slots
+    ]
+    if not copied_slots:
+        return {"created": [], "skipped": 0, "skipped_published_weeks": []}
+
+    target_weeks = sorted({get_week_start(slot.slot_date) for slot in copied_slots})
+    published_response = (
+        db.table("schedules")
+        .select("week_start, status")
+        .eq("hospital_id", current_user["hospital_id"])
+        .in_("week_start", [week.isoformat() for week in target_weeks])
+        .eq("status", "published")
+        .execute()
+    )
+    published_weeks = {
+        date.fromisoformat(str(row["week_start"])[:10]) for row in (published_response.data or [])
+    }
+    return _create_slots_grouped_by_week(
+        db,
+        copied_slots,
+        current_user,
+        published_weeks=published_weeks,
+    )
+
+
+@router.get("/range", response_model=List[ScheduleResponse])
+async def get_manager_schedule_range(
+    start: date = Query(..., description="YYYY-MM-DD, inclusive"),
+    end: date = Query(..., description="YYYY-MM-DD, inclusive"),
+    current_user: dict = Depends(get_current_user),
+    db: Client = Depends(get_db),
+):
+    """Read draft and published weekly schedules in a manager-owned range."""
+    if current_user.get("role") != "manager":
+        raise HTTPException(status_code=403, detail="Only managers can view draft schedules")
+    if end < start:
+        raise HTTPException(status_code=422, detail="end must not be before start")
+    if (end - start).days > _MAX_SLOT_RANGE_DAYS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Range must not exceed {_MAX_SLOT_RANGE_DAYS} days",
+        )
+
+    response = (
+        db.table("schedules")
+        .select(_SCHEDULE_WITH_SLOTS_SELECT)
+        .eq("hospital_id", current_user["hospital_id"])
+        .gte("week_start", get_week_start(start).isoformat())
+        .lte("week_start", get_week_start(end).isoformat())
+        .order("week_start", desc=False)
+        .execute()
+    )
+    schedules = response.data or []
+    for schedule in schedules:
+        slots = [
+            slot
+            for slot in (schedule.get("schedule_slots") or [])
+            if start.isoformat() <= str(slot.get("slot_date", ""))[:10] <= end.isoformat()
+        ]
+        schedule["schedule_slots"] = _enrich_slots(db, slots)
+    return schedules
 
 
 @router.post("/{schedule_id}/slots", response_model=ScheduleSlotResponse)

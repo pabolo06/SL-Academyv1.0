@@ -5,6 +5,9 @@ import {
   BillingExportResult,
   Schedule,
   ScheduleApi,
+  ScheduleBulkResult,
+  ScheduleBulkResultApi,
+  ScheduleCopyRequest,
   ScheduleSlot,
   ScheduleSlotApi,
   ScheduleSlotCreate,
@@ -95,6 +98,14 @@ function serializeScheduleSlotCreate(slot: ScheduleSlotCreate): ScheduleSlotCrea
     slot_date: slot.slotDate,
     shift_type: slot.shiftType,
     notes: slot.notes,
+  };
+}
+
+function normalizeBulkResult(result: ScheduleBulkResultApi): ScheduleBulkResult {
+  return {
+    created: result.created.map(normalizeScheduleSlot),
+    skipped: result.skipped,
+    skippedPublishedWeeks: result.skipped_published_weeks,
   };
 }
 
@@ -208,6 +219,29 @@ export const scheduleApi = {
       body: JSON.stringify(serializeScheduleSlotCreate(slot)),
     });
     return normalizeScheduleSlot(newSlot);
+  },
+  createSlotsBulk: async (slots: ScheduleSlotCreate[]) => {
+    const result = await fetchApi<ScheduleBulkResultApi>('/api/schedule/slots/bulk', {
+      method: 'POST',
+      body: JSON.stringify({ slots: slots.map(serializeScheduleSlotCreate) }),
+    });
+    return normalizeBulkResult(result);
+  },
+  copyRange: async (payload: ScheduleCopyRequest) => {
+    const result = await fetchApi<ScheduleBulkResultApi>('/api/schedule/copy', {
+      method: 'POST',
+      body: JSON.stringify({
+        source_start: payload.sourceStart,
+        source_end: payload.sourceEnd,
+        target_start: payload.targetStart,
+      }),
+    });
+    return normalizeBulkResult(result);
+  },
+  getRange: async (start: string, end: string) => {
+    const query = buildQueryString({ start, end });
+    const schedules = await fetchApi<ScheduleApi[]>(`/api/schedule/range${query}`);
+    return schedules.map(normalizeSchedule);
   },
   updateSlot: async (slotId: string, slot: ScheduleSlotUpdate) => {
     const updatedSlot = await fetchApi<ScheduleSlotApi>(`/api/schedule/slots/${slotId}`, {
