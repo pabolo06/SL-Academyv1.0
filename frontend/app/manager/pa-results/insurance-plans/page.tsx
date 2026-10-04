@@ -217,7 +217,7 @@ function StatusConfirmationDialog({
   }
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-[#041329]/70 p-4" role="dialog" aria-modal="true" aria-labelledby="plan-status-title">
+    <div className="fixed inset-0 z-[70] flex items-start justify-center overflow-y-auto sm:items-center bg-[#041329]/70 p-4" role="dialog" aria-modal="true" aria-labelledby="plan-status-title">
       <div className="w-full max-w-lg border border-slate-200 bg-white p-5 shadow-2xl dark:border-white/10 dark:bg-[#0d1c32]">
         <div className="flex items-start gap-3"><AlertTriangle className="mt-0.5 text-amber-600" size={21} aria-hidden="true" /><div><h2 id="plan-status-title" className="text-xl font-black text-slate-950 dark:text-white">Confirmar {isActivating ? 'reativação' : 'desativação'}</h2><p className="mt-1 text-sm font-semibold text-slate-500 dark:text-slate-400">{plan.displayName}</p></div></div>
         <label className="mt-5 block space-y-1.5 text-sm font-bold text-slate-700 dark:text-slate-300"><span>Justificativa obrigatória</span><textarea required minLength={3} maxLength={500} value={reason} onChange={(event) => setReason(event.target.value)} rows={4} disabled={submitting} className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 outline-none focus:border-cyan-500 disabled:opacity-60 dark:border-white/10 dark:bg-[#041329] dark:text-white" /></label>

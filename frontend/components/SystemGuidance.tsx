@@ -240,7 +240,7 @@ export function SystemGuidance() {
   if (!user || !activePanel || !currentRelease) return null;
 
   return (
-    <div className="fixed inset-0 z-[100] grid place-items-center bg-slate-950/55 p-4" role="dialog" aria-modal="true">
+    <div className="fixed inset-0 z-[100] grid justify-items-center items-start overflow-y-auto sm:items-center bg-slate-950/55 p-4" role="dialog" aria-modal="true">
       <div className="w-full max-w-xl overflow-hidden bg-white shadow-2xl dark:bg-[#0d1c32]">
         {activePanel === 'release' ? (
           <ReleaseContent

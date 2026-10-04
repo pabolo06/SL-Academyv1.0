@@ -229,7 +229,7 @@ export default function LessonDetailClient() {
                                     </div>
                                     Operação Principal
                                 </button>
-                                <h1 className="text-5xl sm:text-6xl md:text-7xl font-black text-[#041329] dark:text-white tracking-tighter leading-[0.95]">
+                                <h1 className="text-3xl sm:text-5xl md:text-7xl font-black text-[#041329] dark:text-white tracking-tighter leading-[0.95] break-words hyphens-auto">
                                     {lesson.title}
                                 </h1>
                                 {lesson.description && (
@@ -284,7 +284,7 @@ export default function LessonDetailClient() {
                                             initial={{ opacity: 0, scale: 0.98 }}
                                             animate={{ opacity: 1, scale: 1 }}
                                             exit={{ opacity: 0, scale: 0.98 }}
-                                            className="bg-white dark:bg-[#0d1c32] rounded-[3rem] shadow-[0_20px_40px_-15px_rgba(4,19,41,0.04)] dark:shadow-none border border-transparent dark:border-white/5 p-12 lg:p-16 space-y-10"
+                                            className="bg-white dark:bg-[#0d1c32] rounded-[2rem] sm:rounded-[3rem] shadow-[0_20px_40px_-15px_rgba(4,19,41,0.04)] dark:shadow-none border border-transparent dark:border-white/5 p-6 sm:p-12 lg:p-16 space-y-10"
                                         >
                                             <div className="flex items-center gap-5 border-b border-[#f2f4f6] dark:border-white/5 pb-8">
                                                 <div className="w-14 h-14 bg-[#f7f9fb] dark:bg-[#041329] rounded-2xl flex items-center justify-center shadow-inner">
@@ -353,7 +353,7 @@ export default function LessonDetailClient() {
                                             initial={{ opacity: 0, scale: 0.98 }}
                                             animate={{ opacity: 1, scale: 1 }}
                                             exit={{ opacity: 0, scale: 0.98 }}
-                                            className="bg-white dark:bg-[#0d1c32] rounded-[3rem] shadow-[0_20px_40px_-15px_rgba(4,19,41,0.04)] dark:shadow-none border border-transparent dark:border-white/5 p-12 lg:p-16 space-y-10"
+                                            className="bg-white dark:bg-[#0d1c32] rounded-[2rem] sm:rounded-[3rem] shadow-[0_20px_40px_-15px_rgba(4,19,41,0.04)] dark:shadow-none border border-transparent dark:border-white/5 p-6 sm:p-12 lg:p-16 space-y-10"
                                         >
                                             <div className="flex items-center gap-5 border-b border-[#f2f4f6] dark:border-white/5 pb-8">
                                                 <div className="w-14 h-14 bg-[#f7f9fb] dark:bg-[#041329] rounded-2xl flex items-center justify-center shadow-inner">
@@ -377,7 +377,7 @@ export default function LessonDetailClient() {
                                             key="comp"
                                             initial={{ opacity: 0, scale: 0.98 }}
                                             animate={{ opacity: 1, scale: 1 }}
-                                            className="bg-white dark:bg-[#0d1c32] rounded-[3rem] shadow-[0_30px_60px_-15px_rgba(4,19,41,0.05)] dark:shadow-none border border-transparent dark:border-white/5 p-12 lg:p-20 text-center space-y-12 relative overflow-hidden"
+                                            className="bg-white dark:bg-[#0d1c32] rounded-[2rem] sm:rounded-[3rem] shadow-[0_30px_60px_-15px_rgba(4,19,41,0.05)] dark:shadow-none border border-transparent dark:border-white/5 p-6 sm:p-12 lg:p-20 text-center space-y-12 relative overflow-hidden"
                                         >
                                             <div className="absolute top-0 right-0 w-[400px] h-[400px] bg-gradient-to-bl from-[#E9C349]/10 to-transparent dark:from-[#E9C349]/5 rounded-bl-full pointer-events-none" />
 
@@ -437,7 +437,7 @@ export default function LessonDetailClient() {
                                             key="feedback"
                                             initial={{ opacity: 0, scale: 0.98 }}
                                             animate={{ opacity: 1, scale: 1 }}
-                                            className="bg-white dark:bg-[#0d1c32] rounded-[3rem] shadow-[0_30px_60px_-15px_rgba(4,19,41,0.05)] dark:shadow-none border border-transparent dark:border-white/5 p-12 lg:p-20 text-center space-y-10 relative overflow-hidden"
+                                            className="bg-white dark:bg-[#0d1c32] rounded-[2rem] sm:rounded-[3rem] shadow-[0_30px_60px_-15px_rgba(4,19,41,0.05)] dark:shadow-none border border-transparent dark:border-white/5 p-6 sm:p-12 lg:p-20 text-center space-y-10 relative overflow-hidden"
                                         >
                                             <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-[#00dce5] to-[#E9C349]" />
 
@@ -508,7 +508,7 @@ export default function LessonDetailClient() {
                                     initial={{ opacity: 0, y: 20 }}
                                     animate={{ opacity: 1, y: 0 }}
                                     transition={{ delay: 0.2 }}
-                                    className="bg-white dark:bg-[#0d1c32] rounded-[3rem] shadow-[0_20px_40px_-15px_rgba(4,19,41,0.04)] dark:shadow-none border border-transparent dark:border-white/5 p-8 lg:p-12 space-y-8"
+                                    className="bg-white dark:bg-[#0d1c32] rounded-[2rem] sm:rounded-[3rem] shadow-[0_20px_40px_-15px_rgba(4,19,41,0.04)] dark:shadow-none border border-transparent dark:border-white/5 p-8 lg:p-12 space-y-8"
                                 >
                                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-6 border-b border-[#f2f4f6] dark:border-white/5 pb-6">
                                         <div className="flex items-center gap-4">
@@ -568,7 +568,7 @@ export default function LessonDetailClient() {
                                 <motion.div
                                     initial={{ opacity: 0, x: 20 }}
                                     animate={{ opacity: 1, x: 0 }}
-                                    className="bg-white dark:bg-[#0d1c32] rounded-[3rem] shadow-[0_20px_40px_-15px_rgba(4,19,41,0.04)] dark:shadow-none border border-transparent dark:border-white/5 p-8 border-t-8 border-t-[#00dce5]"
+                                    className="bg-white dark:bg-[#0d1c32] rounded-[2rem] sm:rounded-[3rem] shadow-[0_20px_40px_-15px_rgba(4,19,41,0.04)] dark:shadow-none border border-transparent dark:border-white/5 p-8 border-t-8 border-t-[#00dce5]"
                                 >
                                     <h3 className="text-xs font-black text-[#041329] dark:text-white uppercase tracking-widest mb-8">Ordem de Missão</h3>
 

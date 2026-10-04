@@ -218,7 +218,7 @@ export default function MonthGrid({
               <button aria-label="Mês anterior" onClick={() => moveMonth(-1)} className="rounded-lg border border-white/10 p-2 text-white/60 transition hover:bg-white/10 hover:text-white">
                 <ChevronLeft size={16} />
               </button>
-              <h2 className="min-w-48 text-2xl font-black capitalize tracking-tight text-white">
+              <h2 className="min-w-0 text-xl font-black sm:min-w-48 sm:text-2xl capitalize tracking-tight text-white">
                 {new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric' }).format(month)}
               </h2>
               <button aria-label="Próximo mês" onClick={() => moveMonth(1)} className="rounded-lg border border-white/10 p-2 text-white/60 transition hover:bg-white/10 hover:text-white">
@@ -265,8 +265,8 @@ export default function MonthGrid({
         )}
 
         <div className="overflow-x-auto">
-          <div className="min-w-max" style={{ display: 'grid', gridTemplateColumns: `132px repeat(${days.length}, 58px)` }}>
-            <div className="sticky left-0 z-20 border-b border-r border-white/10 bg-[#0a1b32] px-4 py-3 text-[9px] font-black uppercase tracking-widest text-white/35">Turno</div>
+          <div className="min-w-max [--shift-col:96px] sm:[--shift-col:132px]" style={{ display: 'grid', gridTemplateColumns: `var(--shift-col) repeat(${days.length}, 58px)` }}>
+            <div className="sticky left-0 z-20 border-b border-r border-white/10 bg-[#0a1b32] px-2 py-3 sm:px-4 text-[9px] font-black uppercase tracking-widest text-white/35">Turno</div>
             {days.map((day) => {
               const weekend = day.getDay() === 0 || day.getDay() === 6;
               return (
@@ -279,7 +279,7 @@ export default function MonthGrid({
 
             {shifts.map((shift) => (
               <div key={shift.id} className="contents">
-                <div className="sticky left-0 z-10 flex min-h-24 flex-col justify-center border-b border-r border-white/10 bg-[#091a31] px-4">
+                <div className="sticky left-0 z-10 flex min-h-24 flex-col justify-center border-b border-r border-white/10 bg-[#091a31] px-2 sm:px-4">
                   <span className="text-xs font-black text-white">{shift.label}</span>
                   <span className="mt-1 text-[9px] font-bold text-white/30">{shift.startTime.slice(0, 5)}–{shift.endTime.slice(0, 5)}</span>
                 </div>
@@ -312,7 +312,7 @@ export default function MonthGrid({
       </section>
 
       {isCopyOpen && (
-        <div ref={copyDialogRef} className="fixed inset-0 z-50 flex items-center justify-center bg-[#020814]/80 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="copy-schedule-title">
+        <div ref={copyDialogRef} className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto sm:items-center bg-[#020814]/80 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="copy-schedule-title">
           <div className="w-full max-w-lg rounded-2xl border border-white/10 bg-[#0a1b32] p-6 shadow-2xl">
             <div className="flex items-start justify-between gap-4">
               <div>

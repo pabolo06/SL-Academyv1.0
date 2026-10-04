@@ -189,7 +189,7 @@ export default function ShiftsPage() {
                 <Calendar size={14} /> Logística de Plantão
               </span>
             </div>
-            <h1 className="text-5xl md:text-6xl font-black text-[#041329] dark:text-white tracking-tighter">
+            <h1 className="text-4xl sm:text-5xl md:text-6xl font-black text-[#041329] dark:text-white tracking-tighter">
               Sua Escala <span className="text-[#E9C349]">Operacional</span>
             </h1>
             <p className="text-sm font-semibold text-[#44474d] dark:text-slate-300 leading-relaxed max-w-2xl">
@@ -327,7 +327,7 @@ export default function ShiftsPage() {
             >
               <ChevronLeft size={18} />
             </button>
-            <span className="min-w-[11rem] text-center text-base font-black tracking-tighter text-[#041329] dark:text-white">
+            <span className="min-w-0 flex-1 text-center text-base font-black tracking-tighter text-[#041329] dark:text-white md:min-w-[11rem] md:flex-none">
               {MONTH_LABELS[viewDate.month - 1]} {viewDate.year}
             </span>
             <button
@@ -339,7 +339,7 @@ export default function ShiftsPage() {
             </button>
             <button
               onClick={goToToday}
-              className="ml-2 rounded-xl px-4 py-3 text-[10px] font-black uppercase tracking-widest text-[#76849f] transition-all hover:text-[#041329] dark:hover:text-white"
+              className="rounded-xl px-3 py-3 text-[10px] md:ml-2 md:px-4 font-black uppercase tracking-widest text-[#76849f] transition-all hover:text-[#041329] dark:hover:text-white"
             >
               Hoje
             </button>
@@ -354,7 +354,7 @@ export default function ShiftsPage() {
                 key={value}
                 onClick={() => setScope(value)}
                 aria-pressed={scope === value}
-                className={`rounded-xl px-5 py-2.5 text-[10px] font-black uppercase tracking-widest transition-all ${
+                className={`flex-1 rounded-xl px-3 py-2.5 text-[10px] font-black md:flex-none md:px-5 uppercase tracking-widest transition-all ${
                   scope === value
                     ? 'bg-[#E9C349] text-[#041329] shadow-sm'
                     : 'text-[#76849f] hover:text-[#041329] dark:hover:text-white'
@@ -396,7 +396,65 @@ export default function ShiftsPage() {
             animate={{ opacity: 1, y: 0 }}
             className="overflow-hidden rounded-[2rem] border border-transparent bg-white p-3 shadow-[0_20px_40px_-15px_rgba(4,19,41,0.04)] dark:border-white/5 dark:bg-[#0d1c32] dark:shadow-none md:p-5"
           >
-            <div className="grid grid-cols-7 gap-1 md:gap-2">
+            {/* Mobile: a 7-column grid leaves ~45px per day, so list only the days with plantões */}
+            <ul className="space-y-2 md:hidden">
+              {Object.keys(slotsByDate).sort().map(isoDate => {
+                const date = new Date(`${isoDate}T00:00:00`);
+                const isToday = isoDate === today;
+                return (
+                  <li
+                    key={isoDate}
+                    className={`flex gap-3 rounded-xl border p-3 ${
+                      isToday
+                        ? 'border-[#E9C349]/40 bg-[#E9C349]/5'
+                        : 'border-transparent bg-[#f7f9fb] dark:bg-[#041329]'
+                    }`}
+                  >
+                    <div className="w-11 shrink-0 text-center">
+                      <span className="block text-[10px] font-black uppercase tracking-widest text-[#76849f] dark:text-slate-500">
+                        {DAY_NAMES[date.getDay()]}
+                      </span>
+                      <span className={`block text-xl font-black tabular-nums ${isToday ? 'text-[#E9C349]' : 'text-[#041329] dark:text-white'}`}>
+                        {date.getDate()}
+                      </span>
+                    </div>
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      {slotsByDate[isoDate].map(slot => {
+                        const shift = shiftByKey.get(slot.shiftType);
+                        const color = shift ? SHIFT_PALETTE[shift.color] : '#E9C349';
+                        const Icon = getShiftIcon(shift?.startTime ?? '06:00');
+                        return (
+                          <div
+                            key={slot.id}
+                            className="rounded-lg px-2.5 py-2"
+                            style={{ backgroundColor: `${color}1f`, color }}
+                          >
+                            <div className="flex items-center gap-2">
+                              <Icon size={14} strokeWidth={2.5} className="shrink-0" />
+                              <span className="min-w-0 break-words text-xs font-black uppercase tracking-wide">
+                                {shift?.label ?? slot.shiftType}
+                              </span>
+                              {shift && (
+                                <span className="ml-auto shrink-0 text-[11px] font-bold tabular-nums">
+                                  {shift.startTime}—{shift.endTime}
+                                </span>
+                              )}
+                            </div>
+                            {scope === 'team' && slot.doctorEmail && (
+                              <span className="mt-0.5 block truncate text-xs font-semibold text-[#76849f] dark:text-slate-400">
+                                {slot.doctorEmail}
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+
+            <div className="hidden grid-cols-7 gap-1 md:grid md:gap-2">
               {DAY_NAMES.map(dayName => (
                 <div
                   key={dayName}

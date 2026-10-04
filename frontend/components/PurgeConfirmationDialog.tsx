@@ -25,7 +25,7 @@ export function PurgeConfirmationDialog({
   return (
     <AnimatePresence>
       {open && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-[#041329]/75 p-4 backdrop-blur-sm">
+        <div className="fixed inset-0 z-[70] flex items-start justify-center overflow-y-auto sm:items-center bg-[#041329]/75 p-4 backdrop-blur-sm">
           <motion.div
             role="dialog"
             aria-modal="true"

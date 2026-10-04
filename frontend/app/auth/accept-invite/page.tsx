@@ -145,7 +145,7 @@ export default function AcceptInvitePage() {
             <motion.div
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}
-                className="w-full max-w-md bg-[#0d1c32] rounded-3xl border border-white/5 p-10 shadow-2xl"
+                className="w-full max-w-md bg-[#0d1c32] rounded-3xl border border-white/5 p-6 sm:p-10 shadow-2xl"
             >
                 <div className="flex items-center gap-4 mb-8">
                     <div className="w-14 h-14 rounded-2xl bg-[#00dce5]/10 flex items-center justify-center">

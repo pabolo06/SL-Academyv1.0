@@ -9,34 +9,35 @@ import {
 } from 'lucide-react';
 import { useAuth } from '@/lib/hooks/useAuth';
 
+// Single source for both the desktop sidebar and the mobile drawer.
+export const doctorNav = [
+  { name: 'Dashboard operacional', href: '/dashboard', icon: LayoutDashboard },
+  { name: 'Minha equipe', href: '/my-team', icon: UserRoundCheck },
+  { name: 'Trilhas', href: '/tracks', icon: BookOpen },
+  { name: 'Escala', href: '/shifts', icon: Calendar },
+  { name: 'Sobreaviso', href: '/on-call', icon: PhoneCall },
+  { name: 'Troca de Plantão', href: '/shifts/swap', icon: ArrowLeftRight },
+  { name: 'Dúvidas', href: '/doubts', icon: HelpCircle },
+];
+
+export const managerNav = [
+  { name: 'Cockpit Gerencial', href: '/manager/cockpit', icon: Gauge },
+  { name: 'Intervenções Educacionais', href: '/manager/interventions', icon: ClipboardList },
+  { name: 'Resultados do PA', href: '/manager/pa-results', icon: BarChart3 },
+  { name: 'Painel de Escala IA', href: '/manager/rostering', icon: ArrowLeftRight },
+  { name: 'Escala Operacional', href: '/manager/schedule', icon: Calendar },
+  { name: 'Escala de Sobreaviso', href: '/manager/on-call', icon: PhoneCall },
+  { name: 'Trocas de Plantão', href: '/manager/shift-swaps', icon: ArrowLeftRight },
+  { name: 'Trilhas', href: '/manager/tracks', icon: Settings },
+  { name: 'Equipe Hospitalar', href: '/manager/users', icon: Users },
+  { name: 'Central de Dúvidas', href: '/manager/doubts', icon: MessageSquare },
+];
+
 export function Sidebar() {
   const pathname = usePathname();
   const { user } = useAuth();
   const isManager = user?.role === 'manager';
   const homeHref = user ? (isManager ? '/manager/dashboard' : '/dashboard') : '/';
-
-  const doctorNav = [
-    { name: 'Dashboard operacional', href: '/dashboard', icon: LayoutDashboard },
-    { name: 'Minha equipe', href: '/my-team', icon: UserRoundCheck },
-    { name: 'Trilhas', href: '/tracks', icon: BookOpen },
-    { name: 'Escala', href: '/shifts', icon: Calendar },
-    { name: 'Sobreaviso', href: '/on-call', icon: PhoneCall },
-    { name: 'Troca de Plantão', href: '/shifts/swap', icon: ArrowLeftRight },
-    { name: 'Dúvidas', href: '/doubts', icon: HelpCircle },
-  ];
-
-  const managerNav = [
-    { name: 'Cockpit Gerencial', href: '/manager/cockpit', icon: Gauge },
-    { name: 'Intervenções Educacionais', href: '/manager/interventions', icon: ClipboardList },
-    { name: 'Resultados do PA', href: '/manager/pa-results', icon: BarChart3 },
-    { name: 'Painel de Escala IA', href: '/manager/rostering', icon: ArrowLeftRight },
-    { name: 'Escala Operacional', href: '/manager/schedule', icon: Calendar },
-    { name: 'Escala de Sobreaviso', href: '/manager/on-call', icon: PhoneCall },
-    { name: 'Trocas de Plantão', href: '/manager/shift-swaps', icon: ArrowLeftRight },
-    { name: 'Trilhas', href: '/manager/tracks', icon: Settings },
-    { name: 'Equipe Hospitalar', href: '/manager/users', icon: Users },
-    { name: 'Central de Dúvidas', href: '/manager/doubts', icon: MessageSquare },
-  ];
 
   const navItems = isManager ? managerNav : doctorNav;
 

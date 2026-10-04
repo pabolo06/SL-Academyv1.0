@@ -161,7 +161,7 @@ function CampaignConfirmationDialog({
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-[#041329]/80 backdrop-blur-sm" />
         <Dialog.Content
-          className="fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 border border-white/10 bg-[#0D1C32] p-6 text-white shadow-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E9C349] sm:p-8"
+          className="fixed left-1/2 top-1/2 z-50 max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 overflow-y-auto border border-white/10 bg-[#0D1C32] p-6 text-white shadow-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E9C349] sm:p-8"
         >
           <Dialog.Title className="text-lg font-black uppercase tracking-tight text-white">{title}</Dialog.Title>
           <Dialog.Description className="mt-3 text-sm leading-relaxed text-[#D6E3FF]/65">

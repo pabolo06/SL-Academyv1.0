@@ -29,6 +29,16 @@ export default function MobileDrawer({ items, title = 'Menu', isOpen, onClose }:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pathname]);
 
+  // Keep the page behind the drawer from scrolling
+  useEffect(() => {
+    if (!isOpen) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = previous;
+    };
+  }, [isOpen]);
+
   // Swipe left to close
   const [touchStart, setTouchStart] = React.useState(0);
   const handleTouchStart = (e: React.TouchEvent) => setTouchStart(e.touches[0].clientX);
@@ -42,7 +52,7 @@ export default function MobileDrawer({ items, title = 'Menu', isOpen, onClose }:
       {isOpen && (
         <div
           onClick={onClose}
-          className="fixed inset-0 z-30 bg-black/60 md:hidden backdrop-blur-sm"
+          className="fixed inset-0 z-[60] bg-black/60 md:hidden backdrop-blur-sm"
         />
       )}
 
@@ -50,7 +60,8 @@ export default function MobileDrawer({ items, title = 'Menu', isOpen, onClose }:
       <div
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
-        className={`fixed top-0 left-0 h-screen w-64 bg-[#0d1117] border-r border-white/[0.05] z-40 md:hidden flex flex-col transform transition-transform duration-300 ease-out ${
+        aria-hidden={!isOpen}
+        className={`fixed top-0 left-0 h-dvh w-72 max-w-[85vw] bg-[#0d1117] border-r border-white/[0.05] z-[70] md:hidden flex flex-col transform transition-transform duration-300 ease-out ${
           isOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
@@ -67,15 +78,15 @@ export default function MobileDrawer({ items, title = 'Menu', isOpen, onClose }:
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 hover:bg-white/[0.07] rounded-lg transition-colors"
+            className="p-2.5 -m-1 hover:bg-white/[0.07] rounded-lg transition-colors"
             aria-label="Fechar menu"
           >
-            <X size={16} className="text-slate-400" />
+            <X size={18} className="text-slate-400" />
           </button>
         </div>
 
         {/* Nav items */}
-        <nav className="flex-1 px-3 py-4 overflow-y-auto">
+        <nav className="flex-1 px-3 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] overflow-y-auto overscroll-contain">
           <ul className="space-y-0.5">
             {items.map((item, idx) => {
               if (item.divider) {

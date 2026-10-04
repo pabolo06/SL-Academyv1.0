@@ -8,6 +8,7 @@ jest.mock('@/lib/hooks/useAuth', () => ({
 }));
 
 jest.mock('@/components/Sidebar', () => ({
+  ...jest.requireActual('@/components/Sidebar'),
   Sidebar: () => <div data-testid="sidebar" />,
 }));
 

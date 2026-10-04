@@ -89,7 +89,7 @@ export default function TracksPage() {
               <div className="w-1.5 h-6 bg-[#00dce5] rounded-full shadow-[0_0_10px_rgba(0,220,229,0.5)]" />
               <span className="text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-widest">Resource Directory</span>
             </div>
-            <h1 className="text-5xl md:text-6xl font-black text-[#041329] dark:text-white tracking-tighter mb-4">
+            <h1 className="text-4xl sm:text-5xl md:text-6xl font-black text-[#041329] dark:text-white tracking-tighter mb-4">
               Protocolos <span className="text-[#00dce5]">Clínicos</span>
             </h1>
             <p className="text-sm font-semibold text-[#44474d] dark:text-slate-300 leading-relaxed max-w-2xl">

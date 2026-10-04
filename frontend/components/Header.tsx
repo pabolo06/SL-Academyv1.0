@@ -120,11 +120,11 @@ function NotificationsDropdown({ onClose }: { onClose: () => void }) {
       animate={{ opacity: 1, y: 0, scale: 1 }}
       exit={{ opacity: 0, y: 8, scale: 0.97 }}
       transition={{ duration: 0.15 }}
-      className="absolute right-0 top-full mt-2 w-80 bg-white dark:bg-[#0d1c32] rounded-2xl border border-gray-200 dark:border-[#00dce5]/15 shadow-2xl z-50 overflow-hidden"
+      className="absolute inset-x-4 sm:inset-x-auto sm:right-0 top-full mt-2 sm:w-80 bg-white dark:bg-[#0d1c32] rounded-2xl border border-gray-200 dark:border-[#00dce5]/15 shadow-2xl z-50 overflow-hidden"
     >
       <div className="px-4 py-3 border-b border-gray-100 dark:border-[#1a3a4f] flex items-center justify-between">
         <span className="text-sm font-bold text-[#041329] dark:text-white">Notificações</span>
-        <button onClick={onClose} className="text-[#76849f] hover:text-[#041329] dark:hover:text-white transition-colors">
+        <button onClick={onClose} aria-label="Fechar notificações" className="p-2 -m-2 text-[#76849f] hover:text-[#041329] dark:hover:text-white transition-colors">
           <X size={14} />
         </button>
       </div>
@@ -190,7 +190,7 @@ function NotificationsDropdown({ onClose }: { onClose: () => void }) {
 
 // ─── Settings Dropdown ────────────────────────────────────────────────────────
 
-function SettingsDropdown({ onClose, isManager, onDeleteAccount }: { onClose: () => void; isManager: boolean; onDeleteAccount: () => void }) {
+function SettingsDropdown({ onClose, isManager, onDeleteAccount, profile }: { onClose: () => void; isManager: boolean; onDeleteAccount: () => void; profile?: React.ReactNode }) {
   const { theme, toggle } = useTheme();
   const ref = useRef<HTMLDivElement>(null);
   useClickOutside(ref, onClose);
@@ -207,8 +207,13 @@ function SettingsDropdown({ onClose, isManager, onDeleteAccount }: { onClose: ()
       animate={{ opacity: 1, y: 0, scale: 1 }}
       exit={{ opacity: 0, y: 8, scale: 0.97 }}
       transition={{ duration: 0.15 }}
-      className="absolute right-0 top-full mt-2 w-52 bg-white dark:bg-[#0d1c32] rounded-2xl border border-gray-200 dark:border-[#00dce5]/15 shadow-2xl z-50 overflow-hidden"
+      className="absolute right-0 top-full mt-2 w-64 sm:w-52 max-w-[calc(100vw-2rem)] bg-white dark:bg-[#0d1c32] rounded-2xl border border-gray-200 dark:border-[#00dce5]/15 shadow-2xl z-50 overflow-hidden"
     >
+      {profile && (
+        <div className="sm:hidden px-4 py-3 border-b border-gray-100 dark:border-[#1a3a4f]">
+          {profile}
+        </div>
+      )}
       <div className="px-4 py-3 border-b border-gray-100 dark:border-[#1a3a4f]">
         <span className="text-xs font-bold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wide">Configurações</span>
       </div>
@@ -353,23 +358,51 @@ export function Header({ onMenuOpen }: HeaderProps) {
     setEditingName(false);
   };
 
+  const profileInfo = (
+    <>
+      {editingName ? (
+        <NameEditor
+          current={displayName}
+          onSave={handleSaveName}
+          onCancel={() => setEditingName(false)}
+        />
+      ) : (
+        <button
+          type="button"
+          className="flex max-w-full items-center gap-1.5 group sm:ml-auto"
+          onClick={() => setEditingName(true)}
+          title="Clique para editar seu nome de exibição"
+        >
+          <span className="truncate text-sm font-bold text-[#041329] dark:text-white group-hover:text-[#00dce5] transition-colors">
+            {displayName}
+          </span>
+          <Edit2 size={11} className="text-[#76849f] sm:opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0" />
+        </button>
+      )}
+      <div className="text-xs font-semibold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wider">
+        {user?.role === 'manager' ? 'Diretor Clínico' : 'Cirurgião'}
+      </div>
+    </>
+  );
+
   return (
     <>
-      <header className="sticky top-0 z-40 bg-white/80 dark:bg-[#0d1c32]/80 backdrop-blur-xl border-b border-[#eceef0] dark:border-white/5 h-24 flex items-center shadow-[0_4px_20px_-10px_rgba(4,19,41,0.05)] dark:shadow-none transition-colors duration-300">
-      <div className="flex-1 px-8 flex justify-between items-center w-full">
+      <header className="sticky top-0 z-40 bg-white/80 dark:bg-[#0d1c32]/80 backdrop-blur-xl border-b border-[#eceef0] dark:border-white/5 h-16 sm:h-24 flex items-center shadow-[0_4px_20px_-10px_rgba(4,19,41,0.05)] dark:shadow-none transition-colors duration-300">
+      <div className="flex-1 px-3 sm:px-8 flex justify-between items-center gap-2 w-full min-w-0">
 
         {/* Left: Mobile menu + Page title */}
-        <div className="flex items-center gap-6">
+        <div className="flex items-center gap-1 sm:gap-6 min-w-0 flex-1">
           {onMenuOpen && (
             <button
               onClick={onMenuOpen}
-              className="md:hidden p-2 text-[#041329] dark:text-white hover:bg-[#f2f4f6] dark:hover:bg-white/5 rounded-xl transition-colors"
+              aria-label="Abrir menu"
+              className="md:hidden flex-shrink-0 p-2 text-[#041329] dark:text-white hover:bg-[#f2f4f6] dark:hover:bg-white/5 rounded-xl transition-colors"
             >
               <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="4" x2="20" y1="12" y2="12" /><line x1="4" x2="20" y1="6" y2="6" /><line x1="4" x2="20" y1="18" y2="18" /></svg>
             </button>
           )}
-          <div>
-            <h1 className="text-2xl font-black text-[#041329] dark:text-white tracking-tighter transition-colors">
+          <div className="min-w-0">
+            <h1 className="truncate text-lg sm:text-2xl font-black text-[#041329] dark:text-white tracking-tighter transition-colors">
               {getPageTitle()}
             </h1>
             <div className="hidden sm:flex items-center gap-2 mt-1">
@@ -380,15 +413,15 @@ export function Header({ onMenuOpen }: HeaderProps) {
         </div>
 
         {/* Right: Bell + Settings + Profile */}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-shrink-0 items-center gap-0.5 sm:gap-2">
 
-          {/* Notification bell (manager only) */}
+          {/* Notification bell (manager only) — on mobile the dropdown anchors to the header */}
           {user?.role === 'manager' && (
-            <div className="relative">
+            <div className="sm:relative">
               <button
                 onClick={() => { setShowNotif(v => !v); setShowSettings(false); }}
                 aria-label={notifCountError ? 'Erro ao carregar notificações' : 'Notificações'}
-                className="w-11 h-11 rounded-full flex items-center justify-center text-[#041329] dark:text-white hover:bg-[#f2f4f6] dark:hover:bg-white/5 transition-colors relative"
+                className="w-10 h-10 sm:w-11 sm:h-11 rounded-full flex items-center justify-center text-[#041329] dark:text-white hover:bg-[#f2f4f6] dark:hover:bg-white/5 transition-colors relative"
               >
                 <Bell size={19} />
                 {notifCount > 0 && (
@@ -413,8 +446,9 @@ export function Header({ onMenuOpen }: HeaderProps) {
           {/* Settings gear */}
           <div className="relative">
             <button
-              onClick={() => { setShowSettings(v => !v); setShowNotif(false); }}
-              className="flex h-11 w-11 items-center justify-center rounded-full text-[#041329] transition-colors hover:bg-[#f2f4f6] dark:text-white dark:hover:bg-white/5"
+              onClick={() => { setShowSettings(v => !v); setShowNotif(false); setEditingName(false); }}
+              aria-label="Configurações"
+              className="flex h-10 w-10 sm:h-11 sm:w-11 items-center justify-center rounded-full text-[#041329] transition-colors hover:bg-[#f2f4f6] dark:text-white dark:hover:bg-white/5"
             >
               <Settings size={19} />
             </button>
@@ -424,6 +458,7 @@ export function Header({ onMenuOpen }: HeaderProps) {
                   onClose={() => setShowSettings(false)}
                   isManager={user?.role === 'manager'}
                   onDeleteAccount={() => setShowDeleteAccount(true)}
+                  profile={profileInfo}
                 />
               )}
             </AnimatePresence>
@@ -432,39 +467,19 @@ export function Header({ onMenuOpen }: HeaderProps) {
           <div className="w-px h-7 bg-[#eceef0] dark:bg-white/10 hidden sm:block mx-1" />
 
           {/* User Profile */}
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-1 sm:gap-3">
             <div className="text-right hidden sm:block">
-              {editingName ? (
-                <NameEditor
-                  current={displayName}
-                  onSave={handleSaveName}
-                  onCancel={() => setEditingName(false)}
-                />
-              ) : (
-                <div
-                  className="flex items-center gap-1.5 cursor-pointer group"
-                  onClick={() => setEditingName(true)}
-                  title="Clique para editar seu nome de exibição"
-                >
-                  <div className="text-sm font-bold text-[#041329] dark:text-white group-hover:text-[#00dce5] transition-colors">
-                    {displayName}
-                  </div>
-                  <Edit2 size={11} className="text-[#76849f] opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0" />
-                </div>
-              )}
-              <div className="text-xs font-semibold text-[#76849f] dark:text-[#b9c7e4] uppercase tracking-wider">
-                {user?.role === 'manager' ? 'Diretor Clínico' : 'Cirurgião'}
-              </div>
+              {profileInfo}
             </div>
 
-            <div className="w-11 h-11 rounded-full bg-[#0d1c32] dark:bg-white text-white dark:text-[#041329] flex items-center justify-center shadow-[0_10px_20px_-5px_rgba(4,19,41,0.2)] font-black text-sm flex-shrink-0">
+            <div className="hidden sm:flex w-11 h-11 rounded-full bg-[#0d1c32] dark:bg-white text-white dark:text-[#041329] items-center justify-center shadow-[0_10px_20px_-5px_rgba(4,19,41,0.2)] font-black text-sm flex-shrink-0">
               {initials}
             </div>
 
             <button
               onClick={logout}
               aria-label="Sair"
-              className="w-11 h-11 flex items-center justify-center rounded-full bg-[#f2f4f6] dark:bg-white/5 text-[#76849f] dark:text-[#b9c7e4] hover:bg-red-50 dark:hover:bg-red-500/10 hover:text-red-500 dark:hover:text-red-400 transition-all group"
+              className="w-10 h-10 sm:w-11 sm:h-11 flex items-center justify-center rounded-full bg-[#f2f4f6] dark:bg-white/5 text-[#76849f] dark:text-[#b9c7e4] hover:bg-red-50 dark:hover:bg-red-500/10 hover:text-red-500 dark:hover:text-red-400 transition-all group"
             >
               <LogOut size={18} className="group-hover:-translate-x-0.5 transition-transform" />
             </button>

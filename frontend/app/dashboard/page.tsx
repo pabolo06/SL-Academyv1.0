@@ -242,13 +242,13 @@ export default function DashboardPage() {
         >
           <div className="absolute top-0 right-0 w-[500px] h-[500px] bg-gradient-to-bl from-[#00dce5]/10 to-transparent dark:from-[#00dce5]/5 rounded-bl-full pointer-events-none" />
           <div className="absolute bottom-0 left-0 w-[300px] h-[300px] bg-gradient-to-tr from-[#E9C349]/10 to-transparent dark:from-[#E9C349]/5 rounded-tr-full pointer-events-none" />
-          <div className="relative z-10 p-10 md:p-16 flex flex-col md:flex-row md:items-center justify-between gap-12">
+          <div className="relative z-10 p-6 sm:p-10 md:p-16 flex flex-col md:flex-row md:items-center justify-between gap-8 md:gap-12">
             <div className="max-w-2xl">
               <div className="flex items-center gap-3 mb-6">
                 <div className="w-1.5 h-6 bg-[#00dce5] rounded-full shadow-[0_0_10px_rgba(0,220,229,0.5)]" />
                 <span className="text-xs font-bold text-[#76849f] dark:text-slate-400 uppercase tracking-widest">Acesso Autenticado</span>
               </div>
-              <h2 className="text-5xl md:text-6xl font-black text-[#041329] dark:text-white mb-6 tracking-tighter">
+              <h2 className="text-4xl sm:text-5xl md:text-6xl font-black text-[#041329] dark:text-white mb-6 tracking-tighter break-words">
                 Doutor, <span className="text-[#00dce5] leading-none block sm:inline">{user?.email?.split('@')[0]}</span>
               </h2>
               <p className="text-[#44474d] dark:text-slate-300 text-lg font-medium leading-relaxed">

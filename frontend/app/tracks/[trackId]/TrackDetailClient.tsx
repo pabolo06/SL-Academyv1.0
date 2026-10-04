@@ -160,7 +160,7 @@ export default function TrackDetailClient() {
                         className="space-y-12"
                     >
                         {/* Track Intellectual Header */}
-                        <div className="relative bg-white dark:bg-[#0d1c32] rounded-[3rem] p-10 md:p-16 shadow-[0_20px_40px_-15px_rgba(4,19,41,0.04)] dark:shadow-none border border-transparent dark:border-white/5 overflow-hidden">
+                        <div className="relative bg-white dark:bg-[#0d1c32] rounded-[2rem] sm:rounded-[3rem] p-6 sm:p-10 md:p-16 shadow-[0_20px_40px_-15px_rgba(4,19,41,0.04)] dark:shadow-none border border-transparent dark:border-white/5 overflow-hidden">
                             <div className="absolute top-0 right-0 w-[400px] h-[400px] bg-gradient-to-bl from-[#00dce5]/10 to-transparent dark:from-[#00dce5]/5 rounded-bl-full pointer-events-none" />
 
                             <div className="space-y-6 relative z-10 flex flex-col md:flex-row md:items-end justify-between gap-10">
@@ -169,7 +169,7 @@ export default function TrackDetailClient() {
                                         <div className="w-1.5 h-6 bg-[#00dce5] rounded-full shadow-[0_0_10px_rgba(0,220,229,0.5)]" />
                                         <span className="text-xs font-bold text-[#76849f] dark:text-slate-400 uppercase tracking-widest">Protocolo Vigente</span>
                                     </div>
-                                    <h1 className="text-5xl sm:text-6xl md:text-7xl font-black text-[#041329] dark:text-white tracking-tighter leading-[0.95]">
+                                    <h1 className="text-3xl sm:text-5xl md:text-7xl font-black text-[#041329] dark:text-white tracking-tighter leading-[0.95] break-words hyphens-auto">
                                         {track.title}
                                     </h1>
                                     {track.description && (
@@ -179,7 +179,7 @@ export default function TrackDetailClient() {
                                     )}
                                 </div>
 
-                                <div className="bg-[#f7f9fb] dark:bg-[#041329] rounded-[2rem] border border-transparent dark:border-white/5 py-8 px-10 text-center shadow-inner min-w-[200px] space-y-3">
+                                <div className="bg-[#f7f9fb] dark:bg-[#041329] rounded-[2rem] border border-transparent dark:border-white/5 py-6 px-6 sm:py-8 sm:px-10 text-center shadow-inner sm:min-w-[200px] space-y-3">
                                     <div className="text-5xl font-black text-[#00dce5] tracking-tighter leading-none">
                                         {completedIds.size}<span className="text-2xl text-[#76849f]">/{lessons.length}</span>
                                     </div>
