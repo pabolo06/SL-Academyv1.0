@@ -3,9 +3,6 @@
   "version": "2.1.0",
   "description": "SL Academy Platform - Frontend Application",
   "private": true,
-  "engines": {
-    "node": "24.x"
-  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
@@ -79,7 +76,7 @@
     "@radix-ui/react-context": "1.1.0"
   },
   "engines": {
-    "node": "20.x",
+    "node": "24.x",
     "npm": ">=9.0.0"
   }
 }
