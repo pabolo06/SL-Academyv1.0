@@ -9,6 +9,7 @@ import {
   Calendar,
   CheckCircle,
   Loader,
+  Search,
   Send,
   User,
   XCircle,
@@ -22,6 +23,7 @@ import { ScheduleSlot, ShiftSwapRequest, SwapCandidate, SwapStatus } from '@/typ
 const SHIFT_LABELS: Record<string, string> = {
   morning: 'Manhã',
   afternoon: 'Tarde',
+  cinderela: 'Cinderela',
   night: 'Noite',
 };
 
@@ -54,6 +56,11 @@ function formatRequestSlot(request: ShiftSwapRequest) {
   if (!request.slotDate) return `Plantão ...${request.slotId.slice(-8)}`;
   const shift = request.shiftType ?? request.slotShift;
   return `${formatDate(request.slotDate)} · ${shift ? SHIFT_LABELS[shift] ?? shift : 'Turno não informado'}`;
+}
+
+/** Case- and accent-insensitive, so "joao" finds "João". */
+function normalizeName(value: string) {
+  return value.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
 }
 
 function CandidateCard({
@@ -109,6 +116,7 @@ export default function ShiftSwapPage() {
   const [candidates, setCandidates] = useState<SwapCandidate[]>([]);
   const [selectedCandidate, setSelectedCandidate] = useState<SwapCandidate | null>(null);
   const [reason, setReason] = useState('');
+  const [candidateQuery, setCandidateQuery] = useState('');
   const [requests, setRequests] = useState<ShiftSwapRequest[]>([]);
   const [isLoadingSlots, setIsLoadingSlots] = useState(true);
   const [isLoadingCandidates, setIsLoadingCandidates] = useState(false);
@@ -128,6 +136,11 @@ export default function ShiftSwapPage() {
     return end.toISOString().slice(0, 10);
   }, []);
   const eligibleCandidates = candidates.filter((candidate) => candidate.eligible && candidate.isAvailable);
+  const visibleCandidates = useMemo(() => {
+    const query = normalizeName(candidateQuery);
+    if (!query) return candidates;
+    return candidates.filter((candidate) => normalizeName(candidate.doctorName).includes(query));
+  }, [candidates, candidateQuery]);
 
   const loadSlots = useCallback(async () => {
     setIsLoadingSlots(true);
@@ -162,6 +175,7 @@ export default function ShiftSwapPage() {
   const handleSelectSlot = async (slot: ScheduleSlot) => {
     setSelectedSlot(slot);
     setSelectedCandidate(null);
+    setCandidateQuery('');
     setCandidates([]);
     setCandidatesError(null);
 
@@ -314,7 +328,29 @@ export default function ShiftSwapPage() {
                         Não há substitutos elegíveis para a equipe deste plantão.
                       </div>
                     )}
-                    {candidates.map((candidate) => (
+                    {candidates.length > 0 && (
+                      <label className="relative block">
+                        <span className="sr-only">Buscar colega pelo nome</span>
+                        <Search
+                          size={16}
+                          className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-[#76849f]"
+                        />
+                        <input
+                          type="search"
+                          value={candidateQuery}
+                          onChange={(event) => setCandidateQuery(event.target.value)}
+                          placeholder="Buscar colega pelo nome"
+                          autoComplete="off"
+                          className="w-full rounded-2xl border border-slate-200 bg-white py-3 pl-11 pr-4 text-base font-semibold text-[#041329] placeholder:text-[#76849f] focus:border-[#00dce5] focus:outline-none dark:border-white/10 dark:bg-[#041329] dark:text-white sm:text-sm"
+                        />
+                      </label>
+                    )}
+                    {candidates.length > 0 && visibleCandidates.length === 0 && (
+                      <p className="rounded-2xl border border-dashed border-slate-200 p-4 text-sm font-semibold text-[#76849f] dark:border-white/10">
+                        Nenhum colega encontrado com &ldquo;{candidateQuery.trim()}&rdquo;.
+                      </p>
+                    )}
+                    {visibleCandidates.map((candidate) => (
                       <CandidateCard
                         key={candidate.doctorId}
                         candidate={candidate}
