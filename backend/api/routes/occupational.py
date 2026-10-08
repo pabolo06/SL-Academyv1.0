@@ -1,108 +1,20 @@
 """
-SL Academy Platform — Occupational Health Routes
+SL Academy Platform — Micro-Learning Routes
 
-Endpoints for managing burnout alerts and micro-learning tasks.
+Endpoints for micro-learning recertification tasks. The burnout/occupational
+health flows were retired; the /api/occupational prefix is kept so existing
+micro-learning clients keep working.
 All endpoints enforce hospital_id isolation via session validation.
 """
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from supabase import Client
 
 from core.database import get_db
 from middleware.auth import require_role
-from services.burnout_analyzer import burnout_analyzer
 from services.micro_learning_service import micro_learning_service
 
-router = APIRouter(prefix="/api/occupational", tags=["Occupational Health"])
-
-
-# ── Burnout Alerts ─────────────────────────────────────────────────────────────
-
-
-@router.get("/alerts")
-async def list_burnout_alerts(
-    acknowledged: bool = False,
-    current_user: dict = Depends(require_role("manager")),
-    db: Client = Depends(get_db),
-):
-    """
-    List burnout alerts for the current hospital.
-    Query params:
-      - acknowledged=false (default): active/unread alerts
-      - acknowledged=true: already acknowledged alerts
-    """
-    hospital_id = current_user["hospital_id"]
-
-    resp = (
-        db.table("burnout_alerts")
-        .select(
-            "id, doctor_id, risk_level, triggers, is_acknowledged, created_at, "
-            "profiles(full_name)"
-        )
-        .eq("hospital_id", hospital_id)
-        .eq("is_acknowledged", acknowledged)
-        .order("created_at", desc=True)
-        .limit(50)
-        .execute()
-    )
-
-    return {
-        "alerts": resp.data or [],
-        "count": len(resp.data or []),
-    }
-
-
-@router.patch("/alerts/{alert_id}/acknowledge")
-async def acknowledge_alert(
-    alert_id: str,
-    current_user: dict = Depends(require_role("manager")),
-    db: Client = Depends(get_db),
-):
-    """
-    Mark a burnout alert as acknowledged (read) by the manager.
-    Does NOT modify any schedule data — purely informational state change.
-    """
-    hospital_id = current_user["hospital_id"]
-
-    alert_resp = (
-        db.table("burnout_alerts")
-        .select("id")
-        .eq("id", alert_id)
-        .eq("hospital_id", hospital_id)
-        .single()
-        .execute()
-    )
-    if not alert_resp.data:
-        raise HTTPException(status_code=404, detail="Alerta não encontrado.")
-
-    db.table("burnout_alerts").update({"is_acknowledged": True}).eq(
-        "id", alert_id
-    ).execute()
-
-    return {"status": "acknowledged", "alert_id": alert_id}
-
-
-# ── Burnout Scan ───────────────────────────────────────────────────────────────
-
-
-@router.post("/scan/burnout")
-async def run_burnout_scan(
-    current_user: dict = Depends(require_role("manager")),
-):
-    """
-    Trigger a hospital-wide burnout scan.
-    Manager-only — analyses all doctors and creates alerts as needed.
-    """
-    hospital_id = current_user["hospital_id"]
-
-    results = await burnout_analyzer.analyze_hospital(hospital_id)
-
-    return {
-        "status": "completed",
-        "doctors_scanned": len(results),
-        "alerts_created": sum(1 for r in results if r["alert_created"]),
-        "results": results,
-    }
+router = APIRouter(prefix="/api/occupational", tags=["Micro-Learning"])
 
 
 # ── Micro-Learning ─────────────────────────────────────────────────────────────

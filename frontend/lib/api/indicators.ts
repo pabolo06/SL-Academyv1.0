@@ -1,4 +1,4 @@
-import { Indicator, OccupationalAlert, MicroLearningTask, WatcherAlert } from '@/types';
+import { Indicator, MicroLearningTask, WatcherAlert } from '@/types';
 import { fetchApi } from './client';
 
 export const indicatorApi = {
@@ -20,21 +20,6 @@ export const indicatorApi = {
 };
 
 export const occupationalApi = {
-  getAlerts: (acknowledged = false, options: RequestInit = {}) =>
-    fetchApi<{ alerts: OccupationalAlert[]; count: number }>(
-      `/api/occupational/alerts?acknowledged=${acknowledged}`,
-      options
-    ),
-  acknowledgeAlert: (alertId: string) =>
-    fetchApi<{ status: string; alert_id: string }>(
-      `/api/occupational/alerts/${alertId}/acknowledge`,
-      { method: 'PATCH' }
-    ),
-  runBurnoutScan: () =>
-    fetchApi<{ status: string; doctors_scanned: number; alerts_created: number }>(
-      '/api/occupational/scan/burnout',
-      { method: 'POST' }
-    ),
   getMicroLearning: (taskStatus = 'pending') =>
     fetchApi<{ tasks: MicroLearningTask[]; count: number }>(
       `/api/occupational/micro-learning?task_status=${taskStatus}`

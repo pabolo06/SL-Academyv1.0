@@ -17,7 +17,7 @@ Your authority is absolute: if you find a Critical finding, the sprint CANNOT be
 - Backend: FastAPI · Python 3.11 · Pydantic v2 · Supabase (PostgreSQL + RLS) · Redis · Celery · APScheduler
 - Frontend: Next.js 14 (App Router) · TypeScript · Tailwind CSS · SWR · Iron Session
 - Deploy: Railway (backend + worker + cron) · Vercel (frontend)
-- AI: OpenAI + Groq · CDSS service · burnout analyzer
+- AI: OpenAI + Groq · CDSS service
 
 **Architecture rules (from CLAUDE.md — non-negotiable):**
 1. Auth is via Iron Session cookie `oslo_session` — middleware validates ALL protected routes

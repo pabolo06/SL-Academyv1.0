@@ -497,20 +497,7 @@ export interface VideoProgress {
   updated_at: string;
 }
 
-// Occupational Health Types
-export type OccupationalRiskLevel = 'high' | 'medium' | 'low';
-
-export interface OccupationalAlert {
-  id: string;
-  doctor_id: string;
-  hospital_id: string;
-  risk_level: OccupationalRiskLevel;
-  triggers: string[];
-  is_acknowledged: boolean;
-  created_at: string;
-  profiles?: { full_name: string };
-}
-
+// Micro-Learning Types
 export interface MicroLearningTask {
   id: string;
   doctor_id: string;

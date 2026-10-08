@@ -6,7 +6,7 @@
 - Frontend: Next.js 14 App Router, TypeScript, React 18, Tailwind CSS, SWR, Iron Session style cookies.
 - Banco: Supabase PostgreSQL com migrations em `supabase/migrations` e politicas RLS.
 - Deploy: Railway para backend, worker e cron; Vercel para frontend.
-- IA: OpenAI para embeddings/RAG e Groq para LLM, com servicos de CDSS e burnout.
+- IA: OpenAI para embeddings/RAG e Groq para LLM, com servico de CDSS.
 
 ## Estrutura Principal
 

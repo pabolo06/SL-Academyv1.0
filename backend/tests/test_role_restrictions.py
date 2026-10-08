@@ -71,12 +71,15 @@ class TestDoctorRoleRestrictions:
 
         assert response.status_code == 403
 
-    def test_doctor_cannot_list_occupational_alerts(self) -> None:
+    def test_burnout_endpoints_were_retired(self) -> None:
         patches = _auth_patches(MOCK_DOCTOR)
         with patches[0], patches[1]:
-            response = _client().get("/api/occupational/alerts")
+            client = _client()
+            alerts = client.get("/api/occupational/alerts")
+            scan = client.post("/api/occupational/scan/burnout")
 
-        assert response.status_code == 403
+        assert alerts.status_code == 404
+        assert scan.status_code == 404
 
     def test_doctor_cannot_list_micro_learning(self) -> None:
         patches = _auth_patches(MOCK_DOCTOR)

@@ -7,7 +7,7 @@ Plataforma B2B de educação hospitalar para médicos. Multi-tenant, com isolame
 **Backend:** FastAPI · Python 3.11 · Supabase (PostgreSQL + RLS) · Redis · Celery · Pydantic v2  
 **Frontend:** Next.js 14 (App Router) · TypeScript · Tailwind CSS · SWR · Iron Session  
 **Deploy:** Railway (backend + worker + cron) · Vercel (frontend)  
-**AI:** OpenAI + Groq · CDSS service · burnout analyzer
+**AI:** OpenAI + Groq · CDSS service
 
 ## Estrutura
 

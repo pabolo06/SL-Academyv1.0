@@ -110,8 +110,7 @@ def validate_swap_constraints_batch(
     screen, but they no longer block the swap. O hospital escala o mesmo médico em
     manhã, tarde e noite do mesmo dia, então tratar plantão no mesmo dia ou
     intervalo curto como erro impedia trocas legítimas. A leitura de fadiga
-    continua sendo feita, só deixou de ser veto — quem decide é o gestor, com o
-    burnout analyzer como segundo sinal.
+    continua sendo feita, só deixou de ser veto — quem decide é o gestor.
 
     Only rule 4 still blocks, because trocar plantão com quem não é médico não é
     uma decisão de escala, é um furo de autorização.
