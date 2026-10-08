@@ -109,6 +109,25 @@ const REJECTED_REQUEST = {
 // ── Helper: register auth + schedule mocks that every test needs ──────────────
 
 async function setupBaseMocks(page: Page): Promise<void> {
+  // The release-notes modal (SystemGuidance) opens over every internal route and
+  // intercepts clicks; mark release and tutorial as already seen.
+  await page.addInitScript(() => {
+    const originalGetItem = Storage.prototype.getItem;
+    Storage.prototype.getItem = function (key: string) {
+      if (key.startsWith('sl-academy:release:') || key.startsWith('sl-academy:tutorial:')) return 'dismissed';
+      return originalGetItem.call(this, key);
+    };
+  });
+
+  // Mutations fetch a CSRF token first; without it they fail before reaching the mocks.
+  await page.route('**/api/auth/csrf-token', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ csrf_token: 'e2e-csrf-token-0123456789' }),
+    }),
+  );
+
   // Auth: /api/auth/me
   await page.route('**/api/auth/me', (route) =>
     route.fulfill({
@@ -240,9 +259,12 @@ test.describe('Shift Swap — single history delete (lixeira)', () => {
     // Wait for the history list to render
     await expect(page.getByRole('button', { name: /remover/i })).toBeVisible({ timeout: 8000 });
 
-    // Click the delete button and wait for the network request to complete
-    const deleteRequestPromise = page.waitForRequest(
-      (req) => req.url().includes(`/api/shift-swap/history/${COMPLETED_REQUEST.id}`) && req.method() === 'DELETE',
+    // Wait for the RESPONSE: waitForRequest resolves before the route handler
+    // runs, so deleteCalled could still be false when asserted.
+    const deleteRequestPromise = page.waitForResponse(
+      (res) =>
+        res.url().includes(`/api/shift-swap/history/${COMPLETED_REQUEST.id}`) &&
+        res.request().method() === 'DELETE',
       { timeout: 5000 },
     );
     await page.getByRole('button', { name: /remover/i }).click();
@@ -255,7 +277,7 @@ test.describe('Shift Swap — single history delete (lixeira)', () => {
     await expect(page.getByRole('button', { name: /remover/i })).not.toBeVisible({ timeout: 5000 });
 
     // Empty state should appear
-    await expect(page.getByText('Nenhuma solicitação', { exact: true })).toBeVisible({ timeout: 5000 });
+    await expect(page.getByText('Você ainda não possui solicitações de troca.')).toBeVisible({ timeout: 5000 });
   });
 
   test('deleting APPROVED_AUTO request removes it from the list', async ({ page }) => {
@@ -390,7 +412,7 @@ test.describe('Shift Swap — Limpar (bulk clear) button', () => {
       .toBe(0);
 
     // Empty state should appear
-    await expect(page.getByText('Nenhuma solicitação', { exact: true })).toBeVisible({ timeout: 5000 });
+    await expect(page.getByText('Você ainda não possui solicitações de troca.')).toBeVisible({ timeout: 5000 });
   });
 
   test('Limpar with mixed list leaves pending requests intact', async ({ page }) => {
@@ -518,17 +540,19 @@ test.describe('Shift Swap — reload persistence', () => {
     await page.reload();
 
     // After reload, the item must NOT reappear
-    await expect(page.getByText('Nenhuma solicitação', { exact: true })).toBeVisible({ timeout: 8000 });
+    await expect(page.getByText('Você ainda não possui solicitações de troca.')).toBeVisible({ timeout: 8000 });
     await expect(page.getByRole('button', { name: /remover/i })).not.toBeVisible();
   });
 });
 
 // ═════════════════════════════════════════════════════════════════════════════
-// Suite 5: Withdraw (cancel) flow
+// Suite 5: Cancel flow (pending requests)
 // ═════════════════════════════════════════════════════════════════════════════
 
-test.describe('Shift Swap — withdraw (cancel) flow', () => {
-  test('clicking Cancelar calls DELETE /api/shift-swap/request/{id} and removes item', async ({
+const CANCELLED_REQUEST = { ...PENDING_REQUEST, status: 'CANCELLED' };
+
+test.describe('Shift Swap — cancel flow', () => {
+  test('clicking Cancelar calls POST /api/shift-swap/cancel/{id} and keeps it as Cancelada', async ({
     page,
   }) => {
     await setupBaseMocks(page);
@@ -541,42 +565,39 @@ test.describe('Shift Swap — withdraw (cancel) flow', () => {
       }),
     );
 
-    let withdrawCalled = false;
-    await page.route(`**/api/shift-swap/request/${PENDING_REQUEST.id}`, (route) => {
-      if (route.request().method() === 'DELETE') {
-        withdrawCalled = true;
-        route.fulfill({ status: 204 });
-      } else {
-        route.continue();
-      }
+    let idempotencyKey: string | null = null;
+    await page.route(`**/api/shift-swap/cancel/${PENDING_REQUEST.id}`, (route) => {
+      idempotencyKey = route.request().headers()['idempotency-key'] ?? null;
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(CANCELLED_REQUEST),
+      });
     });
 
     await page.goto(`${BASE_URL}/shifts/swap`);
     await expect(page.getByRole('button', { name: /cancelar/i })).toBeVisible({ timeout: 8000 });
 
-    // Click and wait for the RESPONSE to ensure the route mock handler has fully
-    // executed (setting withdrawCalled = true) before we assert the flag.
-    // waitForRequest resolves when the request is dispatched (before the handler),
-    // so waitForResponse is required here to guarantee the handler already ran.
-    const withdrawResponsePromise = page.waitForResponse(
+    const cancelResponse = page.waitForResponse(
       (res) =>
-        res.url().includes(`/api/shift-swap/request/${PENDING_REQUEST.id}`) &&
-        res.request().method() === 'DELETE',
+        res.url().includes(`/api/shift-swap/cancel/${PENDING_REQUEST.id}`) &&
+        res.request().method() === 'POST',
       { timeout: 5000 },
     );
     await page.getByRole('button', { name: /cancelar/i }).click();
-    await withdrawResponsePromise;
+    await cancelResponse;
 
-    expect(withdrawCalled).toBe(true);
-
-    // Item must disappear from the list after cancel
+    // Retries must reuse the key, so the cancellation carries one.
+    expect(idempotencyKey).toBeTruthy();
+    // The request stays in the history as cancelled and can now be removed.
     await expect(page.getByRole('button', { name: /cancelar/i })).not.toBeVisible({ timeout: 5000 });
+    await expect(page.getByText('Cancelada', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: /remover/i })).toBeVisible();
   });
 
-  test('idempotent cancel: 204 on second withdraw (already CANCELLED)', async ({ page }) => {
+  test('cancelling an already cancelled request shows no error', async ({ page }) => {
     await setupBaseMocks(page);
 
-    // Backend already cancelled this — returns 204 on second call too
     await page.route('**/api/shift-swap/my-requests', (route) =>
       route.fulfill({
         status: 200,
@@ -585,24 +606,20 @@ test.describe('Shift Swap — withdraw (cancel) flow', () => {
       }),
     );
 
-    await page.route(`**/api/shift-swap/request/${PENDING_REQUEST.id}`, (route) => {
-      if (route.request().method() === 'DELETE') {
-        // Simulates already-cancelled idempotent response
-        route.fulfill({ status: 204 });
-      } else {
-        route.continue();
-      }
-    });
+    // Backend already cancelled it (e.g. a retried click) and answers with the final state.
+    await page.route(`**/api/shift-swap/cancel/${PENDING_REQUEST.id}`, (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(CANCELLED_REQUEST),
+      }),
+    );
 
     await page.goto(`${BASE_URL}/shifts/swap`);
-    await expect(page.getByRole('button', { name: /cancelar/i })).toBeVisible({ timeout: 8000 });
+    await page.getByRole('button', { name: /cancelar/i }).click({ timeout: 8000 });
+    await expect(page.getByText('Cancelada', { exact: true })).toBeVisible({ timeout: 5000 });
 
-    // Click once — item disappears cleanly
-    await page.getByRole('button', { name: /cancelar/i }).click();
-    await expect(page.getByRole('button', { name: /cancelar/i })).not.toBeVisible({ timeout: 5000 });
-
-    // No error toast should appear
-    await expect(page.getByText(/erro/i)).not.toBeVisible({ timeout: 2000 });
+    await expect(page.getByText(/erro ao cancelar/i)).not.toBeVisible({ timeout: 2000 });
   });
 });
 
@@ -625,7 +642,7 @@ test.describe('Shift Swap — empty states', () => {
     await page.goto(`${BASE_URL}/shifts/swap`);
 
     // Empty state placeholder — use exact match to avoid matching the subtitle text
-    await expect(page.getByText('Nenhuma solicitação', { exact: true })).toBeVisible({ timeout: 8000 });
+    await expect(page.getByText('Você ainda não possui solicitações de troca.')).toBeVisible({ timeout: 8000 });
 
     // No action buttons
     await expect(page.getByRole('button', { name: /remover/i })).not.toBeVisible();

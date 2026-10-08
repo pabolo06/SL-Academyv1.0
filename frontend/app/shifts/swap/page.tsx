@@ -11,6 +11,7 @@ import {
   Loader,
   Search,
   Send,
+  Trash2,
   User,
   XCircle,
 } from 'lucide-react';
@@ -123,6 +124,7 @@ export default function ShiftSwapPage() {
   const [isLoadingRequests, setIsLoadingRequests] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [actionId, setActionId] = useState<string | null>(null);
+  const [isClearing, setIsClearing] = useState(false);
   const [slotsError, setSlotsError] = useState<string | null>(null);
   const [candidatesError, setCandidatesError] = useState<string | null>(null);
   const [requestsError, setRequestsError] = useState<string | null>(null);
@@ -243,6 +245,40 @@ export default function ShiftSwapPage() {
     } finally {
       setActionId(null);
     }
+  };
+
+  // Completed requests (approved, rejected, cancelled) can be removed from the
+  // doctor's own history; pending ones only through Cancelar.
+  const handleRemove = async (requestId: string) => {
+    setActionId(requestId);
+    try {
+      await shiftSwapApi.deleteHistory(requestId);
+      setRequests((current) => current.filter((request) => request.id !== requestId));
+    } catch (error: unknown) {
+      showToast('error', 'Erro ao remover do histórico', error instanceof Error ? error.message : undefined);
+    } finally {
+      setActionId(null);
+    }
+  };
+
+  const completedRequests = requests.filter((request) => !isPendingStatus(request.status));
+
+  const handleClearCompleted = async () => {
+    if (completedRequests.length === 0) return;
+    setIsClearing(true);
+    const results = await Promise.allSettled(
+      completedRequests.map((request) => shiftSwapApi.deleteHistory(request.id))
+    );
+    // Only drop what was really deleted, otherwise failures would reappear on reload.
+    const removedIds = new Set(
+      completedRequests.filter((_, index) => results[index].status === 'fulfilled').map((request) => request.id)
+    );
+    setRequests((current) => current.filter((request) => !removedIds.has(request.id)));
+    const failed = completedRequests.length - removedIds.size;
+    if (failed > 0) {
+      showToast('error', 'Erro parcial', `${failed} registro(s) não puderam ser removidos.`);
+    }
+    setIsClearing(false);
   };
 
   return (
@@ -393,9 +429,23 @@ export default function ShiftSwapPage() {
           </form>
 
           <aside className="rounded-2xl bg-white p-5 shadow-sm dark:bg-[#0d1c32] md:p-6">
-            <h2 className="mb-4 text-base font-black text-[#041329] dark:text-white">
-              Minhas solicitações
-            </h2>
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <h2 className="text-base font-black text-[#041329] dark:text-white">
+                Minhas solicitações
+              </h2>
+              {completedRequests.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleClearCompleted}
+                  disabled={isClearing}
+                  title={`Limpar ${completedRequests.length} concluída${completedRequests.length !== 1 ? 's' : ''}`}
+                  className="flex shrink-0 items-center gap-1.5 rounded-xl border border-[#ba1a1a]/20 bg-[#ba1a1a]/5 px-3 py-2 text-[11px] font-black uppercase tracking-widest text-[#ba1a1a] transition hover:bg-[#ba1a1a]/15 disabled:opacity-50"
+                >
+                  {isClearing ? <Loader size={12} className="animate-spin" /> : <Trash2 size={12} />}
+                  Limpar
+                </button>
+              )}
+            </div>
             {isLoadingRequests ? (
               <div className="space-y-3">
                 {[0, 1, 2].map((item) => (
@@ -444,6 +494,22 @@ export default function ShiftSwapPage() {
                           <XCircle size={14} />
                         )}
                         Cancelar
+                      </button>
+                    )}
+                    {!isPendingStatus(request.status) && (
+                      <button
+                        type="button"
+                        onClick={() => handleRemove(request.id)}
+                        disabled={actionId === request.id}
+                        title="Remover do histórico"
+                        className="ml-auto mt-3 flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-[11px] font-black uppercase tracking-widest text-[#76849f] transition hover:bg-[#ba1a1a]/5 hover:text-[#ba1a1a] disabled:opacity-50"
+                      >
+                        {actionId === request.id ? (
+                          <Loader size={12} className="animate-spin" />
+                        ) : (
+                          <Trash2 size={12} />
+                        )}
+                        Remover
                       </button>
                     )}
                   </article>
