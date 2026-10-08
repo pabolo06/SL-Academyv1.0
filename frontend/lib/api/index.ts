@@ -10,6 +10,7 @@ export {
   clearClientSessionState,
   clearCsrfToken,
   getApiErrorCode,
+  createIdempotencyKey,
   API_URL,
   ApiError,
 } from './client';
@@ -30,7 +31,13 @@ export {
 } from './tracks';
 export { indicatorApi, occupationalApi, watcherApi, feedbackApi } from './indicators';
 export { shiftSwapApi } from './shift_swap';
-export { onCallApi, formatPhone, whatsappLink } from './on_call';
+export {
+  onCallApi,
+  formatPhone,
+  whatsappLink,
+  isImportTimeoutError,
+  ON_CALL_IMPORT_CLIENT_TIMEOUT_MS,
+} from './on_call';
 export { cockpitApi } from './cockpit';
 export { managerApi } from './manager';
 export { teamsApi } from './teams';

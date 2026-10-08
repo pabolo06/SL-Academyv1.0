@@ -24,7 +24,12 @@ function isAbortError(error: unknown): boolean {
     : error instanceof Error && error.name === 'AbortError';
 }
 
-function createIdempotencyKey(): string {
+/**
+ * Generates a request key for callers that need to intentionally reuse it on
+ * a retry. Mutating API helpers still add a key automatically when none is
+ * supplied, but batch operations must receive one explicitly from their UI.
+ */
+export function createIdempotencyKey(): string {
   const randomId =
     typeof crypto !== 'undefined' && 'randomUUID' in crypto
       ? crypto.randomUUID()

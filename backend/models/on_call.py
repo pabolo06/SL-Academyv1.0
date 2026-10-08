@@ -1,8 +1,8 @@
 """Pydantic models for the on-call (sobreaviso) roster."""
 
 import re
-from datetime import datetime
-from typing import Any, List, Optional, Self
+from datetime import date, datetime
+from typing import Any, List, Literal, Optional, Self
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -197,6 +197,254 @@ class OnCallAssignmentCreate(BaseModel):
         if self.ends_at <= self.starts_at:
             raise ValueError("O fim do sobreaviso deve ser depois do início")
         return self
+
+
+class OnCallAssignmentsBulkCreate(BaseModel):
+    """Input contract for creating on-call assignments from hospital shifts.
+
+    The route that consumes this model resolves every shift and contact under the
+    authenticated hospital.  In particular, it deliberately carries no
+    ``hospital_id`` or specialty supplied by the client.
+    """
+
+    contact_id: UUID
+    dates: List[date] = Field(..., min_length=1)
+    shift_ids: List[UUID] = Field(..., min_length=1)
+
+    model_config = ConfigDict(extra="forbid")
+
+    @field_validator("dates", mode="before")
+    @classmethod
+    def validate_dates_are_iso_calendar_strings(cls, value: Any) -> Any:
+        """Reject Pydantic's permissive date coercion at this API boundary."""
+        if not isinstance(value, list):
+            raise ValueError("Dates must be a list of YYYY-MM-DD strings")
+
+        for item in value:
+            if not isinstance(item, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", item):
+                raise ValueError("Each date must use the YYYY-MM-DD format")
+            try:
+                date.fromisoformat(item)
+            except ValueError as exc:
+                raise ValueError("Each date must be a valid calendar date") from exc
+        return value
+
+    @model_validator(mode="after")
+    def validate_unique_dates_and_shift_ids(self) -> Self:
+        if len(set(self.dates)) != len(self.dates):
+            raise ValueError("Duplicate dates are not allowed")
+        if len(set(self.shift_ids)) != len(self.shift_ids):
+            raise ValueError("Duplicate shift IDs are not allowed")
+        return self
+
+
+class OnCallAssignmentsBulkResponse(BaseModel):
+    """Result contract for a successful bulk on-call assignment creation."""
+
+    created_count: int = Field(..., ge=1)
+
+    model_config = ConfigDict(extra="forbid")
+
+
+# ── Spreadsheet import ──────────────────────────────────────────────────────
+
+
+OnCallImportFileType = Literal["csv", "xlsx"]
+OnCallImportEncoding = Literal["utf-8", "utf-8-sig", "cp1252", "latin-1"]
+OnCallImportDelimiter = Literal[",", ";"]
+
+
+class OnCallImportTemplateContract(BaseModel):
+    """Static contract represented by the binary XLSX template endpoint."""
+
+    headers: List[str] = Field(
+        default_factory=lambda: [
+            "especialidade",
+            "contato",
+            "telefone",
+            "data",
+            "turno",
+            "inicio",
+            "fim",
+            "observacoes",
+        ],
+        min_length=8,
+        max_length=8,
+    )
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class OnCallImportPreviewRequest(BaseModel):
+    """Multipart fields accepted alongside the preview file."""
+
+    sheet_name: Optional[str] = Field(default=None, min_length=1, max_length=255)
+
+    model_config = ConfigDict(extra="forbid")
+
+    @field_validator("sheet_name", mode="before")
+    @classmethod
+    def normalize_sheet_name(cls, value: Optional[str]) -> Optional[str]:
+        return _trim_optional(value)
+
+
+class OnCallImportInterpretation(BaseModel):
+    """Server-selected parser settings bound into the signed preview receipt."""
+
+    sheet_name: Optional[str] = Field(default=None, max_length=255)
+    encoding: Optional[OnCallImportEncoding] = None
+    delimiter: Optional[OnCallImportDelimiter] = None
+
+    model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="after")
+    def validate_file_interpretation(self) -> Self:
+        is_xlsx = self.sheet_name is not None
+        has_csv_interpretation = self.encoding is not None or self.delimiter is not None
+        if is_xlsx and has_csv_interpretation:
+            raise ValueError("XLSX interpretation cannot include CSV encoding or delimiter")
+        if not is_xlsx and (self.encoding is None) != (self.delimiter is None):
+            raise ValueError("CSV interpretation requires both encoding and delimiter")
+        return self
+
+
+class OnCallImportSheetSelectionResponse(BaseModel):
+    """Response returned when an XLSX requires an explicit sheet selection."""
+
+    status: Literal["sheet_selection_required"] = "sheet_selection_required"
+    sheet_names: List[str] = Field(..., min_length=2, max_length=100)
+    file_type: Literal["xlsx"] = "xlsx"
+
+    model_config = ConfigDict(extra="forbid")
+
+    @field_validator("sheet_names")
+    @classmethod
+    def validate_sheet_names(cls, value: List[str]) -> List[str]:
+        normalized = [_trim_required(name, "Nome da aba") for name in value]
+        if len(set(normalized)) != len(normalized):
+            raise ValueError("Sheet names must be unique")
+        return normalized
+
+
+class OnCallImportValidLine(BaseModel):
+    """One fully resolved and materialized assignment shown in a preview."""
+
+    source_line: int = Field(..., ge=2)
+    specialty: str = Field(..., min_length=1, max_length=160)
+    contact: str = Field(..., min_length=1, max_length=160)
+    phone: Optional[str] = Field(default=None, max_length=32)
+    date_short: str = Field(..., min_length=10, max_length=10)
+    date_long: str = Field(..., min_length=1, max_length=100)
+    shift: Optional[str] = Field(default=None, max_length=160)
+    starts_at: datetime
+    ends_at: datetime
+    notes: Optional[str] = Field(default=None, max_length=1000)
+
+    model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="after")
+    def validate_materialized_period(self) -> Self:
+        if self.ends_at <= self.starts_at:
+            raise ValueError("Import line end must be after start")
+        return self
+
+
+class OnCallImportLineError(BaseModel):
+    """Actionable validation error tied to a physical source line."""
+
+    source_line: int = Field(..., ge=2)
+    field: str = Field(..., min_length=1, max_length=64)
+    code: str = Field(..., min_length=1, max_length=100)
+    message: str = Field(..., min_length=1, max_length=500)
+    received_value: Optional[str] = Field(default=None, max_length=1000)
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class OnCallImportErrorGroup(BaseModel):
+    """Same error grouped across source lines for a compact preview."""
+
+    code: str = Field(..., min_length=1, max_length=100)
+    message: str = Field(..., min_length=1, max_length=500)
+    source_lines: List[int] = Field(..., min_length=1)
+    received_values: List[str] = Field(default_factory=list, max_length=1000)
+
+    model_config = ConfigDict(extra="forbid")
+
+    @field_validator("source_lines")
+    @classmethod
+    def validate_source_lines(cls, value: List[int]) -> List[int]:
+        if any(line < 2 for line in value) or len(set(value)) != len(value):
+            raise ValueError("Source lines must be unique data-row numbers")
+        return value
+
+
+class OnCallImportMissingContact(BaseModel):
+    specialty: str = Field(..., min_length=1, max_length=160)
+    contact: str = Field(..., min_length=1, max_length=160)
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class OnCallImportPreviewResponse(BaseModel):
+    """Complete, stateless result of a validated import preview."""
+
+    status: Literal["preview_ready"] = "preview_ready"
+    file_type: OnCallImportFileType
+    interpretation: OnCallImportInterpretation
+    total_rows: int = Field(..., ge=1)
+    valid_rows: int = Field(..., ge=0)
+    error_rows: int = Field(..., ge=0)
+    valid_lines: List[OnCallImportValidLine] = Field(default_factory=list)
+    line_errors: List[OnCallImportLineError] = Field(default_factory=list)
+    error_groups: List[OnCallImportErrorGroup] = Field(default_factory=list)
+    missing_specialties: List[str] = Field(default_factory=list)
+    missing_contacts: List[OnCallImportMissingContact] = Field(default_factory=list)
+    preview_receipt: str = Field(..., min_length=1, max_length=8192)
+
+    model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="after")
+    def validate_preview_totals(self) -> Self:
+        if self.total_rows != self.valid_rows + self.error_rows:
+            raise ValueError("Preview totals must equal valid rows plus error rows")
+        if len(self.valid_lines) != self.valid_rows:
+            raise ValueError("Valid line count must equal valid_rows")
+        error_source_lines = {error.source_line for error in self.line_errors}
+        if len(error_source_lines) != self.error_rows:
+            raise ValueError("Distinct line errors must equal error_rows")
+        return self
+
+
+class OnCallImportConfirmRequest(BaseModel):
+    """Multipart fields accepted alongside the original file on confirmation."""
+
+    preview_receipt: str = Field(..., min_length=1, max_length=8192)
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class OnCallImportConfirmationResponse(BaseModel):
+    created_count: int = Field(..., ge=1)
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class OnCallImportRetryPreviewRequest(OnCallImportConfirmRequest):
+    """Retry receives the original receipt and file, never client-derived state."""
+
+
+class OnCallImportRecoveryCompletedResponse(OnCallImportConfirmationResponse):
+    status: Literal["completed"] = "completed"
+    code: Literal["IMPORT_OPERATION_COMPLETED"] = "IMPORT_OPERATION_COMPLETED"
+
+
+class OnCallImportRecoveryNotFoundResponse(BaseModel):
+    status: Literal["not_found"] = "not_found"
+    code: Literal["IMPORT_OPERATION_NOT_FOUND"] = "IMPORT_OPERATION_NOT_FOUND"
+    message: str = Field(..., min_length=1, max_length=500)
+
+    model_config = ConfigDict(extra="forbid")
 
 
 class OnCallAssignmentUpdate(BaseModel):

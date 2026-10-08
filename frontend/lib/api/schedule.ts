@@ -124,7 +124,7 @@ function getWeekStartFromFilters(filters: ScheduleFilters | string): string {
   throw new Error('weekStart or startDate is required to load schedule');
 }
 
-function getBillingExportFilename(contentDisposition: string | null, fallback: string): string {
+export function getBillingExportFilename(contentDisposition: string | null, fallback: string): string {
   if (!contentDisposition) return fallback;
 
   const extendedFilename = contentDisposition.match(/filename\*\s*=\s*(?:UTF-8'')?([^;]+)/i);

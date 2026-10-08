@@ -3,7 +3,7 @@ SL Academy Platform - Configuration Management
 Loads and validates environment variables using Pydantic Settings
 """
 
-from typing import List
+from typing import List, Optional
 from urllib.parse import quote
 
 from pydantic import AliasChoices, Field, field_validator
@@ -126,6 +126,25 @@ class Settings(BaseSettings):
     invite_resend_idempotency_retention_hours: int = Field(default=72, ge=1, le=72)
     redis_operation_timeout_seconds: float = Field(default=2.0, gt=0, le=2.0)
 
+    # On-call spreadsheet import. These values intentionally have no fallback:
+    # importing a file is enabled only when every security and capacity boundary
+    # is explicitly configured by the deployment.
+    on_call_import_receipt_hmac_secret: Optional[str] = Field(default=None, min_length=32)
+    on_call_import_receipt_ttl_seconds: Optional[int] = Field(default=None, ge=60, le=86400)
+    on_call_import_max_rows: Optional[int] = Field(default=None, ge=1, le=5000)
+    on_call_import_effective_insert_timeout_seconds: Optional[float] = Field(
+        default=None, gt=0, le=300
+    )
+    on_call_import_max_xlsx_uncompressed_bytes: Optional[int] = Field(
+        default=None, ge=1_048_576, le=104_857_600
+    )
+    on_call_import_preview_rate_limit: Optional[int] = Field(default=None, ge=1)
+    on_call_import_preview_rate_window_seconds: Optional[int] = Field(default=None, ge=1)
+    on_call_import_confirm_rate_limit: Optional[int] = Field(default=None, ge=1)
+    on_call_import_confirm_rate_window_seconds: Optional[int] = Field(default=None, ge=1)
+    on_call_import_retry_rate_limit: Optional[int] = Field(default=None, ge=1)
+    on_call_import_retry_rate_window_seconds: Optional[int] = Field(default=None, ge=1)
+
     # Environment
     environment: str = Field(default="development")
     debug: bool = Field(default=False)
@@ -209,6 +228,48 @@ class Settings(BaseSettings):
             if self.allow_remote_jwt_fallback:
                 raise ValueError("ALLOW_REMOTE_JWT_FALLBACK must be false in production")
         return self
+
+    def require_on_call_import_config(self) -> None:
+        """Fail closed until all import security and capacity limits are explicit.
+
+        Import endpoints call this guard before parsing a file or reserving an
+        idempotency operation. Keeping the settings nullable avoids enabling a
+        future flow merely because a generic application default was introduced.
+        """
+        required = (
+            ("ON_CALL_IMPORT_RECEIPT_HMAC_SECRET", self.on_call_import_receipt_hmac_secret),
+            ("ON_CALL_IMPORT_RECEIPT_TTL_SECONDS", self.on_call_import_receipt_ttl_seconds),
+            ("ON_CALL_IMPORT_MAX_ROWS", self.on_call_import_max_rows),
+            (
+                "ON_CALL_IMPORT_EFFECTIVE_INSERT_TIMEOUT_SECONDS",
+                self.on_call_import_effective_insert_timeout_seconds,
+            ),
+            (
+                "ON_CALL_IMPORT_MAX_XLSX_UNCOMPRESSED_BYTES",
+                self.on_call_import_max_xlsx_uncompressed_bytes,
+            ),
+            ("ON_CALL_IMPORT_PREVIEW_RATE_LIMIT", self.on_call_import_preview_rate_limit),
+            (
+                "ON_CALL_IMPORT_PREVIEW_RATE_WINDOW_SECONDS",
+                self.on_call_import_preview_rate_window_seconds,
+            ),
+            ("ON_CALL_IMPORT_CONFIRM_RATE_LIMIT", self.on_call_import_confirm_rate_limit),
+            (
+                "ON_CALL_IMPORT_CONFIRM_RATE_WINDOW_SECONDS",
+                self.on_call_import_confirm_rate_window_seconds,
+            ),
+            ("ON_CALL_IMPORT_RETRY_RATE_LIMIT", self.on_call_import_retry_rate_limit),
+            (
+                "ON_CALL_IMPORT_RETRY_RATE_WINDOW_SECONDS",
+                self.on_call_import_retry_rate_window_seconds,
+            ),
+        )
+        missing = [name for name, value in required if value is None or value == ""]
+        if missing:
+            raise ValueError(
+                "On-call import is disabled until its required configuration is set: "
+                + ", ".join(missing)
+            )
 
 
 # Global settings instance

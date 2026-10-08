@@ -11,7 +11,7 @@ Coverage:
   - soft delete cascades from specialty to contacts and assignments
 """
 
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from unittest.mock import MagicMock
 from zoneinfo import ZoneInfo
 
@@ -19,7 +19,12 @@ import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from models.on_call import OnCallAssignmentCreate, OnCallContactCreate, normalize_phone
+from models.on_call import (
+    OnCallAssignmentCreate,
+    OnCallAssignmentsBulkCreate,
+    OnCallContactCreate,
+    normalize_phone,
+)
 from services.on_call_service import MAX_ROSTER_DAYS, OnCallService
 
 HOSPITAL_ID = "11111111-1111-1111-1111-111111111111"
@@ -51,7 +56,11 @@ class _Chain:
         return self
 
     def insert(self, payload, *args, **kwargs):
-        self._rows = [payload]
+        self._sink.append(("insert", payload))
+        inserted_rows = [dict(row) for row in payload] if isinstance(payload, list) else [dict(payload)]
+        for row in inserted_rows:
+            row.setdefault("id", ASSIGNMENT_ID)
+        self._rows = inserted_rows
         return self
 
     def update(self, payload, *args, **kwargs):
@@ -75,7 +84,14 @@ class _Chain:
         self._rows = [r for r in self._rows if str(_resolve(r, field)) > str(value)]
         return self
 
-    def is_(self, *args, **kwargs):
+    def is_(self, field, value):
+        if value == "null":
+            self._rows = [row for row in self._rows if _resolve(row, field) is None]
+        return self
+
+    def in_(self, field, values):
+        allowed = {str(value) for value in values}
+        self._rows = [row for row in self._rows if str(_resolve(row, field)) in allowed]
         return self
 
     def order(self, *args, **kwargs):
@@ -136,6 +152,19 @@ def _assignment(starts_at: str, ends_at: str, **overrides) -> dict:
         "starts_at": starts_at,
         "ends_at": ends_at,
         "notes": None,
+    }
+    row.update(overrides)
+    return row
+
+
+def _hospital_shift(index: int = 1, **overrides) -> dict:
+    row = {
+        "id": f"66666666-6666-6666-6666-{index:012d}",
+        "hospital_id": HOSPITAL_ID,
+        "start_time": "07:00:00",
+        "end_time": "19:00:00",
+        "is_active": True,
+        "deleted_at": None,
     }
     row.update(overrides)
     return row
@@ -366,6 +395,270 @@ class TestTenantIsolation:
             service.get_contact_or_404(CONTACT_ID, HOSPITAL_ID)
 
         assert exc.value.status_code == 404
+
+
+# ── Bulk assignments ────────────────────────────────────────────────────────
+
+
+class TestCreateAssignmentsBulk:
+    def _payload(self, dates: list[date], shift_ids: list[str]) -> OnCallAssignmentsBulkCreate:
+        return OnCallAssignmentsBulkCreate.model_validate(
+            {
+                "contact_id": CONTACT_ID,
+                "dates": [assignment_date.isoformat() for assignment_date in dates],
+                "shift_ids": shift_ids,
+            }
+        )
+
+    def _service(
+        self,
+        shifts: list[dict],
+        *,
+        contact: dict | None = None,
+        hospital_timezone: str | None = "America/Sao_Paulo",
+        writes: list[tuple] | None = None,
+    ) -> OnCallService:
+        return OnCallService(
+            db=_db(
+                {
+                    "hospitals": [{"timezone": hospital_timezone}],
+                    "on_call_contacts": [_contact() if contact is None else contact],
+                    "hospital_shifts": shifts,
+                    "on_call_assignments": [],
+                },
+                writes,
+            ),
+            admin_db=_db({}),
+        )
+
+    def test_creates_one_assignment_with_derived_session_and_contact_fields(self):
+        writes: list[tuple] = []
+        shift = _hospital_shift()
+        service = self._service([shift], writes=writes)
+
+        created = service.create_assignments_bulk(
+            HOSPITAL_ID,
+            "77777777-7777-7777-7777-777777777777",
+            self._payload([date(2026, 9, 20)], [shift["id"]]),
+        )
+
+        assert created == 1
+        assert len(writes) == 1
+        table, rows = writes[0]
+        assert table == "insert"
+        assert rows == [
+            {
+                "hospital_id": HOSPITAL_ID,
+                "specialty_id": SPECIALTY_ID,
+                "contact_id": CONTACT_ID,
+                "starts_at": "2026-09-20T07:00:00-03:00",
+                "ends_at": "2026-09-20T19:00:00-03:00",
+                "notes": None,
+                "created_by": "77777777-7777-7777-7777-777777777777",
+            }
+        ]
+
+    def test_bulk_insert_uses_only_the_injected_rls_client(self):
+        writes: list[tuple] = []
+        shift = _hospital_shift()
+        db = _db(
+            {
+                "hospitals": [{"timezone": "America/Sao_Paulo"}],
+                "on_call_contacts": [_contact()],
+                "hospital_shifts": [shift],
+                "on_call_assignments": [],
+            },
+            writes,
+        )
+        admin_db = MagicMock()
+        service = OnCallService(db=db, admin_db=admin_db)
+
+        created = service.create_assignments_bulk(
+            HOSPITAL_ID,
+            "77777777-7777-7777-7777-777777777777",
+            self._payload([date(2026, 9, 20)], [shift["id"]]),
+        )
+
+        assert created == 1
+        assert len(writes) == 1
+        admin_db.table.assert_not_called()
+
+    def test_existing_individual_assignment_creation_keeps_its_contract(self):
+        writes: list[tuple] = []
+        service = OnCallService(
+            db=_db(
+                {
+                    "on_call_contacts": [_contact()],
+                    "on_call_specialties": [_specialty()],
+                    "on_call_assignments": [],
+                },
+                writes,
+            ),
+            admin_db=_db({}),
+        )
+
+        created = service.create_assignment(
+            hospital_id=HOSPITAL_ID,
+            actor_id="77777777-7777-7777-7777-777777777777",
+            payload=OnCallAssignmentCreate(
+                contact_id=CONTACT_ID,
+                starts_at=datetime(2026, 9, 20, 7, tzinfo=SAO_PAULO),
+                ends_at=datetime(2026, 9, 20, 19, tzinfo=SAO_PAULO),
+                notes="Cobertura regular",
+            ),
+        )
+
+        assert created["contact_id"] == CONTACT_ID
+        assert created["specialty_id"] == SPECIALTY_ID
+        assert writes == [
+            (
+                "insert",
+                {
+                    "hospital_id": HOSPITAL_ID,
+                    "specialty_id": SPECIALTY_ID,
+                    "contact_id": CONTACT_ID,
+                    "starts_at": "2026-09-20T07:00:00-03:00",
+                    "ends_at": "2026-09-20T19:00:00-03:00",
+                    "notes": "Cobertura regular",
+                    "created_by": "77777777-7777-7777-7777-777777777777",
+                },
+            )
+        ]
+
+    def test_creates_dates_then_shift_ids_in_one_insert_and_allows_overlap(self):
+        writes: list[tuple] = []
+        day_shift = _hospital_shift(1, start_time="07:00:00", end_time="19:00:00")
+        overlapping_shift = _hospital_shift(2, start_time="12:00:00", end_time="22:00:00")
+        service = self._service([day_shift, overlapping_shift], writes=writes)
+
+        created = service.create_assignments_bulk(
+            HOSPITAL_ID,
+            "77777777-7777-7777-7777-777777777777",
+            self._payload(
+                [date(2026, 9, 20), date(2026, 9, 21)],
+                [day_shift["id"], overlapping_shift["id"]],
+            ),
+        )
+
+        assert created == 4
+        rows = writes[0][1]
+        assert [(row["starts_at"], row["ends_at"]) for row in rows] == [
+            ("2026-09-20T07:00:00-03:00", "2026-09-20T19:00:00-03:00"),
+            ("2026-09-20T12:00:00-03:00", "2026-09-20T22:00:00-03:00"),
+            ("2026-09-21T07:00:00-03:00", "2026-09-21T19:00:00-03:00"),
+            ("2026-09-21T12:00:00-03:00", "2026-09-21T22:00:00-03:00"),
+        ]
+
+    def test_night_shift_ends_on_the_following_day(self):
+        writes: list[tuple] = []
+        shift = _hospital_shift(start_time="22:00:00", end_time="06:00:00")
+        service = self._service([shift], writes=writes)
+
+        service.create_assignments_bulk(
+            HOSPITAL_ID,
+            "77777777-7777-7777-7777-777777777777",
+            self._payload([date(2026, 9, 20)], [shift["id"]]),
+        )
+
+        row = writes[0][1][0]
+        assert row["starts_at"] == "2026-09-20T22:00:00-03:00"
+        assert row["ends_at"] == "2026-09-21T06:00:00-03:00"
+
+    @pytest.mark.parametrize("hospital_timezone", [None, "Invalid/Timezone"])
+    def test_uses_sao_paulo_when_hospital_timezone_is_missing_or_invalid(self, hospital_timezone):
+        writes: list[tuple] = []
+        shift = _hospital_shift()
+        service = self._service([shift], hospital_timezone=hospital_timezone, writes=writes)
+
+        service.create_assignments_bulk(
+            HOSPITAL_ID,
+            "77777777-7777-7777-7777-777777777777",
+            self._payload([date(2026, 9, 20)], [shift["id"]]),
+        )
+
+        assert writes[0][1][0]["starts_at"].endswith("-03:00")
+
+    @pytest.mark.parametrize("count", [93, 248])
+    def test_accepts_large_valid_batches_in_one_insert(self, count):
+        writes: list[tuple] = []
+        shifts = [_hospital_shift(index) for index in range(1, count + 1)]
+        service = self._service(shifts, writes=writes)
+
+        created = service.create_assignments_bulk(
+            HOSPITAL_ID,
+            "77777777-7777-7777-7777-777777777777",
+            self._payload([date(2026, 9, 20)], [shift["id"] for shift in shifts]),
+        )
+
+        assert created == count
+        assert len(writes) == 1
+        assert len(writes[0][1]) == count
+
+    def test_rejects_251_combinations_before_any_query_or_insert(self):
+        db = MagicMock()
+        service = OnCallService(db=db, admin_db=MagicMock())
+        payload = self._payload(
+            [date(2026, 9, 20)],
+            [f"88888888-8888-8888-8888-{index:012d}" for index in range(251)],
+        )
+
+        with pytest.raises(HTTPException) as exc:
+            service.create_assignments_bulk(HOSPITAL_ID, "actor", payload)
+
+        assert exc.value.status_code == 422
+        assert exc.value.detail["code"] == "REQUEST_VALIDATION_ERROR"
+        assert "250 combinações" in exc.value.detail["message"]
+        db.table.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "contact,shifts",
+        [
+            (_contact(is_active=False), [_hospital_shift()]),
+            (_contact(deleted_at="2026-09-01T00:00:00+00:00"), [_hospital_shift()]),
+            (_contact(hospital_id=OTHER_HOSPITAL_ID), [_hospital_shift()]),
+            (_contact(), [_hospital_shift(is_active=False)]),
+            (_contact(), [_hospital_shift(hospital_id=OTHER_HOSPITAL_ID)]),
+        ],
+    )
+    def test_rejects_invalid_contact_or_shift_before_insert(self, contact, shifts):
+        writes: list[tuple] = []
+        service = self._service(shifts, contact=contact, writes=writes)
+
+        with pytest.raises(HTTPException) as exc:
+            service.create_assignments_bulk(
+                HOSPITAL_ID,
+                "77777777-7777-7777-7777-777777777777",
+                self._payload([date(2026, 9, 20)], [shifts[0]["id"]]),
+            )
+
+        assert exc.value.status_code == 404
+        assert writes == []
+
+    def test_rejects_missing_contact_before_insert(self):
+        writes: list[tuple] = []
+        shift = _hospital_shift()
+        service = OnCallService(
+            db=_db(
+                {
+                    "hospitals": [{"timezone": "America/Sao_Paulo"}],
+                    "on_call_contacts": [],
+                    "hospital_shifts": [shift],
+                    "on_call_assignments": [],
+                },
+                writes,
+            ),
+            admin_db=MagicMock(),
+        )
+
+        with pytest.raises(HTTPException) as exc:
+            service.create_assignments_bulk(
+                HOSPITAL_ID,
+                "77777777-7777-7777-7777-777777777777",
+                self._payload([date(2026, 9, 20)], [shift["id"]]),
+            )
+
+        assert exc.value.status_code == 404
+        assert writes == []
 
 
 # ── Soft delete cascade ──────────────────────────────────────────────────────

@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { DashboardLayout } from '@/components/DashboardLayout';
-import { onCallApi, formatPhone } from '@/lib/api';
-import { OnCallAssignment, OnCallContact, OnCallSpecialty } from '@/types';
+import { OnCallImportPanel } from '@/components/manager/OnCallImportPanel';
+import { createIdempotencyKey, formatPhone, onCallApi, shiftsApi } from '@/lib/api';
+import { HospitalShift, OnCallAssignment, OnCallContact, OnCallSpecialty } from '@/types';
 import {
   Plus, Trash2, AlertCircle, CheckCircle2, RefreshCw, Phone, X, CalendarDays,
 } from 'lucide-react';
@@ -17,6 +18,42 @@ import {
  */
 
 const ROSTER_DAYS = 30;
+const MAX_BULK_ASSIGNMENTS = 250;
+
+function isDateBefore(left: string, right: string): boolean {
+  return left < right;
+}
+
+/** Expands YYYY-MM-DD values without converting them to browser-local timestamps. */
+function getInclusiveDates(start: string, end: string): string[] {
+  if (!start || !end || isDateBefore(end, start)) return [];
+
+  const [startYear, startMonth, startDay] = start.split('-').map(Number);
+  const [endYear, endMonth, endDay] = end.split('-').map(Number);
+  const cursor = new Date(Date.UTC(startYear, startMonth - 1, startDay));
+  const last = new Date(Date.UTC(endYear, endMonth - 1, endDay));
+  const dates: string[] = [];
+
+  while (cursor <= last) {
+    dates.push(cursor.toISOString().slice(0, 10));
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+  }
+
+  return dates;
+}
+
+function getBulkErrorMessage(error: unknown): string {
+  const apiError = error as {
+    message?: unknown;
+    retryAfterSeconds?: unknown;
+    status?: unknown;
+  };
+  const message = typeof apiError.message === 'string' ? apiError.message : 'Erro ao lançar turnos';
+  if (apiError.status === 429 && Number.isInteger(apiError.retryAfterSeconds)) {
+    return `${message} Tente novamente em ${apiError.retryAfterSeconds}s.`;
+  }
+  return message;
+}
 
 function toLocalInputValue(date: Date): string {
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -53,6 +90,7 @@ export default function ManagerOnCallPage() {
   const [specialties, setSpecialties] = useState<OnCallSpecialty[]>([]);
   const [contacts, setContacts] = useState<OnCallContact[]>([]);
   const [assignments, setAssignments] = useState<OnCallAssignment[]>([]);
+  const [shifts, setShifts] = useState<HospitalShift[]>([]);
   const [timeZone, setTimeZone] = useState('America/Sao_Paulo');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -73,21 +111,36 @@ export default function ManagerOnCallPage() {
   });
   const [submitting, setSubmitting] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null);
+  const [bulkContactId, setBulkContactId] = useState('');
+  const [bulkDates, setBulkDates] = useState<string[]>([]);
+  const [rangeStart, setRangeStart] = useState('');
+  const [rangeEnd, setRangeEnd] = useState('');
+  const [singleDate, setSingleDate] = useState('');
+  const [selectedShiftIds, setSelectedShiftIds] = useState<string[]>([]);
+  const [bulkIdempotencyKey, setBulkIdempotencyKey] = useState<string | null>(null);
+  const [bulkSubmitting, setBulkSubmitting] = useState(false);
+  const [bulkConflict, setBulkConflict] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
       const start = new Date();
       const end = new Date(start.getTime() + ROSTER_DAYS * 24 * 60 * 60 * 1000);
-      const [specialtiesData, contactsData, rosterData] = await Promise.all([
+      const [specialtiesData, contactsData, rosterData, shiftsData] = await Promise.all([
         onCallApi.getSpecialties(),
         onCallApi.getContacts(),
         onCallApi.getRoster(start.toISOString(), end.toISOString()),
+        shiftsApi.listShifts(),
       ]);
       setSpecialties(specialtiesData.specialties);
       setContacts(contactsData.contacts);
       setAssignments(rosterData.assignments);
       setTimeZone(rosterData.timezone);
+      setShifts(
+        shiftsData
+          .filter((shift) => shift.isActive)
+          .sort((left, right) => left.position - right.position)
+      );
       setError('');
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Erro ao carregar o sobreaviso');
@@ -191,6 +244,105 @@ export default function ManagerOnCallPage() {
       assignment: () => onCallApi.deleteAssignment(id),
     };
     await run(actions[kind], messages[kind]);
+  };
+
+  const resetBulkIntent = () => {
+    setBulkIdempotencyKey(null);
+    setBulkConflict(false);
+  };
+
+  const handleAddSingleDate = () => {
+    if (!singleDate || bulkDates.includes(singleDate)) return;
+    resetBulkIntent();
+    setBulkDates((currentDates) => [...currentDates, singleDate].sort());
+    setSingleDate('');
+  };
+
+  const handleAddDateRange = () => {
+    if (!rangeStart || !rangeEnd) return;
+    if (isDateBefore(rangeEnd, rangeStart)) {
+      setError('A data final não pode ser anterior à data inicial.');
+      return;
+    }
+    const nextDates = getInclusiveDates(rangeStart, rangeEnd);
+    const hasNewDate = nextDates.some((date) => !bulkDates.includes(date));
+    if (!hasNewDate) return;
+    resetBulkIntent();
+    setBulkDates((currentDates) => Array.from(new Set([...currentDates, ...nextDates])).sort());
+  };
+
+  const handleRemoveBulkDate = (date: string) => {
+    resetBulkIntent();
+    setBulkDates((currentDates) => currentDates.filter((currentDate) => currentDate !== date));
+  };
+
+  const handleToggleShift = (shiftId: string) => {
+    resetBulkIntent();
+    setSelectedShiftIds((currentIds) =>
+      currentIds.includes(shiftId)
+        ? currentIds.filter((currentId) => currentId !== shiftId)
+        : [...currentIds, shiftId]
+    );
+  };
+
+  const bulkAssignmentsCount = bulkDates.length * selectedShiftIds.length;
+  const isBulkSubmissionBlocked =
+    !bulkContactId
+    || bulkDates.length === 0
+    || selectedShiftIds.length === 0
+    || bulkAssignmentsCount > MAX_BULK_ASSIGNMENTS
+    || bulkSubmitting
+    || bulkConflict;
+
+  const submitBulkAssignments = async (key?: string) => {
+    if (isBulkSubmissionBlocked && !key) return;
+    const idempotencyKey = key ?? bulkIdempotencyKey ?? createIdempotencyKey();
+    setBulkIdempotencyKey(idempotencyKey);
+    setBulkSubmitting(true);
+    setError('');
+    try {
+      const response = await onCallApi.createAssignmentsBulk(
+        {
+          contact_id: bulkContactId,
+          dates: bulkDates,
+          shift_ids: selectedShiftIds,
+        },
+        idempotencyKey
+      );
+      flash(`${response.created_count} atribuição(ões) de sobreaviso criada(s)`);
+      setBulkContactId('');
+      setBulkDates([]);
+      setRangeStart('');
+      setRangeEnd('');
+      setSingleDate('');
+      setSelectedShiftIds([]);
+      setBulkIdempotencyKey(null);
+      setBulkConflict(false);
+      await load();
+    } catch (bulkError: unknown) {
+      const status = (bulkError as { status?: unknown }).status;
+      if (status === 409) {
+        setBulkIdempotencyKey(null);
+        setBulkConflict(true);
+        setError('Não foi possível confirmar o lançamento. Recarregue a escala antes de tentar novamente.');
+      } else {
+        setError(getBulkErrorMessage(bulkError));
+      }
+    } finally {
+      setBulkSubmitting(false);
+    }
+  };
+
+  const handleBulkSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    await submitBulkAssignments();
+  };
+
+  const handleConflictConfirmation = async () => {
+    const newKey = createIdempotencyKey();
+    setBulkConflict(false);
+    setBulkIdempotencyKey(newKey);
+    await submitBulkAssignments(newKey);
   };
 
   const inputClass =
@@ -398,6 +550,232 @@ export default function ManagerOnCallPage() {
             </div>
           )}
         </section>
+
+        {/* Lançamento por turno */}
+        <section className={cardClass}>
+          <h2 className="text-xs font-black text-[#041329] dark:text-white uppercase tracking-[0.25em] mb-2">
+            Lançar por turno
+          </h2>
+          <p className="text-sm font-semibold text-[#76849f] dark:text-slate-400 mb-6">
+            Combine um contato, as datas e os turnos configurados pelo hospital. A prévia é local e
+            não consulta a escala antes da confirmação.
+          </p>
+
+          {shifts.length === 0 ? (
+            <p className="rounded-2xl bg-[#f7f9fb] dark:bg-[#041329] px-5 py-4 text-sm font-semibold text-[#76849f] dark:text-slate-400">
+              Não há turnos configurados e ativos para lançamento em lote.
+            </p>
+          ) : (
+            <form onSubmit={handleBulkSubmit} className="space-y-6">
+              <div>
+                <label className={labelClass}>Contato</label>
+                <select
+                  aria-label="Contato do lançamento por turno"
+                  value={bulkContactId}
+                  onChange={(event) => {
+                    resetBulkIntent();
+                    setBulkContactId(event.target.value);
+                  }}
+                  className={inputClass}
+                  disabled={bulkSubmitting || contacts.length === 0}
+                >
+                  <option value="">Selecione</option>
+                  {contacts.map((contact) => {
+                    const specialty = specialties.find((item) => item.id === contact.specialty_id);
+                    return (
+                      <option key={contact.id} value={contact.id}>
+                        {specialty?.name ? `${specialty.name} — ` : ''}
+                        {contact.full_name}
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className={labelClass}>Adicionar data</label>
+                  <div className="flex gap-2">
+                    <input
+                      type="date"
+                      aria-label="Data avulsa"
+                      value={singleDate}
+                      onChange={(event) => setSingleDate(event.target.value)}
+                      className={inputClass}
+                      disabled={bulkSubmitting}
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddSingleDate}
+                      disabled={!singleDate || bulkSubmitting}
+                      className="shrink-0 px-5 py-3 bg-[#f7f9fb] dark:bg-[#041329] border border-[#e2e8f0] dark:border-white/5 text-[10px] font-black text-[#041329] dark:text-white uppercase tracking-widest rounded-2xl hover:border-[#00dce5]/40 transition-all disabled:opacity-50"
+                    >
+                      Adicionar
+                    </button>
+                  </div>
+                </div>
+                <div>
+                  <label className={labelClass}>Adicionar intervalo inclusivo</label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="date"
+                      aria-label="Data inicial do intervalo"
+                      value={rangeStart}
+                      onChange={(event) => setRangeStart(event.target.value)}
+                      className={inputClass}
+                      disabled={bulkSubmitting}
+                    />
+                    <input
+                      type="date"
+                      aria-label="Data final do intervalo"
+                      value={rangeEnd}
+                      onChange={(event) => setRangeEnd(event.target.value)}
+                      className={inputClass}
+                      disabled={bulkSubmitting}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleAddDateRange}
+                    disabled={!rangeStart || !rangeEnd || bulkSubmitting}
+                    className="mt-2 px-5 py-3 bg-[#f7f9fb] dark:bg-[#041329] border border-[#e2e8f0] dark:border-white/5 text-[10px] font-black text-[#041329] dark:text-white uppercase tracking-widest rounded-2xl hover:border-[#00dce5]/40 transition-all disabled:opacity-50"
+                  >
+                    Adicionar intervalo
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <span className={labelClass}>Datas selecionadas</span>
+                {bulkDates.length === 0 ? (
+                  <p className="text-sm font-semibold text-[#76849f] dark:text-slate-400">
+                    Adicione pelo menos uma data para montar o lote.
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap gap-2">
+                    {bulkDates.map((date) => (
+                      <span
+                        key={date}
+                        className="inline-flex items-center gap-2 rounded-xl bg-[#00dce5]/10 px-3 py-2 text-xs font-black text-[#041329] dark:text-white"
+                      >
+                        {date}
+                        <button
+                          type="button"
+                          aria-label={`Remover ${date}`}
+                          onClick={() => handleRemoveBulkDate(date)}
+                          disabled={bulkSubmitting}
+                          className="text-[#76849f] hover:text-[#ba1a1a] disabled:opacity-50"
+                        >
+                          <X size={13} />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <fieldset>
+                <legend className={labelClass}>Turnos</legend>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {shifts.map((shift) => {
+                    const isSelected = selectedShiftIds.includes(shift.id);
+                    const crossesMidnight = shift.endTime < shift.startTime;
+                    return (
+                      <label
+                        key={shift.id}
+                        className={`flex cursor-pointer items-center justify-between gap-4 rounded-2xl border px-5 py-4 transition-all ${
+                          isSelected
+                            ? 'border-[#00dce5] bg-[#00dce5]/10'
+                            : 'border-[#e2e8f0] dark:border-white/5 bg-[#f7f9fb] dark:bg-[#041329]'
+                        } ${bulkSubmitting ? 'cursor-not-allowed opacity-50' : ''}`}
+                      >
+                        <span>
+                          <span className="block text-sm font-black text-[#041329] dark:text-white">
+                            {shift.label}
+                          </span>
+                          <span className="text-[11px] font-bold text-[#76849f] dark:text-slate-400">
+                            {shift.startTime} – {shift.endTime}
+                            {crossesMidnight ? ' (+1 dia)' : ''}
+                          </span>
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={() => handleToggleShift(shift.id)}
+                          disabled={bulkSubmitting}
+                          className="h-4 w-4 accent-[#00aeb5]"
+                        />
+                      </label>
+                    );
+                  })}
+                </div>
+              </fieldset>
+
+              <div className={`rounded-2xl border p-5 ${
+                bulkAssignmentsCount > MAX_BULK_ASSIGNMENTS
+                  ? 'border-[#ba1a1a]/30 bg-[#ba1a1a]/5'
+                  : 'border-[#e2e8f0] dark:border-white/5 bg-[#f7f9fb] dark:bg-[#041329]'
+              }`}>
+                <p className="text-[10px] font-black text-[#76849f] dark:text-slate-400 uppercase tracking-[0.2em]">
+                  Prévia do lançamento
+                </p>
+                <p className="mt-1 text-2xl font-black text-[#041329] dark:text-white">
+                  {bulkAssignmentsCount} atribuição(ões)
+                </p>
+                <p className="mt-1 text-xs font-bold text-[#76849f] dark:text-slate-400">
+                  Máximo por envio: {MAX_BULK_ASSIGNMENTS} atribuições.
+                </p>
+                {bulkAssignmentsCount > MAX_BULK_ASSIGNMENTS && (
+                  <p className="mt-2 text-sm font-bold text-[#ba1a1a]">
+                    O lote tem {bulkAssignmentsCount} atribuições e ultrapassa o máximo de {MAX_BULK_ASSIGNMENTS}.
+                  </p>
+                )}
+              </div>
+
+              {bulkConflict && (
+                <div className="rounded-2xl border border-[#E9C349]/40 bg-[#E9C349]/10 p-5">
+                  <p className="text-sm font-black text-[#041329] dark:text-white">
+                    A confirmação do lançamento ficou ambígua. Recarregue a escala para conferir antes de gerar uma nova tentativa.
+                  </p>
+                  <div className="mt-4 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={load}
+                      disabled={loading || bulkSubmitting}
+                      className="px-5 py-3 bg-white dark:bg-[#041329] border border-[#e2e8f0] dark:border-white/5 text-[10px] font-black text-[#041329] dark:text-white uppercase tracking-widest rounded-2xl disabled:opacity-50"
+                    >
+                      Recarregar escala
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleConflictConfirmation}
+                      disabled={bulkSubmitting}
+                      className="px-5 py-3 bg-[#E9C349] text-[#041329] text-[10px] font-black uppercase tracking-widest rounded-2xl disabled:opacity-50"
+                    >
+                      Conferi, lançar novamente
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={isBulkSubmissionBlocked}
+                className="flex items-center justify-center gap-2 px-8 py-3 bg-[#00dce5] text-[#041329] text-[10px] font-black uppercase tracking-widest rounded-2xl hover:bg-[#3FF5FF] transition-all disabled:opacity-50"
+              >
+                <Plus size={14} strokeWidth={3} />
+                {bulkSubmitting ? 'Lançando...' : 'Confirmar lançamento por turno'}
+              </button>
+            </form>
+          )}
+        </section>
+
+        <OnCallImportPanel
+          onImportSuccess={async (createdCount) => {
+            flash(`${createdCount} atribuição(ões) de sobreaviso criada(s)`);
+            await load();
+          }}
+        />
 
         {/* Escala */}
         <section className={cardClass}>

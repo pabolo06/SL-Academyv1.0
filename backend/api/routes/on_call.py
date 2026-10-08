@@ -9,23 +9,47 @@ não deve herdar nada do fluxo de escala.
 """
 
 import logging
+from io import BytesIO
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    Header,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+    status,
+)
+from fastapi.responses import StreamingResponse
 from supabase import Client
 
+from core.config import settings
 from core.database import get_admin_db, get_db
 from middleware.auth import require_role
 from models.on_call import (
     OnCallAssignmentCreate,
+    OnCallAssignmentsBulkCreate,
+    OnCallAssignmentsBulkResponse,
     OnCallAssignmentResponse,
     OnCallAssignmentUpdate,
     OnCallContactCreate,
     OnCallContactResponse,
     OnCallContactsListResponse,
     OnCallContactUpdate,
+    OnCallImportConfirmationResponse,
+    OnCallImportConfirmRequest,
+    OnCallImportPreviewRequest,
+    OnCallImportPreviewResponse,
+    OnCallImportRecoveryCompletedResponse,
+    OnCallImportRecoveryNotFoundResponse,
+    OnCallImportRetryPreviewRequest,
+    OnCallImportSheetSelectionResponse,
     OnCallNowResponse,
     OnCallRosterResponse,
     OnCallSpecialtiesListResponse,
@@ -34,13 +58,93 @@ from models.on_call import (
     OnCallSpecialtyUpdate,
 )
 from services.on_call_service import OnCallService
+from services.on_call_bulk_idempotency_service import OnCallBulkIdempotencyService
+from services.on_call_import_service import OnCallImportService, create_on_call_import_template
 from utils.session import get_current_user
+from utils.csrf import validate_mutation_source
+from utils.rate_limiter import rate_limit_by_user_and_hospital
+from utils.file_validation import FileValidator
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/on-call", tags=["On Call"])
 
 DEFAULT_ROSTER_DAYS = 14
+require_manager = require_role("manager")
+check_on_call_bulk_assignments_rate_limit = rate_limit_by_user_and_hospital(
+    max_requests=10,
+    window_seconds=60,
+    prefix="on_call_bulk_assignments",
+    message="Muitos lançamentos em lote. Tente novamente em breve.",
+    user_dependency=require_manager,
+)
+
+
+async def check_on_call_import_preview_rate_limit(
+    current_user: dict = Depends(require_manager),
+) -> None:
+    """Apply the separately configured, fail-closed import-preview quota."""
+    settings.require_on_call_import_config()
+    max_requests = settings.on_call_import_preview_rate_limit
+    window_seconds = settings.on_call_import_preview_rate_window_seconds
+    if max_requests is None or window_seconds is None:
+        # The configuration guard above makes this unreachable, but keeps the
+        # limiter call type-safe if a Settings instance is changed at runtime.
+        raise HTTPException(status_code=503, detail="Importação indisponível.")
+    limiter = rate_limit_by_user_and_hospital(
+        max_requests=max_requests,
+        window_seconds=window_seconds,
+        prefix="on_call_import_preview",
+        message="Muitas prévias de importação. Tente novamente em breve.",
+        user_dependency=require_manager,
+    )
+    await limiter(current_user)
+
+
+async def _check_on_call_import_rate_limit(
+    current_user: dict,
+    *,
+    limit: Optional[int],
+    window_seconds: Optional[int],
+    prefix: str,
+    message: str,
+) -> None:
+    """Apply a dedicated fail-closed quota for one mutating import action."""
+    settings.require_on_call_import_config()
+    if limit is None or window_seconds is None:
+        raise HTTPException(status_code=503, detail="Importação indisponível.")
+    limiter = rate_limit_by_user_and_hospital(
+        max_requests=limit,
+        window_seconds=window_seconds,
+        prefix=prefix,
+        message=message,
+        user_dependency=require_manager,
+    )
+    await limiter(current_user)
+
+
+async def check_on_call_import_confirm_rate_limit(
+    current_user: dict = Depends(require_manager),
+) -> None:
+    await _check_on_call_import_rate_limit(
+        current_user,
+        limit=settings.on_call_import_confirm_rate_limit,
+        window_seconds=settings.on_call_import_confirm_rate_window_seconds,
+        prefix="on_call_import_confirm",
+        message="Muitas confirmações de importação. Tente novamente em breve.",
+    )
+
+
+async def check_on_call_import_retry_rate_limit(
+    current_user: dict = Depends(require_manager),
+) -> None:
+    await _check_on_call_import_rate_limit(
+        current_user,
+        limit=settings.on_call_import_retry_rate_limit,
+        window_seconds=settings.on_call_import_retry_rate_window_seconds,
+        prefix="on_call_import_retry",
+        message="Muitas recuperações de importação. Tente novamente em breve.",
+    )
 
 
 def _service(db: Client, admin_db: Client) -> OnCallService:
@@ -58,6 +162,63 @@ def _parse_boundary(value: Optional[str], field: str) -> Optional[datetime]:
             detail=f"Parâmetro '{field}' inválido. Use ISO 8601 (YYYY-MM-DD ou completo).",
         )
     return parsed
+
+
+def _require_bulk_idempotency_key(value: Optional[str]) -> str:
+    """Require a syntactically valid key before the bulk service can write."""
+    key = value.strip() if value else ""
+    if not key:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={
+                "code": "REQUEST_VALIDATION_ERROR",
+                "message": "Idempotency-Key é obrigatória.",
+            },
+        )
+    if len(key) > 255:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={
+                "code": "REQUEST_VALIDATION_ERROR",
+                "message": "Idempotency-Key excede 255 caracteres.",
+            },
+        )
+    return key
+
+
+def _validate_bulk_mutation_source(request: Request) -> None:
+    """Apply origin and CSRF checks for both cookie and bearer sessions."""
+    validate_mutation_source(request, getattr(request.state, "session", None))
+
+
+def _validate_import_upload(request: Request, file: UploadFile) -> None:
+    """Validate the multipart envelope before an import endpoint reads its file."""
+    content_type = request.headers.get("content-type", "")
+    if not content_type.lower().startswith("multipart/form-data"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="A importação aceita somente multipart/form-data.",
+        )
+    if file.filename is None or not file.filename.strip():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Arquivo de importação é obrigatório."
+        )
+
+
+async def _validate_import_confirmation_form(request: Request) -> None:
+    """Reject client-supplied tenant, rows, nonce or idempotency state fields."""
+    form = await request.form()
+    allowed_fields = {"file", "preview_receipt"}
+    if set(form.keys()) != allowed_fields or any(
+        len(form.getlist(key)) != 1 for key in allowed_fields
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={
+                "code": "REQUEST_VALIDATION_ERROR",
+                "message": "A confirmação aceita somente file e preview_receipt.",
+            },
+        )
 
 
 # ── Doctor-facing reads ──────────────────────────────────────────────────────
@@ -236,6 +397,210 @@ async def delete_contact(
 
 
 # ── Manager writes: assignments ──────────────────────────────────────────────
+
+
+@router.get("/import/template")
+async def download_on_call_import_template(
+    _: dict = Depends(require_manager),
+) -> StreamingResponse:
+    """Download the fixed XLSX model without reading or mutating domain data."""
+    return StreamingResponse(
+        BytesIO(create_on_call_import_template()),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="modelo-sobreaviso.xlsx"'},
+    )
+
+
+@router.post(
+    "/import/preview",
+    response_model=OnCallImportPreviewResponse | OnCallImportSheetSelectionResponse,
+)
+async def preview_on_call_import(
+    request: Request,
+    file: UploadFile = File(...),
+    sheet_name: Optional[str] = Form(default=None),
+    current_user: dict = Depends(require_manager),
+    _: None = Depends(check_on_call_import_preview_rate_limit),
+    db: Client = Depends(get_db),
+):
+    """Validate and materialize an import preview without any database write."""
+    _validate_import_upload(request, file)
+
+    content = await file.read()
+    if len(content) > FileValidator.MAX_SPREADSHEET_SIZE:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="Arquivo excede o tamanho máximo permitido.",
+        )
+    normalized_sheet_name = OnCallImportPreviewRequest(sheet_name=sheet_name).sheet_name
+    service = OnCallImportService(db=db)
+    return service.preview(
+        content=content,
+        filename=file.filename,
+        hospital_id=current_user["hospital_id"],
+        actor_id=current_user["user_id"],
+        sheet_name=normalized_sheet_name,
+    )
+
+
+@router.post("/import/confirm", response_model=OnCallImportConfirmationResponse)
+async def confirm_on_call_import(
+    request: Request,
+    file: UploadFile = File(...),
+    preview_receipt: str = Form(...),
+    current_user: dict = Depends(require_manager),
+    _: None = Depends(check_on_call_import_confirm_rate_limit),
+    db: Client = Depends(get_db),
+):
+    """Atomically materialize only an unchanged, signed and error-free preview."""
+    _validate_bulk_mutation_source(request)
+    await _validate_import_confirmation_form(request)
+    _validate_import_upload(request, file)
+    content = await file.read()
+    if len(content) > FileValidator.MAX_SPREADSHEET_SIZE:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="Arquivo excede o tamanho máximo permitido.",
+        )
+    receipt = OnCallImportConfirmRequest(preview_receipt=preview_receipt).preview_receipt
+    service = OnCallImportService(db=db)
+    try:
+        return service.confirm(
+            content=content,
+            filename=file.filename or "",
+            preview_receipt=receipt,
+            hospital_id=current_user["hospital_id"],
+            actor_id=current_user["user_id"],
+            idempotency_service=OnCallBulkIdempotencyService(db),
+        )
+    except HTTPException as exc:
+        if (
+            exc.status_code == status.HTTP_409_CONFLICT
+            and isinstance(exc.detail, dict)
+            and exc.detail.get("code") == "IDEMPOTENCY_OPERATION_UNRESOLVED"
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "code": "IMPORT_OPERATION_PENDING",
+                    "message": "A confirmação anterior ainda aguarda recuperação explícita.",
+                },
+            ) from exc
+        raise
+
+
+@router.post(
+    "/import/retry-preview",
+    response_model=(
+        OnCallImportPreviewResponse
+        | OnCallImportRecoveryCompletedResponse
+        | OnCallImportRecoveryNotFoundResponse
+    ),
+)
+async def retry_on_call_import_preview(
+    request: Request,
+    file: UploadFile = File(...),
+    preview_receipt: str = Form(...),
+    current_user: dict = Depends(require_manager),
+    _: None = Depends(check_on_call_import_retry_rate_limit),
+    db: Client = Depends(get_db),
+):
+    """Explicitly inspect a pending import reservation without confirming it."""
+    _validate_bulk_mutation_source(request)
+    await _validate_import_confirmation_form(request)
+    _validate_import_upload(request, file)
+    content = await file.read()
+    if len(content) > FileValidator.MAX_SPREADSHEET_SIZE:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="Arquivo excede o tamanho máximo permitido.",
+        )
+    receipt = OnCallImportRetryPreviewRequest(preview_receipt=preview_receipt).preview_receipt
+    service = OnCallImportService(db=db)
+    # Recovery is read-only, but it still must prove that the original file,
+    # parser interpretation and current domain references reproduce the signed
+    # preview before it reveals a durable operation state.
+    preview, operation_key = service.reissue_preview_receipt(
+        content=content,
+        filename=file.filename or "",
+        preview_receipt=receipt,
+        hospital_id=current_user["hospital_id"],
+        actor_id=current_user["user_id"],
+    )
+    idempotency = OnCallBulkIdempotencyService(db)
+    operation = idempotency.get_import_state(
+        hospital_id=current_user["hospital_id"],
+        actor_id=current_user["user_id"],
+        idempotency_key=operation_key,
+    )
+    if operation["state"] == "completed":
+        return OnCallImportRecoveryCompletedResponse.model_validate(operation["response"])
+    if operation["state"] == "not_found":
+        return OnCallImportRecoveryNotFoundResponse(
+            message="Nenhuma reserva de importação foi encontrada para este comprovante."
+        )
+    # Pending can also mean the insert committed and only its response was lost,
+    # so the rows decide: written -> resolve without inserting; absent -> hand out
+    # the recovery receipt, whose key is new; partial -> keep blocked for review.
+    outcome, row_count = service.recovery_outcome(
+        preview, current_user["hospital_id"], current_user["user_id"]
+    )
+    if outcome == "all":
+        if idempotency.complete_import(
+            hospital_id=current_user["hospital_id"],
+            actor_id=current_user["user_id"],
+            idempotency_key=operation_key,
+            created_count=row_count,
+        ):
+            return OnCallImportRecoveryCompletedResponse(created_count=row_count)
+        operation = idempotency.get_import_state(
+            hospital_id=current_user["hospital_id"],
+            actor_id=current_user["user_id"],
+            idempotency_key=operation_key,
+        )
+        if operation["state"] == "completed":
+            return OnCallImportRecoveryCompletedResponse.model_validate(operation["response"])
+    if outcome == "none":
+        return preview
+    raise HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail={
+            "code": "IMPORT_OPERATION_PENDING",
+            "message": (
+                "Parte das linhas desta planilha já está na escala de sobreaviso. "
+                "Revise a escala antes de importar de novo."
+            ),
+        },
+    )
+
+
+@router.post("/assignments/bulk", response_model=OnCallAssignmentsBulkResponse)
+async def create_assignments_bulk(
+    request: Request,
+    payload: OnCallAssignmentsBulkCreate,
+    idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
+    current_user: dict = Depends(require_manager),
+    _: None = Depends(check_on_call_bulk_assignments_rate_limit),
+    db: Client = Depends(get_db),
+):
+    """Materialize a batch exactly once for a hospital-scoped manager key."""
+    _validate_bulk_mutation_source(request)
+    key = _require_bulk_idempotency_key(idempotency_key)
+    # Bulk creation needs no privileged operation.  Passing the caller's RLS
+    # client for both dependencies prevents an accidental service-role fallback.
+    service = OnCallService(db=db, admin_db=db)
+    response = OnCallBulkIdempotencyService(db).execute(
+        hospital_id=current_user["hospital_id"],
+        actor_id=current_user["user_id"],
+        idempotency_key=key,
+        requested_count=len(payload.dates) * len(payload.shift_ids),
+        handler=lambda: service.create_assignments_bulk(
+            hospital_id=current_user["hospital_id"],
+            actor_id=current_user["user_id"],
+            payload=payload,
+        ),
+    )
+    return response
 
 
 @router.post(

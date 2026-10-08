@@ -1,0 +1,650 @@
+{
+  "project": {
+    "id": "60acc4663df32b15381d88a9048a3596",
+    "name": "sobreaviso-importacao-planilha",
+    "description": "E2 - Importação de escala de sobreaviso por planilha para gestores, com prévia validada, confirmação atômica e idempotente, sem alterar os fluxos existentes de sobreaviso.",
+    "path": "C:\\Users\\pablo\\OneDrive\\Documentos\\Oslo",
+    "stack": [
+      "FastAPI",
+      "Python 3.11",
+      "Supabase PostgreSQL",
+      "Next.js 14",
+      "TypeScript",
+      "React 18",
+      "Tailwind CSS"
+    ],
+    "config": {
+      "max_rounds_per_sprint": 3,
+      "use_playwright": false,
+      "evaluator_agent_id": "harness-evaluator",
+      "planner_agent_id": "harness-planner"
+    }
+  },
+  "sprints": [
+    {
+      "id": "sprint-001",
+      "index": 0,
+      "name": "Fundação persistente e contratos da importação",
+      "description": "Preparar configuração, contratos de dados e suporte seguro de idempotência para a importação, preservando integralmente o lote manual existente.",
+      "coder_agent_id": "backend-developer",
+      "stack": [
+        "Python 3.11",
+        "FastAPI",
+        "Pydantic v2",
+        "PostgreSQL",
+        "Supabase"
+      ],
+      "features": [
+        {
+          "id": "feat-001",
+          "name": "Configurações versionadas da importação",
+          "description": "Declarar todas as configurações de segurança, tamanho, capacidade, TTL e rate limit exigidas pela importação no backend e no ambiente de exemplo.",
+          "acceptance_criteria": [
+            "As configurações de segredo HMAC, TTL, máximo de linhas, timeout efetivo de insert, tamanho máximo XLSX descomprimido e três limites/janelas de rate limit estão declaradas em `backend/core/config.py` e `.env.example`.",
+            "A ausência de qualquer configuração obrigatória de rate limit ou segredo da importação impede o uso seguro do fluxo, sem fallback implícito.",
+            "A configuração pública `NEXT_PUBLIC_ON_CALL_IMPORT_CLIENT_TIMEOUT_MS` está documentada em `.env.example` como derivada da medição de capacidade e não altera o timeout global de `fetchApi`."
+          ]
+        },
+        {
+          "id": "feat-002",
+          "name": "Contratos Pydantic da importação",
+          "description": "Adicionar os modelos Pydantic v2 necessários para seleção de aba, interpretação, linhas válidas, erros por linha, grupos de erro, prévia, confirmação e estados de recuperação.",
+          "acceptance_criteria": [
+            "`backend/models/on_call.py` expõe contratos para todos os payloads documentados dos endpoints de template, preview, confirm e retry-preview.",
+            "Os contratos distinguem explicitamente os estados `sheet_selection_required`, `preview_ready`, `completed` e `not_found`.",
+            "Os contratos mantêm os nomes JSON em `snake_case` e usam APIs Pydantic v2 (`model_validate` e `model_dump`)."
+          ]
+        },
+        {
+          "id": "feat-003",
+          "name": "Escopo de idempotência da importação",
+          "description": "Criar a migration aditiva prevista e ampliar o serviço de idempotência para o namespace de importação, sem modificar o contrato nem o comportamento do lote manual.",
+          "acceptance_criteria": [
+            "Existe `supabase/migrations/070_on_call_import_idempotency_scope.sql` aditiva, sem alteração das tabelas de atribuições, contatos, especialidades, turnos, escalas operacionais ou faturamento.",
+            "A migration aceita somente os escopos `on_call.assignments.bulk:<hospital_id>:<actor_id>` e `on_call.import:<hospital_id>:<actor_id>` e preserva a unicidade por `(scope, key_hmac)`.",
+            "As RPCs de reserva, conclusão, liberação e consulta de estado validam gestor, ator, hospital e escopo; a consulta de estado retorna somente `not_found`, `pending` ou a resposta concluída.",
+            "Nenhuma chave de idempotência, hash bruto de arquivo, comprovante ou contexto em claro é persistido."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/core/config.py",
+          "backend/models/on_call.py",
+          "backend/services/on_call_bulk_idempotency_service.py",
+          "supabase/migrations/065_on_call_roster.sql",
+          "supabase/migrations/059_hospital_shifts.sql",
+          ".env.example"
+        ],
+        "key_interfaces": [
+          "OnCallAssignmentsBulkCreate",
+          "OnCallAssignmentsBulkResponse",
+          "OnCallBulkIdempotencyService",
+          "create_assignments_bulk"
+        ],
+        "architecture_notes": "A migration 070 é a única migration desta feature. Toda persistência futura deve continuar via cliente RLS da sessão; não usar service role. O comportamento e os contratos do endpoint manual `/api/on-call/assignments/bulk` não podem ser alterados."
+      },
+      "dependencies": [],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-002",
+      "index": 1,
+      "name": "Ingestão segura de arquivos e modelo XLSX",
+      "description": "Entregar a leitura segura e determinística de CSV/XLSX e o download do modelo de preenchimento, sem gravar dados de domínio.",
+      "coder_agent_id": "python-pro",
+      "stack": [
+        "Python 3.11",
+        "FastAPI",
+        "openpyxl",
+        "CSV",
+        "ZIP"
+      ],
+      "features": [
+        {
+          "id": "feat-004",
+          "name": "Validação de upload e inspeção segura de XLSX",
+          "description": "Validar arquivos CSV/XLSX, tamanho, extensão, estrutura e capacidade de leitura antes de qualquer processamento de domínio.",
+          "acceptance_criteria": [
+            "Arquivos acima de 10 MB retornam 413; `.xls` retorna 422 com a orientação para salvar como `.xlsx` ou CSV; MIME isolado não decide a aceitação.",
+            "XLSX é recusado com mensagem segura quando não puder ser processado dentro dos limites configurados de ZIP/OOXML, 5.001 linhas incluindo cabeçalho e oito colunas.",
+            "A leitura de XLSX usa a dependência `openpyxl` 3.1.2 e detecta fórmulas em segunda passagem, retornando erro de linha/campo com a mensagem exigida.",
+            "Nenhum arquivo, conteúdo de planilha, telefone, hash bruto ou comprovante é registrado em logs."
+          ]
+        },
+        {
+          "id": "feat-005",
+          "name": "Parser CSV e XLSX estruturado",
+          "description": "Interpretar planilhas com cabeçalhos normalizados, linhas físicas rastreáveis e regras de formato previstas na especificação.",
+          "acceptance_criteria": [
+            "Os oito cabeçalhos obrigatórios são aceitos em qualquer ordem após trim, normalização de caixa e remoção de diacríticos; coluna ausente, duplicada, desconhecida ou extra retorna 422 enumerando cada categoria.",
+            "CSV tenta UTF-8, UTF-8 BOM, cp1252 e latin-1, suporta registros RFC 4180 multiline e informa `Linha inicial do registro: N` em todo erro de registro.",
+            "CSV aceita vírgula ou ponto e vírgula somente quando exatamente um delimitador produz os oito cabeçalhos válidos; ausência ou empate retorna 422 com orientação acionável.",
+            "Linhas integralmente vazias são ignoradas nos totais e no limite de registros de dados, preservando a numeração física; arquivo sem dados retorna 422.",
+            "XLSX com múltiplas abas retorna somente os nomes de abas para seleção explícita; `sheet_name` inválido ou enviado para CSV retorna 400."
+          ]
+        },
+        {
+          "id": "feat-006",
+          "name": "Modelo XLSX para download",
+          "description": "Gerar o arquivo modelo para gestores preencherem a importação.",
+          "acceptance_criteria": [
+            "`GET /api/on-call/import/template` exige sessão autenticada e papel `manager`.",
+            "A resposta 200 é um XLSX para download com exatamente uma aba, os oito cabeçalhos exigidos, indicação de campos obrigatórios e uma linha de exemplo.",
+            "Valores potencialmente interpretáveis por planilhas no modelo são emitidos como texto seguro.",
+            "O endpoint não consulta nem modifica atribuições, contatos, especialidades ou turnos."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/core/config.py",
+          "backend/models/on_call.py",
+          "backend/api/routes/on_call.py",
+          "backend/utils/file_validation.py",
+          "backend/requirements.txt"
+        ],
+        "key_interfaces": [
+          "configurações ON_CALL_IMPORT_*",
+          "contratos de importação em backend/models/on_call.py",
+          "get_current_user",
+          "require_role(\"manager\")"
+        ],
+        "architecture_notes": "Use somente os limites criados na Sprint 001. Esta sprint não resolve contatos, especialidades, datas ou períodos e não escreve em banco. Não introduzir pandas ou dependência alternativa para leitura XLSX."
+      },
+      "dependencies": [
+        "sprint-001"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-003",
+      "index": 2,
+      "name": "Prévia validada e resolução de domínio",
+      "description": "Implementar a prévia sem persistência, resolvendo referências e períodos exclusivamente com dados do hospital autenticado.",
+      "coder_agent_id": "backend-developer",
+      "stack": [
+        "Python 3.11",
+        "FastAPI",
+        "Pydantic v2",
+        "Supabase RLS"
+      ],
+      "features": [
+        {
+          "id": "feat-007",
+          "name": "Serviço de prévia de importação",
+          "description": "Criar `OnCallImportService` para compor parsing, resolução de domínio, materialização e resultado de prévia completo.",
+          "acceptance_criteria": [
+            "`OnCallImportService` produz `ImportPreview` com totais, linhas válidas, erros de linha, grupos de erro, especialidades ausentes, contatos ausentes e interpretação do arquivo.",
+            "Prévia com erros de linha ou referências retorna 200 com `status: preview_ready`, sem inserir em `on_call_assignments`.",
+            "`valid_lines` contém somente linhas completamente resolvidas e materializadas; `line_errors` preserva número da linha, campo, código, mensagem simples e valor recebido.",
+            "A primeira prévia sempre retorna um comprovante assinado, inclusive quando existirem erros de linha."
+          ]
+        },
+        {
+          "id": "feat-008",
+          "name": "Resolução segura de especialidade e contato",
+          "description": "Resolver especialidades, contatos e telefones apenas entre registros ativos e não removidos do hospital autenticado.",
+          "acceptance_criteria": [
+            "Especialidade é comparada por trim, sem acentos e sem distinção de maiúsculas/minúsculas, devendo resolver exatamente um registro ativo do hospital.",
+            "Contato usa a mesma comparação dentro da especialidade resolvida; contatos homônimos exigem telefone normalizado para resolver exatamente um candidato.",
+            "Especialidade ou contato ausente, referência ambígua, telefone obrigatório, telefone inexistente e telefone ambíguo geram erro por linha e não criam nem alteram cadastros.",
+            "Todas as consultas usam `get_db` autenticado sob RLS e incluem somente registros com `is_active = true` e `deleted_at IS NULL`."
+          ]
+        },
+        {
+          "id": "feat-009",
+          "name": "Validação e materialização de período",
+          "description": "Validar datas, horários e turnos e materializar o intervalo no fuso configurado do hospital.",
+          "acceptance_criteria": [
+            "Aceita data em `DD/MM/AAAA`, `AAAA-MM-DD` ou célula XLSX de data, e horário `HH:MM` ou célula XLSX de hora; valores inválidos retornam erro por linha.",
+            "Cada linha aceita exclusivamente um turno resolvido ou o par completo início/fim; turno com horário, ausência dos três campos ou somente um horário são reportados como período ambíguo, ausente ou incompleto.",
+            "Turno é resolvido por `label` ou `key` ativo do hospital; horário final não posterior no mesmo dia é materializado no dia seguinte.",
+            "Materialização usa o fuso configurado do hospital, com fallback `America/Sao_Paulo`, e rejeita horários locais inexistentes ou ambíguos com mensagem contendo data, hora e identificador do fuso."
+          ]
+        },
+        {
+          "id": "feat-010",
+          "name": "Endpoint de preview protegido",
+          "description": "Expor `POST /api/on-call/import/preview` com autenticação, rate limit e contratos estáveis.",
+          "acceptance_criteria": [
+            "O endpoint aceita somente `multipart/form-data` com `file` e `sheet_name` opcional nas condições previstas.",
+            "Sessão ausente retorna 401, usuário sem papel de gestor retorna 403 e indisponibilidade do Redis falha fechada.",
+            "O rate limit da prévia é independente, aplicado por usuário e hospital e usa as configurações declaradas na Sprint 001.",
+            "As respostas seguem os status 200, 400, 401, 403, 413, 422 e 429 definidos na especificação."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/services/on_call_service.py",
+          "backend/api/routes/on_call.py",
+          "backend/middleware/auth.py",
+          "backend/core/database.py",
+          "backend/utils/file_validation.py",
+          "backend/models/on_call.py",
+          "backend/services/on_call_import_service.py"
+        ],
+        "key_interfaces": [
+          "OnCallService",
+          "normalize_phone",
+          "create_assignments_bulk",
+          "get_db",
+          "require_role(\"manager\")",
+          "ImportPreview"
+        ],
+        "architecture_notes": "Reutilize as regras de normalização, resolução, fuso e materialização já presentes em `OnCallService`; não as duplique. O serviço compõe `OnCallService` e não usa `admin_db` ou service role. A prévia é inteiramente sem estado no banco."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-004",
+      "index": 3,
+      "name": "Confirmação atômica, comprovante e recuperação",
+      "description": "Confirmar somente prévias íntegras por um único insert atômico, com idempotência durável e recuperação explícita de resultado ambíguo.",
+      "coder_agent_id": "backend-developer",
+      "stack": [
+        "Python 3.11",
+        "FastAPI",
+        "Supabase RLS",
+        "PostgreSQL",
+        "Redis"
+      ],
+      "features": [
+        {
+          "id": "feat-011",
+          "name": "Comprovante assinado de prévia",
+          "description": "Emitir e validar comprovantes HMAC não reversíveis que vinculam bytes, interpretação, resultado, identidade, nonce e expiração.",
+          "acceptance_criteria": [
+            "O comprovante contém hash SHA-256 dos bytes, aba ou ausência, codificação/separador ou ausência, nonce, contagem, hospital, gestor, emissão, TTL e resultado canônico.",
+            "Assinatura inválida, identidade divergente, comprovante expirado ou reparse divergente não gera escrita.",
+            "Expiração retorna 410 com `detail.code` igual a `PREVIEW_RECEIPT_EXPIRED`.",
+            "Não são expostos em resposta ou log o segredo HMAC, nonce, hash bruto, contexto assinado ou chave de idempotência."
+          ]
+        },
+        {
+          "id": "feat-012",
+          "name": "Confirmação de importação idempotente",
+          "description": "Expor `POST /api/on-call/import/confirm` e realizar a operação completa apenas quando todas as linhas continuarem válidas.",
+          "acceptance_criteria": [
+            "A confirmação aceita somente `file` e `preview_receipt`, reprocessa os mesmos bytes com a interpretação do comprovante e recusa qualquer prévia com erro sem escrever atribuições.",
+            "As referências e períodos são revalidados contra os dados atuais; mudança de bytes, interpretação ou cadastros retorna 409 com `detail.code: PREVIEW_DIVERGED`.",
+            "A chave de idempotência é derivada no servidor no namespace `on_call.import` e somente seu HMAC é persistido.",
+            "Uma confirmação válida executa exatamente um `insert(rows)` em `on_call_assignments`, sob RLS, e toda falha resulta em zero novas atribuições.",
+            "Replay concluído devolve o `created_count` original, sempre inteiro positivo, sem novo insert."
+          ]
+        },
+        {
+          "id": "feat-013",
+          "name": "Recuperação de reserva ambígua",
+          "description": "Expor `POST /api/on-call/import/retry-preview` como única ação capaz de tratar reserva pendente após decisão explícita do gestor.",
+          "acceptance_criteria": [
+            "Reserva pendente retorna 409 com `detail.code: IMPORT_OPERATION_PENDING` na confirmação e não é liberada automaticamente.",
+            "`retry-preview` revalida os mesmos bytes e comprovante original; reserva pendente pode gerar novo comprovante, reserva concluída retorna `IMPORT_OPERATION_COMPLETED` com o resultado original e reserva ausente retorna `IMPORT_OPERATION_NOT_FOUND` sem emitir nonce.",
+            "O endpoint exige sessão, papel de gestor, origem permitida, CSRF e rate limit próprio; não inicia confirmação automaticamente.",
+            "`confirm` e `retry-preview` não aceitam hospital, gestor, IDs, linhas normalizadas, nonce ou chave de idempotência fornecidos pelo cliente."
+          ]
+        },
+        {
+          "id": "feat-014",
+          "name": "Proteções operacionais dos endpoints mutáveis",
+          "description": "Aplicar proteção de origem, CSRF, limites próprios e envelopes de erro estáveis nas operações que podem produzir ambiguidade.",
+          "acceptance_criteria": [
+            "`confirm` e `retry-preview` aplicam `validate_mutation_source` e preservam os códigos de erro estáveis no envelope `detail.code`.",
+            "Os limites de confirmação e recuperação são independentes entre si e da prévia, por usuário e hospital.",
+            "Os endpoints retornam apenas os status documentados e não expõem stack trace ou dados sensíveis.",
+            "O fluxo manual de `/api/on-call/assignments/bulk` mantém seu rate limit, idempotência e contrato originais."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/services/on_call_import_service.py",
+          "backend/services/on_call_service.py",
+          "backend/services/on_call_bulk_idempotency_service.py",
+          "backend/api/routes/on_call.py",
+          "backend/middleware/auth.py",
+          "backend/middleware/error_handler.py",
+          "backend/core/config.py",
+          "supabase/migrations/070_on_call_import_idempotency_scope.sql"
+        ],
+        "key_interfaces": [
+          "OnCallImportService",
+          "OnCallService.create_assignments_bulk",
+          "OnCallBulkIdempotencyService",
+          "validate_mutation_source",
+          "ImportPreview",
+          "ImportConfirmation"
+        ],
+        "architecture_notes": "A confirmação deve reutilizar o caminho de domínio de `create_assignments_bulk` e suas garantias, sem criar caminho paralelo de insert. `self.db` é obrigatório para toda operação de domínio. Não alterar os fluxos de lançamento por turno e período livre."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-005",
+      "index": 4,
+      "name": "Validação de backend e capacidade operacional",
+      "description": "Cobrir os contratos de importação com testes de integração sob RLS e produzir a evidência de capacidade que define o teto seguro.",
+      "coder_agent_id": "qa-engineer",
+      "stack": [
+        "Python 3.11",
+        "pytest",
+        "Supabase PostgreSQL",
+        "Redis"
+      ],
+      "features": [
+        {
+          "id": "feat-015",
+          "name": "Cobertura de ingestão e prévia",
+          "description": "Criar testes de integração para formatos, cabeçalhos, linhas e regras de validação da prévia.",
+          "acceptance_criteria": [
+            "Os testes cobrem CSV e XLSX de uma e múltiplas abas, escolha explícita de aba, codificações, delimitadores, cabeçalhos reordenados/normalizados, cabeçalhos inválidos, linhas vazias, arquivo sem dados e CSV multiline.",
+            "Os testes cobrem limite de tamanho/linhas, fórmula XLSX, XLSX inseguro, datas, horários, períodos, referências ausentes e ambíguas e horários DST inválidos/ambíguos.",
+            "Os testes comprovam que prévia com qualquer erro de linha responde 200 com contrato completo e não escreve em `on_call_assignments`."
+          ]
+        },
+        {
+          "id": "feat-016",
+          "name": "Cobertura de confirmação, atomicidade e isolamento",
+          "description": "Validar confirmação, replay, recuperação e proteção multi-tenant contra banco de teste com RLS ativo.",
+          "acceptance_criteria": [
+            "Os testes comprovam `created_count >= 1`, um único insert multi-linha, atomicidade diante de falha e replay idempotente sem duplicação.",
+            "Os testes cobrem `PREVIEW_DIVERGED`, `PREVIEW_RECEIPT_EXPIRED`, `IMPORT_OPERATION_PENDING`, `IMPORT_OPERATION_COMPLETED` e `IMPORT_OPERATION_NOT_FOUND`.",
+            "Cenários com gestores de hospitais distintos comprovam que consultas, resolução, inserts e idempotência não atravessam `hospital_id`.",
+            "Testes de regressão dos lançamentos manuais por turno e período livre permanecem executáveis sem alteração de seus contratos."
+          ]
+        },
+        {
+          "id": "feat-017",
+          "name": "Medição e documentação de capacidade",
+          "description": "Medir a confirmação no maior teto configurado e registrar a configuração segura resultante.",
+          "acceptance_criteria": [
+            "O relatório versionado registra volume testado, `t_insert`, `t_confirm`, timeout efetivo de insert, timeout público do cliente e data da medição.",
+            "A configuração adotada prova `t_insert ≤ 50%` do timeout efetivo de insert e timeout público do cliente maior ou igual a `max(2 × t_confirm, timeout efetivo + 5 s)`.",
+            "Se 5.000 linhas não satisfizerem as duas desigualdades, o máximo de linhas configurado é reduzido para o maior volume medido que satisfaz ambas, sem ajuste silencioso.",
+            "O relatório explica que reduzir o timeout do cliente abaixo da duração real pode criar ambiguidade após gravação bem-sucedida."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/tests",
+          "backend/services/on_call_import_service.py",
+          "backend/api/routes/on_call.py",
+          "backend/services/on_call_bulk_idempotency_service.py",
+          "backend/core/config.py",
+          "supabase/migrations/065_on_call_roster.sql",
+          "supabase/migrations/070_on_call_import_idempotency_scope.sql"
+        ],
+        "key_interfaces": [
+          "ImportPreview",
+          "OnCallImportService",
+          "OnCallBulkIdempotencyService",
+          "create_assignments_bulk",
+          "detail.code"
+        ],
+        "architecture_notes": "Use banco Supabase de teste com RLS e trigger `validate_on_call_assignment_tenant` ativos. Não modificar código de produção nesta sprint. A capacidade deve medir a confirmação completa, incluindo reparse, revalidação, idempotência, insert e persistência da resposta."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003",
+        "sprint-004"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-006",
+      "index": 5,
+      "name": "Camada de API frontend para importação",
+      "description": "Adicionar tipos e métodos clientes tipados para template, prévia, confirmação e recuperação com os timeouts exclusivos da importação.",
+      "coder_agent_id": "nextjs-developer",
+      "stack": [
+        "Next.js 14",
+        "TypeScript",
+        "React 18"
+      ],
+      "features": [
+        {
+          "id": "feat-018",
+          "name": "Tipos TypeScript de importação",
+          "description": "Definir tipos de domínio frontend correspondentes aos contratos backend e aos estados discriminados da API.",
+          "acceptance_criteria": [
+            "`frontend/types/on_call.ts` contém tipos camelCase para interpretação, linhas válidas, erros, grupos, referências faltantes, seleção de aba, prévia, confirmação e recuperação.",
+            "Os mapeamentos incluem todos os campos documentados, incluindo `source_line`, datas, horários, totais, comprovante e códigos de recuperação.",
+            "Os tipos distinguem explicitamente respostas de seleção de aba, prévia pronta, confirmação concluída e operação não encontrada."
+          ]
+        },
+        {
+          "id": "feat-019",
+          "name": "Métodos onCallApi de importação",
+          "description": "Centralizar chamadas autenticadas de importação em `frontend/lib/api/on_call.ts`.",
+          "acceptance_criteria": [
+            "São expostos `downloadImportTemplate`, `requestImportPreview`, `confirmImport` e `retryImportPreview` com os parâmetros e retornos previstos.",
+            "Envios multipart usam `FormData` sem definir `Content-Type` e preservam cookies, CSRF e proxy existentes.",
+            "Respostas `preview_ready` com erros de linha continuam sendo tratadas como `ImportPreview`; somente erros HTTP chegam como erro de transporte.",
+            "Confirmação identifica `PREVIEW_DIVERGED`, `PREVIEW_RECEIPT_EXPIRED` e `IMPORT_OPERATION_PENDING` pelo código estável da API; recuperação modela `IMPORT_OPERATION_COMPLETED` e `IMPORT_OPERATION_NOT_FOUND`."
+          ]
+        },
+        {
+          "id": "feat-020",
+          "name": "Timeout e download autenticado específicos",
+          "description": "Aplicar o timeout público versionado a todas as quatro chamadas da importação sem modificar o comportamento global da camada HTTP.",
+          "acceptance_criteria": [
+            "Template, prévia, confirmação e recuperação recebem explicitamente `NEXT_PUBLIC_ON_CALL_IMPORT_CLIENT_TIMEOUT_MS` como `timeoutMs`.",
+            "O timeout padrão de 15 segundos de `fetchApi` permanece inalterado para as demais chamadas da aplicação.",
+            "Download de template segue o padrão autenticado de exportação XLSX existente, lê `Blob` e `Content-Disposition` e não tenta desserializar XLSX como JSON.",
+            "Falha por timeout é distinguível para a interface orientar que o resultado pode ser desconhecido."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "frontend/lib/api/on_call.ts",
+          "frontend/types/on_call.ts",
+          "frontend/lib/api/schedule.ts",
+          "frontend/lib/fetchApi.ts",
+          "frontend/app/manager/on-call/page.tsx"
+        ],
+        "key_interfaces": [
+          "onCallApi",
+          "fetchApi",
+          "scheduleApi",
+          "NEXT_PUBLIC_ON_CALL_IMPORT_CLIENT_TIMEOUT_MS"
+        ],
+        "architecture_notes": "Os payloads HTTP permanecem em snake_case e os tipos TypeScript em camelCase. Não criar proxy adicional, hook global, store global nem contexto. Não alterar a API dos lançamentos por turno ou período livre."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003",
+        "sprint-004",
+        "sprint-005"
+      ],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    },
+    {
+      "id": "sprint-007",
+      "index": 6,
+      "name": "Painel de importação na tela do gestor",
+      "description": "Adicionar o terceiro fluxo de lançamento à tela existente do gestor, apresentando a decisão do servidor e todos os estados de importação.",
+      "coder_agent_id": "frontend-developer",
+      "stack": [
+        "Next.js 14",
+        "TypeScript",
+        "React 18",
+        "Tailwind CSS"
+      ],
+      "features": [
+        {
+          "id": "feat-021",
+          "name": "Painel e seleção de arquivo",
+          "description": "Criar `OnCallImportPanel` abaixo do lançamento por turno, com download de modelo, arquivo em memória e seleção de aba inline.",
+          "acceptance_criteria": [
+            "A tela `/manager/on-call` mantém inalterados os controles e resultados dos lançamentos por turno e período livre e adiciona `OnCallImportPanel` abaixo do lançamento por turno.",
+            "O painel informa aceitação de `.csv` e `.xlsx`, limite de 10 MB e que haverá conferência antes da gravação.",
+            "Substituir o arquivo limpa aba, prévia, comprovante, paginação, erro e estado de confirmação.",
+            "XLSX com múltiplas abas exibe exclusivamente os nomes retornados pelo servidor, sem pré-seleção, e só permite solicitar prévia após escolha explícita."
+          ]
+        },
+        {
+          "id": "feat-022",
+          "name": "Exibição de prévia validada",
+          "description": "Renderizar interpretação, totais, erros, referências e linhas válidas exclusivamente a partir da resposta do servidor.",
+          "acceptance_criteria": [
+            "A prévia mostra aba XLSX ou codificação/separador CSV, totais e intervalo de datas baseado somente em linhas já interpretadas pelo servidor.",
+            "Prévia com erros exibe `nada foi gravado`, grupos de erro, número/valor recebido/mensagem de cada erro e referências ausentes; confirmação fica indisponível visual e funcionalmente.",
+            "Prévia sem erros mostra as linhas válidas resolvidas e materializadas, incluindo data curta e longa, identificadores, período e observações.",
+            "A tabela de linhas válidas tem paginação local de 50, controles `Anterior` e `Próxima`, indicador acessível `Página X de Y` e retorno à página 1 em cada nova prévia."
+          ]
+        },
+        {
+          "id": "feat-023",
+          "name": "Confirmação, expiração e ambiguidade",
+          "description": "Implementar as ações e mensagens do ciclo completo de confirmação sem criar nova tentativa automática.",
+          "acceptance_criteria": [
+            "`Confirmar importação` é habilitado somente com prévia sem erros e envia apenas arquivo e comprovante.",
+            "Sucesso mostra `N atribuição(ões) de sobreaviso criada(s)`, chama `load()` existente e limpa o estado do painel.",
+            "Erro `PREVIEW_RECEIPT_EXPIRED` mantém o arquivo, bloqueia confirmação e oferece somente `Refazer conferência`; `PREVIEW_DIVERGED` não oferece recuperação pós-409.",
+            "Erro `IMPORT_OPERATION_PENDING` explica a ambiguidade e oferece somente `Conferi a escala, importar mesmo assim`, que chama recuperação e nunca confirma automaticamente.",
+            "Timeout informa que o resultado pode ser desconhecido e orienta atualizar e conferir a escala antes de qualquer nova tentativa."
+          ]
+        },
+        {
+          "id": "feat-024",
+          "name": "Acessibilidade e responsividade do painel",
+          "description": "Garantir estados assíncronos acessíveis e composição utilizável no breakpoint definido.",
+          "acceptance_criteria": [
+            "Botões ficam desabilitados durante prévia, confirmação ou recuperação e os alertas inline comunicam estados e erros em português simples.",
+            "Abaixo de 640 px, ações e cards de totais ficam empilhados; tabelas de válidas, erros e referências têm rolagem horizontal e cabeçalho visível.",
+            "Acima de 640 px, o painel preserva a composição visual da tela do gestor.",
+            "Não há alteração em `frontend/app/on-call/page.tsx`, a tela médica."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "frontend/app/manager/on-call/page.tsx",
+          "frontend/lib/api/on_call.ts",
+          "frontend/types/on_call.ts",
+          "frontend/components",
+          "frontend/lib/fetchApi.ts"
+        ],
+        "key_interfaces": [
+          "OnCallImportPanel",
+          "onImportSuccess(createdCount)",
+          "onCallApi.downloadImportTemplate",
+          "onCallApi.requestImportPreview",
+          "onCallApi.confirmImport",
+          "onCallApi.retryImportPreview",
+          "load()"
+        ],
+        "architecture_notes": "O estado do painel é local: arquivo, abas, aba selecionada, prévia, comprovante, página, flags de carregamento, erro e estado de verificação. A interface não normaliza ou resolve dados da planilha localmente; a resposta do servidor é a fonte de verdade."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003",
+        "sprint-004",
+        "sprint-005",
+        "sprint-006"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-008",
+      "index": 7,
+      "name": "Testes frontend e regressão dos fluxos existentes",
+      "description": "Cobrir a camada cliente e o painel do gestor, protegendo os fluxos manuais e as telas existentes contra regressão.",
+      "coder_agent_id": "qa-engineer",
+      "stack": [
+        "TypeScript",
+        "React Testing Library",
+        "Next.js 14"
+      ],
+      "features": [
+        {
+          "id": "feat-025",
+          "name": "Testes de API frontend",
+          "description": "Validar mapeamento de contratos, upload multipart, download e tratamento de códigos estáveis.",
+          "acceptance_criteria": [
+            "Os testes cobrem mapeamento snake_case/camelCase de todos os contratos de importação e estados discriminados.",
+            "Os testes comprovam que FormData não recebe `Content-Type` manual, que as quatro chamadas recebem o timeout específico e que o timeout global de `fetchApi` não é alterado.",
+            "O download de modelo é testado como Blob autenticado com extração de `Content-Disposition`."
+          ]
+        },
+        {
+          "id": "feat-026",
+          "name": "Testes do fluxo do painel",
+          "description": "Validar todos os estados visíveis e ações do gestor no painel de importação.",
+          "acceptance_criteria": [
+            "Os testes cobrem arquivo CSV/XLSX, seleção de aba sem pré-seleção, interpretação, totais, linhas válidas, paginação de 50 e retorno à primeira página.",
+            "Os testes cobrem prévia 200 com erros, grupos, referências faltantes, mensagem de que nada foi gravado e bloqueio de confirmação.",
+            "Os testes cobrem sucesso com `load()`, expiração, divergência, pendência, respostas de recuperação, erro de transporte, timeout desconhecido e limpeza ao substituir arquivo ou concluir operação.",
+            "Os testes verificam composição abaixo de 640 px com ações/totais empilhados e tabelas roláveis horizontalmente."
+          ]
+        },
+        {
+          "id": "feat-027",
+          "name": "Regressão dos lançamentos existentes",
+          "description": "Confirmar que a adição do painel não alterou os fluxos de sobreaviso já entregues.",
+          "acceptance_criteria": [
+            "Os testes existentes de lançamento por turno e por período livre continuam passando sem alteração de suas expectativas funcionais.",
+            "Há teste que verifica que a inclusão do painel não modifica controles, chamadas de API ou resultados visíveis dos fluxos manuais.",
+            "Os testes não exigem Playwright, respeitando a configuração atual do projeto."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "frontend/app/manager/on-call/page.tsx",
+          "frontend/lib/api/on_call.ts",
+          "frontend/types/on_call.ts",
+          "frontend/__tests__",
+          "frontend/components"
+        ],
+        "key_interfaces": [
+          "OnCallImportPanel",
+          "onCallApi",
+          "load()",
+          "ImportPreview",
+          "ImportConfirmation"
+        ],
+        "architecture_notes": "Não modificar código de produção nesta sprint. Os testes devem usar respostas do backend já tipadas e tratar códigos de erro pelo campo estável, nunca pelo texto em português."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003",
+        "sprint-004",
+        "sprint-005",
+        "sprint-006",
+        "sprint-007"
+      ],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    }
+  ],
+  "metadata": {
+    "version": 1,
+    "created_at": "2026-09-23T19:05:12.849Z",
+    "total_sprints": 8,
+    "total_features": 27
+  }
+}

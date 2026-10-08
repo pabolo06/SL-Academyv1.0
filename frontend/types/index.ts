@@ -137,6 +137,21 @@ export interface OnCallRosterResponse {
   assignments: OnCallAssignment[];
 }
 
+/**
+ * Transport contract for materializing on-call assignments from configured
+ * hospital shifts. It intentionally has no tenant, specialty, or time fields:
+ * the backend resolves those from the authenticated session and shift IDs.
+ */
+export interface OnCallAssignmentsBulkInput {
+  contact_id: string;
+  dates: string[];
+  shift_ids: string[];
+}
+
+export interface OnCallAssignmentsBulkResponse {
+  created_count: number;
+}
+
 // Schedule and Shift Types
 
 /**

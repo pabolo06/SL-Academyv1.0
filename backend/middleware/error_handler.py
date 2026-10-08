@@ -62,12 +62,15 @@ _ALLOWED_CODES_BY_STATUS = {
         "resend_in_progress",
         "resend_reconciliation_required",
         "idempotency_in_progress",
+        "PREVIEW_DIVERGED",
+        "IMPORT_OPERATION_PENDING",
     },
     422: {
         "REQUEST_VALIDATION_ERROR",
         "EXPORT_ROW_LIMIT_EXCEEDED",
     },
     429: {"RATE_LIMITED", "quota_exceeded", "resend_rate_limit_exceeded"},
+    410: {"PREVIEW_RECEIPT_EXPIRED"},
     503: {
         "AUTH_SESSION_REVOCATION_UNAVAILABLE",
         "AUTH_PROFILE_LOOKUP_UNAVAILABLE",

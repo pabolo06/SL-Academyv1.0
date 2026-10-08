@@ -1,0 +1,427 @@
+{
+  "project": {
+    "id": "697a849811afed5cf57c326d27f6c3ad",
+    "name": "sobreaviso-lancamento-por-turno",
+    "description": "E1 - Lançamento de sobreaviso por bloco de turno na tela do gestor, usando turnos ativos já configurados pelo hospital, com criação atômica em lote, idempotência, isolamento multi-tenant e preservação do lançamento por período livre.",
+    "path": "C:\\Users\\pablo\\OneDrive\\Documentos\\Oslo",
+    "stack": [
+      "FastAPI",
+      "Python 3.11",
+      "Supabase PostgreSQL",
+      "Next.js 14",
+      "React 18",
+      "TypeScript",
+      "Tailwind CSS"
+    ],
+    "config": {
+      "max_rounds_per_sprint": 3,
+      "use_playwright": false,
+      "evaluator_agent_id": "harness-evaluator",
+      "planner_agent_id": "harness-planner"
+    }
+  },
+  "sprints": [
+    {
+      "id": "sprint-001",
+      "index": 0,
+      "name": "Contratos de turnos e lote de sobreaviso",
+      "description": "Consolidar os contratos backend que alimentam o lançamento por turno: leitura de turnos do hospital autenticado e validação estrita do payload de lote.",
+      "coder_agent_id": "backend-developer",
+      "stack": [
+        "FastAPI",
+        "Python 3.11",
+        "Pydantic v2",
+        "Supabase"
+      ],
+      "features": [
+        {
+          "id": "feat-001",
+          "name": "Contrato de leitura de turnos hospitalares",
+          "description": "Garantir que GET /api/schedule/shifts exponha os turnos não removidos pertencentes exclusivamente ao hospital da sessão.",
+          "acceptance_criteria": [
+            "GET /api/schedule/shifts retorna 200 com a chave shifts para usuário autenticado.",
+            "A resposta contém somente turnos com deleted_at nulo do hospital derivado da sessão, ordenados por position crescente.",
+            "Cada item expõe id, key, label, start_time, end_time, color, position, is_active, created_at e updated_at no contrato especificado.",
+            "A rota não aceita nem utiliza hospital_id fornecido pelo cliente."
+          ]
+        },
+        {
+          "id": "feat-002",
+          "name": "Modelos Pydantic do lançamento em lote",
+          "description": "Declarar os contratos de entrada e saída exclusivos do endpoint de lote de sobreaviso.",
+          "acceptance_criteria": [
+            "OnCallAssignmentsBulkCreate aceita somente contact_id UUID, dates e shift_ids.",
+            "dates e shift_ids exigem ao menos um item, e campos adicionais são rejeitados.",
+            "dates aceita exclusivamente strings no formato YYYY-MM-DD antes da conversão para date.",
+            "Datas repetidas e IDs de turno repetidos retornam erro de validação sem deduplicação.",
+            "OnCallAssignmentsBulkResponse expõe created_count inteiro maior ou igual a 1."
+          ]
+        },
+        {
+          "id": "feat-003",
+          "name": "Cobertura dos contratos de fundação",
+          "description": "Adicionar testes automatizados para a leitura isolada de turnos e para as regras de validação dos modelos de lote.",
+          "acceptance_criteria": [
+            "Os testes cobrem ordenação e isolamento por hospital da listagem de turnos.",
+            "Os testes cobrem listas vazias, campos extras, formato inválido de data e duplicatas no payload de lote.",
+            "A suíte backend relacionada aos arquivos alterados executa sem falhas."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/api/routes/schedule.py",
+          "backend/models/shifts.py",
+          "backend/models/on_call.py",
+          "backend/services/shift_service.py",
+          "backend/middleware/auth.py",
+          "backend/core/database.py"
+        ],
+        "key_interfaces": [
+          "HospitalShiftResponse",
+          "get_current_user",
+          "get_db",
+          "OnCallAssignmentCreate"
+        ],
+        "architecture_notes": "Não criar migration nem alterar tabelas. hospital_id deve sempre vir da sessão e o cliente Supabase de leitura deve respeitar RLS. O contrato HTTP usa snake_case."
+      },
+      "dependencies": [],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    },
+    {
+      "id": "sprint-002",
+      "index": 1,
+      "name": "Serviço atômico de lançamento em lote",
+      "description": "Implementar a derivação segura dos períodos e a criação atômica das atribuições por data e turno, incluindo o fluxo específico de idempotência.",
+      "coder_agent_id": "backend-developer",
+      "stack": [
+        "FastAPI",
+        "Python 3.11",
+        "Pydantic v2",
+        "Supabase PostgreSQL"
+      ],
+      "features": [
+        {
+          "id": "feat-004",
+          "name": "Validação e derivação dos períodos de turno",
+          "description": "Criar o serviço de lote que valida contato e turnos do tenant e materializa as atribuições antes de iniciar qualquer escrita.",
+          "acceptance_criteria": [
+            "A operação calcula dates × shift_ids e rejeita mais de 250 combinações com REQUEST_VALIDATION_ERROR antes de consultar contato, turnos ou persistir dados.",
+            "O contato é buscado no hospital da sessão, está válido para uso e fornece exclusivamente o specialty_id das linhas criadas.",
+            "Todos os turnos solicitados são relidos por ID, pertencem ao hospital da sessão, estão ativos e não removidos; qualquer turno inválido rejeita o lote completo.",
+            "Cada período usa o timezone do hospital, com fallback America/Sao_Paulo somente quando ausente ou inválido.",
+            "Turno com end_time menor que start_time encerra no dia seguinte, e todos os períodos materializados satisfazem ends_at maior que starts_at."
+          ]
+        },
+        {
+          "id": "feat-005",
+          "name": "Inserção única e isolada das atribuições",
+          "description": "Persistir todas as combinações válidas como uma única operação de escrita pelo cliente RLS da sessão.",
+          "acceptance_criteria": [
+            "As linhas seguem a ordem dates recebidas como laço externo e shift_ids recebidos como laço interno.",
+            "Cada linha contém somente hospital_id e actor_id da sessão, specialty_id e contact_id derivados do contato, timestamps derivados e notes nulo.",
+            "Todas as linhas são enviadas em uma única chamada insert(rows) para on_call_assignments pelo cliente self.db.",
+            "A escrita não usa service role, admin_db, schedule_slots, shift_swap nem faturamento.",
+            "Sobreposições entre períodos não são bloqueadas."
+          ]
+        },
+        {
+          "id": "feat-006",
+          "name": "Idempotência específica do lote",
+          "description": "Adicionar um caminho de idempotência exclusivo para POST /api/on-call/assignments/bulk sem alterar o comportamento dos chamadores existentes.",
+          "acceptance_criteria": [
+            "O escopo persistido é exatamente on_call.assignments.bulk:{hospital_id}:{actor_id} e não sofre truncamento silencioso.",
+            "Replay concluído no mesmo escopo retorna created_count previamente registrado sem novo insert.",
+            "Falhas anteriores ao insert e rejeições inequívocas do banco liberam a reserva para nova tentativa.",
+            "Timeout ou falha de transporte durante insert, e falha ao armazenar a resposta após insert confirmado, preservam a reserva e resultam no fluxo de conflito 409.",
+            "A resposta registrada após sucesso é exatamente {\"created_count\": requested_count}."
+          ]
+        },
+        {
+          "id": "feat-007",
+          "name": "Testes do serviço de lote",
+          "description": "Cobrir a operação de domínio, atomicidade, isolamento e idempotência do serviço antes da integração HTTP.",
+          "acceptance_criteria": [
+            "Os testes cobrem uma linha, múltiplas linhas em um único insert, mesmo dia, turno noturno, 93 e 248 combinações.",
+            "Os testes comprovam rejeição de 251 combinações antes de toda consulta ou persistência e validam a mensagem do limite.",
+            "Os testes cobrem duplicatas, cross-tenant, turno inativo, coerência de hospital_id/specialty_id/contact_id/created_by e uso exclusivo do cliente RLS.",
+            "Os testes cobrem atomicidade, sobreposição permitida e regressão do lançamento individual existente.",
+            "Os testes cobrem replay, liberação em erro inequívoco e preservação de reserva nos cenários ambíguos."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/models/on_call.py",
+          "backend/services/on_call_service.py",
+          "backend/services/idempotency_service.py",
+          "backend/tests/test_on_call_service.py",
+          "backend/core/database.py",
+          "supabase/migrations/065_on_call_roster.sql",
+          "supabase/migrations/059_hospital_shifts.sql"
+        ],
+        "key_interfaces": [
+          "OnCallAssignmentsBulkCreate",
+          "OnCallAssignmentsBulkResponse",
+          "OnCallService",
+          "get_contact_or_404",
+          "IdempotencyService",
+          "get_db"
+        ],
+        "architecture_notes": "Depende da Sprint 001. Não alterar schema ou migrations. create_assignments_bulk recebe hospital_id e actor_id da sessão e deve usar o db injetado, sem fallback de cliente de escrita. O banco mantém períodos livres em on_call_assignments e o trigger de tenant é uma defesa obrigatória."
+      },
+      "dependencies": [
+        "sprint-001"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    },
+    {
+      "id": "sprint-003",
+      "index": 2,
+      "name": "Endpoint protegido de lançamento em lote",
+      "description": "Expor o serviço de lote pela rota HTTP com autenticação, CSRF/origem, rate limit e contrato de idempotência.",
+      "coder_agent_id": "backend-developer",
+      "stack": [
+        "FastAPI",
+        "Python 3.11",
+        "Redis",
+        "Supabase"
+      ],
+      "features": [
+        {
+          "id": "feat-008",
+          "name": "Rota POST de lote protegida",
+          "description": "Adicionar POST /api/on-call/assignments/bulk ao domínio de sobreaviso sem alterar o lançamento individual.",
+          "acceptance_criteria": [
+            "A rota exige sessão válida, CSRF/origem válidos e require_role(\"manager\").",
+            "Idempotency-Key é obrigatório, não vazio e possui no máximo 255 caracteres usando o alias HTTP Idempotency-Key.",
+            "O corpo é validado por OnCallAssignmentsBulkCreate e responde 200 com created_count em sucesso ou replay.",
+            "hospital_id, actor_id, specialty_id, horários derivados e campos extras enviados pelo cliente são rejeitados ou ignorados conforme o contrato estrito, sem influenciar a operação.",
+            "POST /api/on-call/assignments existente permanece com seu contrato e comportamento anteriores."
+          ]
+        },
+        {
+          "id": "feat-009",
+          "name": "Rate limit do gestor por hospital",
+          "description": "Configurar o limite dedicado de frequência para o endpoint de lote antes da reserva de idempotência.",
+          "acceptance_criteria": [
+            "A rota usa o mesmo callable de require_role(\"manager\") para current_user e para a dependência de rate limit.",
+            "O limite é de 10 requisições por 60 segundos, segmentado por gestor e hospital, com prefixo on_call_bulk_assignments.",
+            "Ao exceder o limite, a rota retorna 429 com Retry-After.",
+            "Uma resposta 429 ocorre antes da reserva de idempotência e não invalida, consome nem rotaciona a chave recebida."
+          ]
+        },
+        {
+          "id": "feat-010",
+          "name": "Testes de contrato HTTP e segurança",
+          "description": "Validar o endpoint completo, seus status de erro e a ordem das proteções.",
+          "acceptance_criteria": [
+            "Os testes cobrem 401, 403, header ausente, header acima de 255, 422, 200 e replay idempotente.",
+            "Os testes comprovam o escopo serializado por hospital e ator.",
+            "Os testes cobrem 409 com reserva preservada após falha ambígua de insert e após falha de armazenamento da resposta.",
+            "Os testes cobrem liberação da reserva após rejeição inequívoca do banco.",
+            "Os testes cobrem 429 com Retry-After antes da reserva de idempotência."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "backend/api/routes/on_call.py",
+          "backend/services/on_call_service.py",
+          "backend/services/idempotency_service.py",
+          "backend/utils/rate_limiter.py",
+          "backend/utils/csrf.py",
+          "backend/middleware/auth.py",
+          "backend/tests/test_on_call_routes.py"
+        ],
+        "key_interfaces": [
+          "create_assignments_bulk",
+          "OnCallAssignmentsBulkCreate",
+          "OnCallAssignmentsBulkResponse",
+          "require_role",
+          "rate_limit_by_user_and_hospital",
+          "get_db"
+        ],
+        "architecture_notes": "Depende das Sprints 001 e 002. A checagem de limite deve ocorrer antes da idempotência. Preservar o formato global de erros de middleware/error_handler.py, inclusive REQUEST_VALIDATION_ERROR e 409 para estado ambíguo. Nunca registrar telefone, CRM, payload integral ou Idempotency-Key bruta."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002"
+      ],
+      "complexity": "medium",
+      "estimated_rounds": 2
+    },
+    {
+      "id": "sprint-004",
+      "index": 3,
+      "name": "Camada de API frontend para turnos e lote",
+      "description": "Disponibilizar os tipos e chamadas autenticadas que a página do gestor usará para carregar turnos e enviar lançamentos em lote.",
+      "coder_agent_id": "nextjs-developer",
+      "stack": [
+        "Next.js 14",
+        "TypeScript",
+        "React 18"
+      ],
+      "features": [
+        {
+          "id": "feat-011",
+          "name": "Cliente de turnos normalizado",
+          "description": "Expor shiftsApi.listShifts para consumir os turnos do hospital autenticado e normalizar sua resposta para camelCase.",
+          "acceptance_criteria": [
+            "shiftsApi.listShifts chama GET /api/schedule/shifts pelo wrapper autenticado existente.",
+            "A função retorna HospitalShift com id, key, label, startTime, endTime, color, position e isActive.",
+            "A normalização converte somente o contrato de turnos entre snake_case e camelCase.",
+            "A função não possui lista local fixa de turnos nem aceita hospital_id."
+          ]
+        },
+        {
+          "id": "feat-012",
+          "name": "Cliente de lançamento por turno",
+          "description": "Adicionar o contrato TypeScript e a chamada explícita para POST /api/on-call/assignments/bulk.",
+          "acceptance_criteria": [
+            "OnCallAssignmentsBulkInput contém exclusivamente contact_id, dates e shift_ids.",
+            "OnCallAssignmentsBulkResponse contém created_count.",
+            "createAssignmentsBulk envia o corpo em snake_case e o header Idempotency-Key recebido explicitamente.",
+            "A função não aceita nem acrescenta hospital_id, specialty_id, starts_at, ends_at, start_time ou end_time.",
+            "createIdempotencyKey é exportada por frontend/lib/api/client.ts para uso controlado pela página."
+          ]
+        },
+        {
+          "id": "feat-013",
+          "name": "Testes unitários da API de lote",
+          "description": "Validar o transporte da nova API sem depender da página.",
+          "acceptance_criteria": [
+            "Os testes verificam URL, método POST, payload snake_case e header explícito Idempotency-Key.",
+            "Os testes verificam o retorno created_count e os tipos públicos da camada.",
+            "Os testes da camada de API executam sem falhas."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "frontend/lib/api/client.ts",
+          "frontend/lib/api/on_call.ts",
+          "frontend/lib/api/shifts.ts",
+          "frontend/types",
+          "frontend/__tests__/lib"
+        ],
+        "key_interfaces": [
+          "fetchApi",
+          "createIdempotencyKey",
+          "onCallApi",
+          "shiftsApi",
+          "HospitalShift"
+        ],
+        "architecture_notes": "Depende das Sprints 001, 002 e 003. O backend usa snake_case; HospitalShift é a exceção normalizada em camelCase no frontend. Reutilizar o wrapper autenticado e os mecanismos existentes de sessão, CSRF e tratamento de erro."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003"
+      ],
+      "complexity": "low",
+      "estimated_rounds": 1
+    },
+    {
+      "id": "sprint-005",
+      "index": 4,
+      "name": "Card de lançamento por turno do gestor",
+      "description": "Adicionar à página de gestão o fluxo completo de seleção, prévia, envio, recuperação de conflito e recarga de sobreavisos.",
+      "coder_agent_id": "nextjs-developer",
+      "stack": [
+        "Next.js 14",
+        "React 18",
+        "TypeScript",
+        "Tailwind CSS"
+      ],
+      "features": [
+        {
+          "id": "feat-014",
+          "name": "Seleção local de contato, dias e turnos",
+          "description": "Inserir o card Lançar por turno antes do card de período livre, preservando todos os fluxos existentes da página.",
+          "acceptance_criteria": [
+            "A página carrega turnos por shiftsApi.listShifts no fluxo load e exibe somente os ativos ordenados por position.",
+            "Cada turno ativo mostra label, startTime, endTime e (+1 dia) quando endTime é menor que startTime.",
+            "O gestor seleciona um contato existente, uma ou mais datas em chips removíveis e um ou mais turnos.",
+            "O intervalo de datas é inclusivo; data avulsa é adicionada uma única vez; chips duplicados não são criados.",
+            "Quando rangeEnd é anterior a rangeStart, nenhum chip é criado, os dois campos são preservados e a mensagem especificada é exibida."
+          ]
+        },
+        {
+          "id": "feat-015",
+          "name": "Prévia e bloqueios verificáveis",
+          "description": "Apresentar a quantidade local de atribuições e impedir submissões inválidas.",
+          "acceptance_criteria": [
+            "A prévia exibida é exatamente bulkDates.length × selectedShiftIds.length e mostra o máximo de 250.",
+            "Acima de 250, a quantidade e o motivo do bloqueio permanecem visíveis, sem truncamento.",
+            "A confirmação fica desabilitada sem contato, sem data, sem turno, acima de 250, durante submitting ou em estado de verificação de conflito.",
+            "Quando não há turnos ativos, a página informa que não há turnos configurados, não exibe opções de lote e mantém o card de período livre utilizável.",
+            "A interface não consulta schedule_slots, shift_swap, faturamento nem deriva timestamps no navegador."
+          ]
+        },
+        {
+          "id": "feat-016",
+          "name": "Envio idempotente e recuperação de erros",
+          "description": "Conectar o card à API de lote e preservar o estado correto em sucesso, falhas e conflito ambíguo.",
+          "acceptance_criteria": [
+            "O envio chama createAssignmentsBulk somente com contact_id, dates, shift_ids e uma Idempotency-Key da intenção atual.",
+            "A chave é criada pela página e é reutilizada em novo envio enquanto contato, chips e turnos não mudarem.",
+            "Alterar contato, datas ou turnos descarta a chave; sucesso também limpa contato, datas, turnos e chave.",
+            "Após sucesso, o alerta informa created_count e load() recarrega especialidades, contatos, turnos e janela de sobreaviso.",
+            "Em 422, 403, 404, 429 ou 500, seleções e a mesma chave são preservadas; em 429 a mensagem inclui Retry-After quando disponibilizado pelo cliente.",
+            "Em 409, contato, datas e turnos são preservados, a chave é descartada, o envio comum fica bloqueado e a interface exige a ação explícita Conferi, lançar novamente para gerar outra chave e reenviar a mesma seleção."
+          ]
+        },
+        {
+          "id": "feat-017",
+          "name": "Testes da página de gestão",
+          "description": "Cobrir a interação do novo card e preservar os contratos fora de escopo.",
+          "acceptance_criteria": [
+            "Os testes cobrem expansão inclusiva, data avulsa única, remoção, recálculo, intervalo invertido, prévia e bloqueio acima de 250.",
+            "Os testes cobrem a indicação de turno noturno e a mensagem de ausência de turnos ativos.",
+            "Os testes cobrem preservação após erro, criação, reuso, invalidação e descarte da Idempotency-Key.",
+            "Os testes cobrem sucesso com load() e o fluxo 409 que bloqueia retry comum e exige Conferi, lançar novamente com chave diferente.",
+            "frontend/app/on-call/page.tsx permanece inalterado."
+          ]
+        }
+      ],
+      "hints": {
+        "existing_files": [
+          "frontend/app/manager/on-call/page.tsx",
+          "frontend/lib/api/on_call.ts",
+          "frontend/lib/api/shifts.ts",
+          "frontend/lib/api/client.ts",
+          "frontend/__tests__/app/manager/on-call.test.tsx",
+          "frontend/app/on-call/page.tsx"
+        ],
+        "key_interfaces": [
+          "onCallApi.getContacts",
+          "onCallApi.getSpecialties",
+          "onCallApi.getRoster",
+          "onCallApi.createAssignment",
+          "onCallApi.createAssignmentsBulk",
+          "shiftsApi.listShifts",
+          "createIdempotencyKey",
+          "HospitalShift"
+        ],
+        "architecture_notes": "Depende das Sprints 001, 002, 003 e 004. A composição é local em frontend/app/manager/on-call/page.tsx: não criar página, store global, hook dedicado, tabs ou novo design system. Reutilizar cardClass, inputClass, labelClass, alertas e estilos existentes. O lançamento individual por período livre permanece funcional e visível. Não modificar a tela médica /on-call."
+      },
+      "dependencies": [
+        "sprint-001",
+        "sprint-002",
+        "sprint-003",
+        "sprint-004"
+      ],
+      "complexity": "high",
+      "estimated_rounds": 3
+    }
+  ],
+  "metadata": {
+    "version": 1,
+    "created_at": "2026-09-20T16:42:58.789Z",
+    "total_sprints": 5,
+    "total_features": 17
+  }
+}
