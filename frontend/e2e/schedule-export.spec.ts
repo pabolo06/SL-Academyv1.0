@@ -37,12 +37,12 @@ for (const viewport of [
       body: 'xlsx-content',
     }));
     await page.goto('/manager/schedule/export');
-    await expect(page.getByLabel('Mês')).toBeVisible();
-    await expect(page.getByLabel('Ano')).toBeVisible();
+    await expect(page.getByLabel('Mês', { exact: true })).toBeVisible();
+    await expect(page.getByLabel('Ano', { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Gerar arquivo XLSX' })).toBeDisabled();
 
-    await page.getByLabel('Mês').selectOption('2');
-    await page.getByLabel('Ano').selectOption(String(exportYear));
+    await page.getByLabel('Mês', { exact: true }).selectOption('2');
+    await page.getByLabel('Ano', { exact: true }).selectOption(String(exportYear));
     const download = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Gerar arquivo XLSX' }).click();
     await download;
@@ -55,8 +55,8 @@ test('não inicia download quando a competência não possui plantões publicado
   await prepareManagerSession(page);
   await page.route(`**/api/schedule/export/billing?year=${exportYear}&month=2`, (route) => route.fulfill({ status: 204 }));
   await page.goto('/manager/schedule/export');
-  await page.getByLabel('Mês').selectOption('2');
-  await page.getByLabel('Ano').selectOption(String(exportYear));
+  await page.getByLabel('Mês', { exact: true }).selectOption('2');
+  await page.getByLabel('Ano', { exact: true }).selectOption(String(exportYear));
   const noDownload = page.waitForEvent('download', { timeout: 1000 }).then(() => false).catch(() => true);
   await page.getByRole('button', { name: 'Gerar arquivo XLSX' }).click();
   await expect(page.getByRole('status')).toContainText('Não há plantões publicados para a competência selecionada.');

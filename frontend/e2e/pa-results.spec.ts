@@ -81,6 +81,8 @@ test.beforeEach(async ({ page }) => {
   });
   await page.context().addCookies([{ name: 'sl_session_presence', value: '1', domain: 'localhost', path: '/' }]);
   await page.route('**/api/auth/me', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ user: manager }) }));
+  // Mutations fetch a CSRF token first; without it they fail before reaching the mocked route.
+  await page.route('**/api/auth/csrf-token', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ csrf_token: 'e2e-csrf-token-0123456789' }) }));
   await page.route('**/api/manager/pa-results/campaigns**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items: [{ id: 'campaign-1', track_title: 'Trilha PA', status: 'active', is_active: true, has_history: false, has_t0: false }], next_cursor: null }) }));
   await page.route('**/api/manager/pa-results/sectors**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items: [{ id: 'sector-1', name: 'UTI', is_active: true, selection_sources: ['effective_scope'], has_history: false, has_t0: false }], next_cursor: null }) }));
   await page.route('**/api/manager/pa-results/insurance-plans**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items: [{ id: 'plan-1', display_name: 'SUS', is_active: true, created_at: '2026-01-01', updated_at: '2026-01-01' }] }) }));
