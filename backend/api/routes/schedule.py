@@ -1556,7 +1556,17 @@ async def get_month_schedule(
             detail="Failed to retrieve schedule",
         )
 
-    return _enrich_slots(db, response.data or [])
+    # Within a day the slots follow the hospital's configured shift order (the
+    # same position the manager sets in "Configurar turnos"), not insert order.
+    shift_order = ShiftService(db=db).get_shift_order(hospital_id=hospital_id)
+    return sorted(
+        _enrich_slots(db, response.data or []),
+        key=lambda slot: (
+            slot["slot_date"],
+            shift_order.get(slot.get("shift_type"), len(shift_order)),
+            str(slot.get("doctor_email") or "").lower(),
+        ),
+    )
 
 
 def _get_active_team_ids(db: Client, hospital_id: str, doctor_id: str) -> list[str]:

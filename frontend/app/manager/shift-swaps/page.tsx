@@ -23,6 +23,7 @@ import { ShiftSwapRequest } from '@/types';
 const SHIFT_LABELS: Record<string, string> = {
   morning: 'Manhã',
   afternoon: 'Tarde',
+  cinderela: 'Cinderela',
   night: 'Noite',
 };
 

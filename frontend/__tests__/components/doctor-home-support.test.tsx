@@ -125,6 +125,23 @@ describe('doctor home recoverable errors', () => {
     expect(screen.getByText(/exibindo os dados anteriores/i)).toBeInTheDocument();
   });
 
+  it('shows the Cinderela shift by its name, not the raw key', () => {
+    const data: NextShiftResponse = {
+      slot: {
+        id: 'slot-2',
+        slotDate: '2026-07-21',
+        shift: 'cinderela',
+        team: { id: 'team-1', name: 'Equipe Azul' },
+        sector: { id: 'sector-1', name: 'UTI' },
+      },
+    };
+
+    render(<NextShiftCard data={data} isLoading={false} error={null} retry={jest.fn()} />);
+
+    expect(screen.getByText('Cinderela')).toBeInTheDocument();
+    expect(screen.queryByText('cinderela')).not.toBeInTheDocument();
+  });
+
   it('keeps the loaded teams visible after a recoverable error', () => {
     render(
       <MyTeamsCard

@@ -917,6 +917,40 @@ def test_month_scope_team_is_limited_to_the_doctors_active_teams() -> None:
     assert ("schedule_slots", "eq", "doctor_id", DOCTOR["user_id"]) not in calls
 
 
+def test_month_team_lists_each_day_in_the_configured_shift_order() -> None:
+    """User feedback: the team schedule must read Manhã, Tarde, Cinderela, Noite."""
+    team_id = "10000000-0000-0000-0000-000000000001"
+    shifts = [
+        {"key": "morning", "position": 0},
+        {"key": "afternoon", "position": 1},
+        {"key": "cinderela", "position": 2},
+        {"key": "night", "position": 3},
+    ]
+    inserted_out_of_order = [
+        {**_AGENDA_SLOT, "id": f"50000000-0000-0000-0000-00000000000{i}", "shift": key}
+        for i, key in enumerate(["night", "cinderela", "morning", "afternoon"], start=1)
+    ]
+    db, _ = _recording_db(
+        {
+            "schedule_slots": inserted_out_of_order,
+            "doctor_team_assignments": [{"team_id": team_id}],
+            "hospital_shifts": shifts,
+        }
+    )
+    app.dependency_overrides[get_current_user] = lambda: DOCTOR
+    app.dependency_overrides[get_db] = lambda: db
+
+    response = _authenticated_get("/api/schedule/month?year=2026&month=10&scope=team", DOCTOR)
+
+    assert response.status_code == 200
+    assert [slot["shift_type"] for slot in response.json()] == [
+        "morning",
+        "afternoon",
+        "cinderela",
+        "night",
+    ]
+
+
 def test_month_scope_team_returns_empty_when_the_doctor_has_no_team() -> None:
     db, _ = _recording_db({"schedule_slots": [_AGENDA_SLOT], "doctor_team_assignments": []})
     app.dependency_overrides[get_current_user] = lambda: DOCTOR

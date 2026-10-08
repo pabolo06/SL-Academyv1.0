@@ -19,6 +19,7 @@ from models.teams import (
     HospitalTeamCreate,
     HospitalTeamUpdate,
 )
+from services.shift_service import ShiftService
 
 logger = logging.getLogger(__name__)
 
@@ -507,6 +508,9 @@ class TeamService:
             team_ids=team_ids,
             slot_date=today.isoformat(),
         )
+        # Configured shift position, not the English key: sorting by key put
+        # "afternoon" and "cinderela" ahead of "morning".
+        shift_order = ShiftService(db=self.db).get_shift_order(hospital_id=hospital_id)
         slot_doctor_ids_by_team = {
             team_id: {slot["doctor_id"] for slot in slots}
             for team_id, slots in today_slots.items()
@@ -581,7 +585,10 @@ class TeamService:
                     ),
                     "today_slots": sorted(
                         slots,
-                        key=lambda item: (item["shift"], item["doctor_name"].lower()),
+                        key=lambda item: (
+                            shift_order.get(item["shift"], len(shift_order)),
+                            item["doctor_name"].lower(),
+                        ),
                     ),
                 }
             )

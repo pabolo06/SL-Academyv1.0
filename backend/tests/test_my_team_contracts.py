@@ -183,6 +183,7 @@ def _make_fake_db(
     slots: list,
     sectors: list = None,
     hospital_timezone: list = None,
+    shifts: list = None,
 ) -> MagicMock:
     """
     Build a fake DB whose table() calls return data matching the sequence
@@ -227,6 +228,9 @@ def _make_fake_db(
 
         if name == "hospital_sectors":
             return _Chain(sectors)
+
+        if name == "hospital_shifts":
+            return _Chain(shifts or [])
 
         return _Chain([])
 
@@ -497,6 +501,56 @@ class TestMyTeamContracts:
         team = body["teams"][0]
         assert len(team["members"]) == 1
         assert team["members"][0]["today_status"] == "on_shift"
+
+    def test_today_slots_follow_the_configured_shift_order(self) -> None:
+        """User feedback: Manhã, Tarde, Cinderela, Noite — not the English key order."""
+        _set_user(MOCK_DOCTOR)
+        shifts = [
+            {"hospital_id": HOSP_ID, "key": "morning", "position": 0},
+            {"hospital_id": HOSP_ID, "key": "afternoon", "position": 1},
+            {"hospital_id": HOSP_ID, "key": "cinderela", "position": 2},
+            {"hospital_id": HOSP_ID, "key": "night", "position": 3},
+        ]
+        slots = [
+            {
+                "id": f"{SLOT_ID[:-1]}{i}",
+                "doctor_id": DOC_ID,
+                "team_id": TEAM_A_ID,
+                "slot_date": TODAY_ISO,
+                "shift": key,
+                "schedules": {"hospital_id": HOSP_ID, "status": "published"},
+            }
+            for i, key in enumerate(["night", "afternoon", "cinderela", "morning"])
+        ]
+        fake_db = _make_fake_db(
+            my_assignments=[_assignment_row(TEAM_A_ID, is_primary=True)],
+            teams=[_team_row(TEAM_A_ID, "Emergência")],
+            all_assignments=[_assignment_row(TEAM_A_ID)],
+            doctors=[
+                {
+                    "id": DOC_ID,
+                    "full_name": "Dr. Fulano",
+                    "name": None,
+                    "role": "doctor",
+                }
+            ],
+            slots=slots,
+            shifts=shifts,
+        )
+
+        patches = _auth_patches(MOCK_DOCTOR)
+        with patches[0], patches[1]:
+            with patch("services.team_service.get_admin_db", return_value=fake_db):
+                resp = client.get("/api/teams/my-team")
+
+        assert resp.status_code == 200
+        today = resp.json()["teams"][0]["today_slots"]
+        assert [slot["shift"] for slot in today] == [
+            "morning",
+            "afternoon",
+            "cinderela",
+            "night",
+        ]
 
     # ── off_shift when no slot ────────────────────────────────────────────────
 
