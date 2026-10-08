@@ -1,7 +1,7 @@
 # SPEC_PROGRESS - Oslo - IA Gestor e Limpeza de Fluxos Ativos
 
-## Status: TODAS AS SPRINTS CONCLUIDAS (incluindo Sprint Cobertura, Segurança e Hardening Final)
-Ultima atualizacao: 2026-08-10T20:28:39.887Z
+## Status: SPRINT 005 CONCLUÍDA localmente — importação de sobreaviso por planilha validada com RLS e 5.000 linhas em 2026-10-07. Migration e ambientes configurados em 2026-10-08; código ainda não publicado.
+Ultima atualizacao: 2026-10-08
 
 ---
 
@@ -907,3 +907,107 @@ Adicionado a `TestManagerAIAsyncContract`:
 ## Sprint 007 - Testes de integracao e endurecimento final [CONCLUIDA]
 - Testes backend de contrato e concorrencia: Criar e executar a cobertura unitária, de contrato e concorrencia da feature.
 - Teste real de substituicao do convite: Adicionar teste de integracao contra um projeto Supabase controlado para confirmar a semantica recovery.
+
+## Sprint 001 - Contratos de turnos e lote de sobreaviso [CONCLUIDA]
+- Contrato de leitura de turnos hospitalares: Garantir que GET /api/schedule/shifts exponha os turnos não removidos pertencentes exclusivamente ao hospital da sessão.
+- Modelos Pydantic do lançamento em lote: Declarar os contratos de entrada e saída exclusivos do endpoint de lote de sobreaviso.
+- Cobertura dos contratos de fundação: Adicionar testes automatizados para a leitura isolada de turnos e para as regras de validação dos modelos de lote.
+
+## Sprint 002 - Serviço, persistência e rota com chave obrigatória [CONCLUIDA]
+- Validação e derivação dos períodos de turno: Criar o serviço de lote que valida contato e turnos do tenant e materializa as atribuições antes de iniciar qualquer escrita.
+- Inserção única e isolada das atribuições: Persistir todas as combinações válidas como uma única operação de escrita pelo cliente RLS da sessão.
+- Rota inicial protegida com Idempotency-Key obrigatória: Expor POST /api/on-call/assignments/bulk nesta primeira metade, ligado ao serviço atômico e sem jamais aceitar lote sem chave de idempotência.
+- Testes de serviço, persistência e contrato inicial da rota: Cobrir a operação de domínio, atomicidade, isolamento e a obrigatoriedade da chave antes de introduzir a semântica refinada de idempotência.
+
+## Sprint - Idempotência, limite e observabilidade do lote [CONCLUÍDA]
+- Idempotência durável e isolada: adicionada a migration `069_on_call_bulk_idempotency.sql` e o `OnCallBulkIdempotencyService`, com escopo exato `on_call.assignments.bulk:{hospital_id}:{actor_id}`, reserva atômica, replay da resposta persistida e sem persistir a chave bruta.
+- Recuperação segura: rejeições inequívocas antes do insert liberam a reserva; timeout/falha de transporte no insert, resultado incompleto ou falha ao registrar a resposta preservam a reserva e retornam `409 IDEMPOTENCY_OPERATION_UNRESOLVED`.
+- Correlação segura: a chave é representada apenas por HMAC SHA-256 com segredo server-side; logs usam correlação determinística curta, sem chave bruta, telefone, CRM, sessão ou payload integral.
+- Rate limit antes da reserva: `POST /api/on-call/assignments/bulk` usa o mesmo callable `require_role("manager")` na rota e no limitador, com 10 requisições por 60 segundos por gestor e hospital, prefixo `on_call_bulk_assignments` e `Retry-After` em `429`.
+- Validações concluídas: `pytest` dos contratos de lote passou com 71 testes; `flake8` e `py_compile` dos arquivos backend alterados passaram; `npx tsc --noEmit` e `NODE_ENV=production npm run build` passaram.
+
+## Sprint 003 - Idempotência, limite e observabilidade do lote [CONCLUIDA]
+- Idempotência e correlação segura do lote: Adicionar o caminho exclusivo de idempotência e a correlação operacional HMAC, sem alterar o comportamento dos chamadores existentes nem registrar a chave bruta.
+- Rate limit do gestor por hospital: Configurar o limite dedicado de frequência para o endpoint de lote antes da reserva de idempotência.
+- Testes de contrato HTTP e segurança: Validar o endpoint completo, seus status de erro e a ordem das proteções.
+
+## Sprint 004 - Camada de API frontend para turnos e lote [CONCLUIDA]
+- Cliente de turnos normalizado: Expor shiftsApi.listShifts para consumir os turnos do hospital autenticado e normalizar sua resposta para camelCase.
+- Cliente de lançamento por turno: Adicionar o contrato TypeScript e a chamada explícita para POST /api/on-call/assignments/bulk.
+- Testes unitários da API de lote: Validar o transporte da nova API sem depender da página.
+
+## Sprint 005 - Card de lançamento por turno do gestor [CONCLUIDA]
+- Seleção local de contato, dias e turnos: Inserir o card Lançar por turno antes do card de período livre, preservando todos os fluxos existentes da página.
+- Prévia e bloqueios verificáveis: Apresentar a quantidade local de atribuições e impedir submissões inválidas.
+- Envio idempotente e recuperação de erros: Conectar o card à API de lote e preservar o estado correto em sucesso, falhas e conflito ambíguo.
+- Testes da página de gestão: Cobrir a interação do novo card e preservar os contratos fora de escopo.
+
+## Sprint 001 - Fundação persistente e contratos da importação [CONCLUIDA]
+- Configurações versionadas da importação: Declarar todas as configurações de segurança, tamanho, capacidade, TTL e rate limit exigidas pela importação no backend e no ambiente de exemplo.
+- Contratos Pydantic da importação: Adicionar os modelos Pydantic v2 necessários para seleção de aba, interpretação, linhas válidas, erros por linha, grupos de erro, prévia, confirmação e estados de recuperação.
+- Escopo de idempotência da importação: Criar a migration aditiva prevista e ampliar o serviço de idempotência para o namespace de importação, sem modificar o contrato nem o comportamento do lote manual.
+
+## Sprint 003 - Prévia validada e resolução de domínio [CONCLUIDA]
+- Serviço de prévia de importação: Criar `OnCallImportService` para compor parsing, resolução de domínio, materialização e resultado de prévia completo.
+- Resolução segura de especialidade e contato: Resolver especialidades, contatos e telefones apenas entre registros ativos e não removidos do hospital autenticado.
+- Validação e materialização de período: Validar datas, horários e turnos e materializar o intervalo no fuso configurado do hospital.
+- Endpoint de preview protegido: Expor `POST /api/on-call/import/preview` com autenticação, rate limit e contratos estáveis.
+
+## Sprint 002 - Ingestão segura de arquivos e modelo XLSX [CONCLUIDA]
+- Validação de upload e inspeção segura de XLSX: Validar arquivos CSV/XLSX, tamanho, extensão, estrutura e capacidade de leitura antes de qualquer processamento de domínio.
+- Parser CSV e XLSX estruturado: Interpretar planilhas com cabeçalhos normalizados, linhas físicas rastreáveis e regras de formato previstas na especificação.
+- Modelo XLSX para download: Gerar o arquivo modelo para gestores preencherem a importação.
+
+## Sprint 003 - Prévia validada e resolução de domínio [CONCLUIDA]
+- Serviço de prévia de importação: Criar `OnCallImportService` para compor parsing, resolução de domínio, materialização e resultado de prévia completo.
+- Resolução segura de especialidade e contato: Resolver especialidades, contatos e telefones apenas entre registros ativos e não removidos do hospital autenticado.
+- Validação e materialização de período: Validar datas, horários e turnos e materializar o intervalo no fuso configurado do hospital.
+- Endpoint de preview protegido: Expor `POST /api/on-call/import/preview` com autenticação, rate limit e contratos estáveis.
+
+## Sprint 004 - Confirmação atômica, comprovante e recuperação [CONCLUIDA]
+- Comprovante assinado de prévia: Emitir e validar comprovantes HMAC não reversíveis que vinculam bytes, interpretação, resultado, identidade, nonce e expiração.
+- Confirmação de importação idempotente: Expor `POST /api/on-call/import/confirm` e realizar a operação completa apenas quando todas as linhas continuarem válidas.
+- Recuperação de reserva ambígua: Expor `POST /api/on-call/import/retry-preview` como única ação capaz de tratar reserva pendente após decisão explícita do gestor.
+- Proteções operacionais dos endpoints mutáveis: Aplicar proteção de origem, CSRF, limites próprios e envelopes de erro estáveis nas operações que podem produzir ambiguidade.
+
+## Sprint 005 - Validação de backend e capacidade operacional [CONCLUÍDA localmente]
+- Cobertura de ingestão e prévia: os 5 testes de aceite que falhavam foram corrigidos em 2026-09-28 (1 bug real: CSV UTF-8 com BOM exportado pelo Excel era recusado; 4 testes desalinhados com a SPEC).
+- Cobertura de confirmação, atomicidade e isolamento: teste real em Supabase local com RLS e `validate_on_call_assignment_tenant` ativos em `backend/tests/test_on_call_import_rls_integration.py` passou, inclusive lote misto revertido integralmente e escopo de idempotência entre hospitais negado.
+- Medição e documentação de capacidade: `docs/Docs20260922_103002/on-call-import-capacity-sprint-005.md`; 5.000 linhas CSV/XLSX confirmadas sob RLS, pior `t_insert` 0,716 s e pior `t_confirm` 1,341 s. O teto de 5.000 e timeout do cliente de 60 s cumprem a regra da SPEC no ambiente medido. Banco local e produção têm `statement_timeout=8s` para `authenticated`.
+- Privilégios reproduzíveis: a migration 071 de grants já existia no volume local, mas faltava no repositório; foi versionada em `supabase/migrations/071_on_call_authenticated_table_privileges.sql` e aplicada em produção via Supabase CLI em 2026-10-08. Histórico e privilégios reais conferidos.
+- Configuração de produção em 2026-10-08: onze variáveis da importação definidas no Railway `web` sem disparar deploy; timeout público de 60 s definido na Vercel. `web` e `worker` ainda rodam `20e6f2d` até os pushes pela interface.
+
+## Sprint 006 - Camada de API frontend para importação [CONCLUIDA]
+- Tipos TypeScript de importação: `frontend/types/on_call.ts`, payload HTTP em snake_case e domínio em camelCase.
+- Métodos onCallApi de importação: baixar modelo, conferir, confirmar e recuperar; sem chave de idempotência do cliente.
+- Timeout e download autenticado específicos: só as chamadas de importação usam `NEXT_PUBLIC_ON_CALL_IMPORT_CLIENT_TIMEOUT_MS` (padrão 60 s).
+
+## Sprint 007 - Painel de importação na tela do gestor [CONCLUIDA]
+- Painel e seleção de arquivo: `OnCallImportPanel` entre "Lançar por turno" e "Lançar sobreaviso", sem aba pré-selecionada.
+- Exibição de prévia validada: totalizações, erros por linha, cadastros não encontrados e paginação de 50 linhas.
+- Confirmação, expiração e ambiguidade: comprovante expirado, arquivo alterado, importação pendente e timeout; a recuperação após 409 nunca confirma sozinha.
+- Acessibilidade e responsividade do painel: tabelas com rolagem abaixo de 640 px.
+
+## Sprint 008 - Testes frontend e regressão dos fluxos existentes [CONCLUIDA]
+- Testes de API frontend: 10/10.
+- Testes do fluxo do painel: 13/13.
+- Regressão dos lançamentos existentes: 11/11 na página do gestor.
+- Testes E2E controlados da importação: 6/6 (`e2e/on-call-import.spec.ts`, com `--workers=1` e API simulada).
+
+## Defeito - Recuperação de importação ambígua devolve 409 para sempre [CONCLUIDA, sem commit — opção A com conferência no banco]
+- Causa: `OnCallImportService._operation_key` não inclui o nonce do comprovante, então o comprovante reemitido pelo `retry-preview` gera a mesma chave da reserva ambígua e toda nova tentativa volta 409.
+- Opção A (recomendada): só o comprovante emitido na recuperação entra com nonce novo na chave; conferir o mesmo arquivo de novo continua sem duplicar.
+- Opção B: todo comprovante entra com nonce na chave; mais simples, mas conferir e confirmar o mesmo arquivo duas vezes duplica a escala.
+- Implementado em 2026-10-07 (opção A + conferência): o comprovante emitido pelo `retry-preview` leva a marca `recovery` e só ele inclui o nonce na chave. Antes de liberar, a rota confere no banco as linhas do mesmo gestor: todas gravadas = conclui a reserva sem regravar; nenhuma = entrega o comprovante de recuperação; parte = mantém 409. Sem migration e sem mudança no front. 8 testes em `backend/tests/test_on_call_import_recovery.py`; backend 1076/1076.
+- Premissa de segurança validada na sprint 005: `authenticated` tem `statement_timeout=8s` nos bancos local e de produção; o cliente usa 60 s. A medição local registrou pior insert de 0,716 s. Detalhes e limites da evidência no relatório de capacidade.
+
+## Entregas avulsas - 2026-10-04 e 2026-10-05
+- Adaptação mobile do sistema inteiro [CONCLUIDA, em produção]: menu do celular com a mesma lista da Sidebar (faltava Sobreaviso), cabeçalho sem estouro, agenda em lista no /shifts, modais roláveis, nome editável pelo menu. Commit e781632.
+- Deploy da Vercel com Node 24 [CONCLUIDA, em produção]: `engines.node` estava fixado em 20.x, versão descontinuada pela Vercel. Commit 20e6f2d.
+- Bug do build de produção (useContext null no prerender) [CONCLUIDA, sem commit]: guarda `prebuild` em `frontend/scripts/check-build-env.mjs`, `NODE_ENV` removido do `.env.example` e 9 testes novos.
+- Retirada de saúde ocupacional e burnout [CONCLUIDA, sem commit]: analisador, script do cron, rotas de alerta/scan e página removidos; micro-learning e tabelas mantidos; serviço Railway `cron-occupational` apagado.
+
+## Feedback de usuários - 2026-10-07
+- Escala da equipe sempre em ordem Manhã, Tarde, Cinderela, Noite [CONCLUIDA no código, sem commit; dado já em produção]: `/api/schedule/month` ordenava só por data (ordem do dia aleatória) e "Minha equipe" ordenava pela chave em inglês (afternoon, cinderela, morning, night). Os dois passam a seguir a posição configurada do turno (`hospital_shifts.position`). No Hospital Santa Lucia, Cinderela (3→2) e Noite (2→3) foram reordenadas em produção. 2 testes de regressão; backend 1078/1078.
+- Busca do colega por nome na troca de plantão [CONCLUIDA, sem commit]: campo "Buscar colega pelo nome" acima dos substitutos em `/shifts/swap`, filtrando sem diferenciar maiúsculas nem acentos ("joao" acha "João") e por qualquer parte do nome; aviso quando nada corresponde; busca limpa ao trocar de plantão. Filtro local, sem chamada nova ao backend. 3 testes em `frontend/__tests__/app/shifts-swap-search.test.tsx`.
+- Nome Cinderela [CONCLUÍDO no código, sem commit]: "Minha equipe" e as telas de troca de plantão do médico e do gestor exibem "Cinderela" na lista de rótulos de turnos.
