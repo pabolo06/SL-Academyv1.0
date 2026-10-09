@@ -1,7 +1,7 @@
 # SPEC_PROGRESS - Oslo - IA Gestor e Limpeza de Fluxos Ativos
 
-## Status: SPRINT 005 CONCLUÍDA localmente — importação de sobreaviso por planilha validada com RLS e 5.000 linhas em 2026-10-07. Migration e ambientes configurados em 2026-10-08; código ainda não publicado.
-Ultima atualizacao: 2026-10-08
+## Status: TODAS AS SPRINTS CONCLUÍDAS E EM PRODUÇÃO (commit 249e264, Railway e Vercel). Pendências abertas no fim do arquivo, em "Pendências".
+Ultima atualizacao: 2026-10-09
 
 ---
 
@@ -970,12 +970,12 @@ Adicionado a `TestManagerAIAsyncContract`:
 - Recuperação de reserva ambígua: Expor `POST /api/on-call/import/retry-preview` como única ação capaz de tratar reserva pendente após decisão explícita do gestor.
 - Proteções operacionais dos endpoints mutáveis: Aplicar proteção de origem, CSRF, limites próprios e envelopes de erro estáveis nas operações que podem produzir ambiguidade.
 
-## Sprint 005 - Validação de backend e capacidade operacional [CONCLUÍDA localmente]
+## Sprint 005 - Validação de backend e capacidade operacional [CONCLUIDA, em produção — b451ca0]
 - Cobertura de ingestão e prévia: os 5 testes de aceite que falhavam foram corrigidos em 2026-09-28 (1 bug real: CSV UTF-8 com BOM exportado pelo Excel era recusado; 4 testes desalinhados com a SPEC).
 - Cobertura de confirmação, atomicidade e isolamento: teste real em Supabase local com RLS e `validate_on_call_assignment_tenant` ativos em `backend/tests/test_on_call_import_rls_integration.py` passou, inclusive lote misto revertido integralmente e escopo de idempotência entre hospitais negado.
 - Medição e documentação de capacidade: `docs/Docs20260922_103002/on-call-import-capacity-sprint-005.md`; 5.000 linhas CSV/XLSX confirmadas sob RLS, pior `t_insert` 0,716 s e pior `t_confirm` 1,341 s. O teto de 5.000 e timeout do cliente de 60 s cumprem a regra da SPEC no ambiente medido. Banco local e produção têm `statement_timeout=8s` para `authenticated`.
 - Privilégios reproduzíveis: a migration 071 de grants já existia no volume local, mas faltava no repositório; foi versionada em `supabase/migrations/071_on_call_authenticated_table_privileges.sql` e aplicada em produção via Supabase CLI em 2026-10-08. Histórico e privilégios reais conferidos.
-- Configuração de produção em 2026-10-08: onze variáveis da importação definidas no Railway `web` sem disparar deploy; timeout público de 60 s definido na Vercel. `web` e `worker` ainda rodam `20e6f2d` até os pushes pela interface.
+- Configuração de produção em 2026-10-08: onze variáveis da importação definidas no Railway `web` sem disparar deploy; timeout público de 60 s definido na Vercel. Variáveis duplicadas por engano no projeto Vercel do frontend (22 entradas, incluindo o segredo HMAC) foram removidas em 2026-10-08; lá fica só o timeout público.
 
 ## Sprint 006 - Camada de API frontend para importação [CONCLUIDA]
 - Tipos TypeScript de importação: `frontend/types/on_call.ts`, payload HTTP em snake_case e domínio em camelCase.
@@ -994,7 +994,7 @@ Adicionado a `TestManagerAIAsyncContract`:
 - Regressão dos lançamentos existentes: 11/11 na página do gestor.
 - Testes E2E controlados da importação: 6/6 (`e2e/on-call-import.spec.ts`, com `--workers=1` e API simulada).
 
-## Defeito - Recuperação de importação ambígua devolve 409 para sempre [CONCLUIDA, sem commit — opção A com conferência no banco]
+## Defeito - Recuperação de importação ambígua devolve 409 para sempre [CONCLUIDA, em produção — b451ca0; opção A com conferência no banco]
 - Causa: `OnCallImportService._operation_key` não inclui o nonce do comprovante, então o comprovante reemitido pelo `retry-preview` gera a mesma chave da reserva ambígua e toda nova tentativa volta 409.
 - Opção A (recomendada): só o comprovante emitido na recuperação entra com nonce novo na chave; conferir o mesmo arquivo de novo continua sem duplicar.
 - Opção B: todo comprovante entra com nonce na chave; mais simples, mas conferir e confirmar o mesmo arquivo duas vezes duplica a escala.
@@ -1004,14 +1004,22 @@ Adicionado a `TestManagerAIAsyncContract`:
 ## Entregas avulsas - 2026-10-04 e 2026-10-05
 - Adaptação mobile do sistema inteiro [CONCLUIDA, em produção]: menu do celular com a mesma lista da Sidebar (faltava Sobreaviso), cabeçalho sem estouro, agenda em lista no /shifts, modais roláveis, nome editável pelo menu. Commit e781632.
 - Deploy da Vercel com Node 24 [CONCLUIDA, em produção]: `engines.node` estava fixado em 20.x, versão descontinuada pela Vercel. Commit 20e6f2d.
-- Bug do build de produção (useContext null no prerender) [CONCLUIDA, sem commit]: guarda `prebuild` em `frontend/scripts/check-build-env.mjs`, `NODE_ENV` removido do `.env.example` e 9 testes novos.
-- Retirada de saúde ocupacional e burnout [CONCLUIDA, sem commit]: analisador, script do cron, rotas de alerta/scan e página removidos; micro-learning e tabelas mantidos; serviço Railway `cron-occupational` apagado.
+- Bug do build de produção (useContext null no prerender) [CONCLUIDA, em produção — 2d7fbe1]: guarda `prebuild` em `frontend/scripts/check-build-env.mjs`, `NODE_ENV` removido do `.env.example` e 9 testes novos.
+- Retirada de saúde ocupacional e burnout [CONCLUIDA, em produção — 397887e]: analisador, script do cron, rotas de alerta/scan e página removidos; micro-learning e tabelas mantidos; serviço Railway `cron-occupational` apagado.
 
 ## Feedback de usuários - 2026-10-07
-- Escala da equipe sempre em ordem Manhã, Tarde, Cinderela, Noite [CONCLUIDA no código, sem commit; dado já em produção]: `/api/schedule/month` ordenava só por data (ordem do dia aleatória) e "Minha equipe" ordenava pela chave em inglês (afternoon, cinderela, morning, night). Os dois passam a seguir a posição configurada do turno (`hospital_shifts.position`). No Hospital Santa Lucia, Cinderela (3→2) e Noite (2→3) foram reordenadas em produção. 2 testes de regressão; backend 1078/1078.
-- Busca do colega por nome na troca de plantão [CONCLUIDA, sem commit]: campo "Buscar colega pelo nome" acima dos substitutos em `/shifts/swap`, filtrando sem diferenciar maiúsculas nem acentos ("joao" acha "João") e por qualquer parte do nome; aviso quando nada corresponde; busca limpa ao trocar de plantão. Filtro local, sem chamada nova ao backend. 3 testes em `frontend/__tests__/app/shifts-swap-search.test.tsx`.
-- Nome Cinderela [CONCLUÍDO no código, sem commit]: "Minha equipe" e as telas de troca de plantão do médico e do gestor exibem "Cinderela" na lista de rótulos de turnos.
+- Escala da equipe sempre em ordem Manhã, Tarde, Cinderela, Noite [CONCLUIDA, em produção — 7b4bf1e]: `/api/schedule/month` ordenava só por data (ordem do dia aleatória) e "Minha equipe" ordenava pela chave em inglês (afternoon, cinderela, morning, night). Os dois passam a seguir a posição configurada do turno (`hospital_shifts.position`). No Hospital Santa Lucia, Cinderela (3→2) e Noite (2→3) foram reordenadas em produção. 2 testes de regressão; backend 1078/1078.
+- Busca do colega por nome na troca de plantão [CONCLUIDA, em produção — af3b0e5]: campo "Buscar colega pelo nome" acima dos substitutos em `/shifts/swap`, filtrando sem diferenciar maiúsculas nem acentos ("joao" acha "João") e por qualquer parte do nome; aviso quando nada corresponde; busca limpa ao trocar de plantão. Filtro local, sem chamada nova ao backend. 3 testes em `frontend/__tests__/app/shifts-swap-search.test.tsx`.
+- Nome Cinderela [CONCLUIDO, em produção — 7b4bf1e e af3b0e5]: "Minha equipe", o card "Próximo plantão" e as telas de troca do médico e do gestor exibem "Cinderela" em vez da chave crua.
 
 ## Manutenção - 2026-10-08
-- Suíte E2E verde [CONCLUIDA, sem commit]: 45/45 com `--workers=1` (antes 20/43). As 23 falhas eram anteriores às mudanças (confirmado rodando o commit publicado 20e6f2d): testes do Painel de Escala IA escritos para uma tela que não existe mais (reescritos), seletores ambíguos no export de faturamento, mock de CSRF ausente em Resultados do PA e na troca de plantão, janela de novidades bloqueando cliques e contrato antigo de cancelamento (DELETE /request → POST /cancel).
-- Botões Remover e Limpar do histórico de trocas do médico [CONCLUIDA, sem commit]: haviam sumido da tela na refatoração 2f8c74d (2026-07-21); o backend (DELETE /api/shift-swap/history/{id}) nunca saiu. Restaurados em `/shifts/swap`. O Limpar agora só tira da tela o que foi de fato apagado (antes, falhas parciais sumiam e voltavam ao recarregar).
+- Suíte E2E verde [CONCLUIDA — 1baf673]: 45/45 com `--workers=1` (antes 20/43). As 23 falhas eram anteriores às mudanças (confirmado rodando o commit publicado 20e6f2d): testes do Painel de Escala IA escritos para uma tela que não existe mais (reescritos), seletores ambíguos no export de faturamento, mock de CSRF ausente em Resultados do PA e na troca de plantão, janela de novidades bloqueando cliques e contrato antigo de cancelamento (DELETE /request → POST /cancel).
+- Botões Remover e Limpar do histórico de trocas do médico [CONCLUIDA, em produção — 499dfb7]: haviam sumido da tela na refatoração 2f8c74d (2026-07-21); o backend (DELETE /api/shift-swap/history/{id}) nunca saiu. Restaurados em `/shifts/swap`. O Limpar agora só tira da tela o que foi de fato apagado (antes, falhas parciais sumiam e voltavam ao recarregar).
+
+## Pendências - atualizado em 2026-10-09
+- Painel de Escala IA ignora turnos configurados pelo hospital [CONCLUIDA, sem commit — 2026-10-09]: a grade, o alerta de turnos sem cobertura, as métricas e o contexto enviado à IA passam a usar os turnos ativos do hospital (`shiftsApi.listShifts`), na ordem configurada e com o nome cadastrado. Se a lista não carregar, volta aos três turnos padrão. 2 testes novos; Jest 457/457 e E2E 45/45.
+- Gatilho automático do micro-learning [CONCLUIDA, sem commit — 2026-10-09; decisão do dono]: tarefa Celery `tasks.micro_learning_tasks.scan_all_hospitals` agendada para sexta 23h (sábado 02:00 UTC), com o agendador (`-B`) embutido no serviço `worker`. Isso também liga a limpeza de reenvio de convite (a cada 15 min), que nunca tinha rodado em produção por falta de agendador. Critério corrigido: a reciclagem é por trilha (antes, um pós-teste antigo em qualquer trilha gerava tarefa em todas). Tarefas pendentes passam a "passed" quando o médico refaz o pós-teste. O médico vê um card "Reciclagem pendente" na tela inicial (`GET /api/occupational/micro-learning/mine`).
+- Regra do médico Elite com turno dobrado [CONCLUIDA, sem commit — 2026-10-09; decisão do dono]: troca com aviso de turno no mesmo dia (TARGET_CONFLICT) ou descanso < 11h (REST_VIOLATION) não é mais aprovada sozinha, mesmo para Elite; vai para a fila do gestor (PENDING_MANAGER).
+- Teste em celular físico com conta real [AGUARDANDO DONO].
+- Arrumação [AGUARDANDO DECISÃO]: `discovery-notes.md` fora do git; branches `fix/vercel-node24` e `test/node24-engines` sem uso.
+- Memória do projeto no LionCode cheia [AGUARDANDO DONO]: registros desta fase foram recusados; decisões estão neste arquivo.
