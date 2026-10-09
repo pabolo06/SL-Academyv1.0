@@ -65,6 +65,8 @@ from datetime import date, datetime, timedelta  # noqa: E402
 from unittest.mock import MagicMock, patch  # noqa: E402
 from uuid import uuid4  # noqa: E402
 
+import pytest  # noqa: E402
+
 _RECENT = datetime.utcnow().replace(microsecond=0).isoformat()
 
 # ── Patch DB before the app (and all its transitive imports) loads ─────────────
@@ -400,6 +402,49 @@ class TestCreateSwapRequest:
         assert resp.status_code == 201
         data = resp.json()
         assert data["status"] == "approved"
+
+    # ── Elite + fatigue warning → manager review, never auto-approval ─────────
+
+    @pytest.mark.parametrize("code", ["TARGET_CONFLICT", "REST_VIOLATION"])
+    def test_elite_with_fatigue_warning_goes_to_manager(self, code):
+        """Owner decision: a double shift or short rest must reach the manager."""
+        from models.shift_swap import SwapConstraintWarning, SwapValidationResult
+
+        _override_user(MOCK_DOCTOR)
+        _override_db(_db_for_create_request())
+        validation = SwapValidationResult(
+            is_valid=True,
+            warnings=[
+                SwapConstraintWarning(code=code, message="fadiga", severity="warning")
+            ],
+        )
+        mock_svc_client = MagicMock()
+
+        patches = _auth_patches(MOCK_DOCTOR)
+        with patches[0], patches[1]:
+            with patch(
+                "api.routes.shift_swap.check_elite_status",
+                return_value=(True, 95.0, 100.0),
+            ):
+                with patch(
+                    "api.routes.shift_swap.validate_swap_constraints",
+                    return_value=validation,
+                ):
+                    with patch("core.database.Database") as mD:
+                        mD.get_client.return_value = mock_svc_client
+                        with patch("services.audit_logger.audit_logger.log"):
+                            resp = client.post(
+                                "/api/shift-swap/request",
+                                json={
+                                    "slot_id": SLOT_ID,
+                                    "target_id": DOC2_ID,
+                                    "reason": "x",
+                                },
+                            )
+
+        assert resp.status_code == 201
+        assert resp.json()["status"] == "pending"
+        mock_svc_client.rpc.assert_not_called()
 
     # ── Elite path: RPC raises slot_already_reassigned → 409 ──────────────────
 

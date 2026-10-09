@@ -37,6 +37,11 @@ from utils.rate_limiter import (
 from utils.session import get_current_user
 from utils.csrf import validate_mutation_source as _validate_shared_mutation_source
 
+# Fatigue signals (same-day double shift, rest under 11h) no longer block a
+# swap, but they must reach a manager: they keep even an Elite doctor's request
+# out of auto-approval so the manager decides with the warning in front of them.
+FATIGUE_WARNING_CODES = {"TARGET_CONFLICT", "REST_VIOLATION"}
+
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/shift-swap", tags=["shift-swap"])
 
@@ -280,7 +285,16 @@ async def create_swap_request(
             hospital_id=hospital_id,
         )
 
-        if is_elite and validation.is_valid:
+        fatigue_warnings = [
+            w.code for w in validation.warnings if w.code in FATIGUE_WARNING_CODES
+        ]
+        if is_elite and fatigue_warnings:
+            logger.info(
+                "Elite swap routed to manager review because of fatigue warnings",
+                extra={"slot_id": str(body.slot_id), "warning_codes": fatigue_warnings},
+            )
+
+        if is_elite and validation.is_valid and not fatigue_warnings:
             # ── H-03: Atomic Elite auto-approval via RPC (SELECT FOR UPDATE) ──
             # Prevents two Elite doctors from grabbing the same slot simultaneously.
             from core.database import Database
