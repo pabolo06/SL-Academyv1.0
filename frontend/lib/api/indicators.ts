@@ -1,4 +1,4 @@
-import { Indicator, MicroLearningTask, WatcherAlert } from '@/types';
+import { Indicator, MicroLearningTask, MyRecertificationTask, WatcherAlert } from '@/types';
 import { fetchApi } from './client';
 
 export const indicatorApi = {
@@ -20,6 +20,10 @@ export const indicatorApi = {
 };
 
 export const occupationalApi = {
+  getMyRecertifications: () =>
+    fetchApi<{ tasks: MyRecertificationTask[]; count: number }>(
+      '/api/occupational/micro-learning/mine'
+    ),
   getMicroLearning: (taskStatus = 'pending') =>
     fetchApi<{ tasks: MicroLearningTask[]; count: number }>(
       `/api/occupational/micro-learning?task_status=${taskStatus}`

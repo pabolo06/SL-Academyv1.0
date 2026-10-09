@@ -4,10 +4,11 @@ import useSWR from 'swr';
 import type {
   Doubt,
   MandatoryNextLessonResponse,
+  MyRecertificationTask,
   MyTeamSummary,
   NextShiftResponse,
 } from '@/types';
-import { doubtApi, mandatoryCampaignsApi, scheduleApi, teamsApi } from '@/lib/api';
+import { doubtApi, mandatoryCampaignsApi, occupationalApi, scheduleApi, teamsApi } from '@/lib/api';
 import { useAuth } from '@/lib/hooks/useAuth';
 
 const swrConfig = {
@@ -46,6 +47,14 @@ export function useDoctorHome() {
     async () => {
       return doubtApi.getAll('pending');
     },
+    swrConfig
+  );
+
+  // Secondary block: it is never part of isLoading/isError, so a failed lookup
+  // does not flag the whole home as broken.
+  const recertificationState = useSWR<MyRecertificationTask[]>(
+    sessionKey ? ['doctor-home', sessionKey, 'recertifications'] : null,
+    async () => (await occupationalApi.getMyRecertifications()).tasks,
     swrConfig
   );
 
@@ -107,6 +116,7 @@ export function useDoctorHome() {
       error: pendingDoubtsState.error,
       mutate: pendingDoubtsState.mutate,
     },
+    recertifications: recertificationState.data,
     isLoading,
     isError: hasError,
   };

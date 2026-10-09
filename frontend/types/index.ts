@@ -498,6 +498,16 @@ export interface VideoProgress {
 }
 
 // Micro-Learning Types
+/** A doctor's own pending recertification, from /api/occupational/micro-learning/mine. */
+export interface MyRecertificationTask {
+  id: string;
+  track_id: string;
+  status: 'pending' | 'passed' | 'failed';
+  due_date: string;
+  created_at: string;
+  tracks?: { title: string } | null;
+}
+
 export interface MicroLearningTask {
   id: string;
   doctor_id: string;

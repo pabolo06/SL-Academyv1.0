@@ -5,6 +5,7 @@ import { DoctorHomeSupportCard } from './DoctorHomeSupportCard';
 import { MyTeamsCard } from './MyTeamsCard';
 import { NextMandatoryLessonCard } from './NextMandatoryLessonCard';
 import { NextShiftCard } from './NextShiftCard';
+import { RecertificationCard } from './RecertificationCard';
 
 export function DoctorHomeBlocks() {
   const {
@@ -12,6 +13,7 @@ export function DoctorHomeBlocks() {
     nextShiftBlock,
     teamSummaryBlock,
     pendingDoubtsBlock,
+    recertifications,
   } = useDoctorHome();
 
   return (
@@ -22,6 +24,8 @@ export function DoctorHomeBlocks() {
         error={nextLessonBlock.error}
         retry={() => void nextLessonBlock.mutate()}
       />
+
+      <RecertificationCard tasks={recertifications} />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <NextShiftCard

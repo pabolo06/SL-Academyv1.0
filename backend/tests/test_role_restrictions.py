@@ -87,3 +87,26 @@ class TestDoctorRoleRestrictions:
             response = _client().get("/api/occupational/micro-learning")
 
         assert response.status_code == 403
+
+    def test_doctor_lists_only_own_micro_learning_tasks(self) -> None:
+        patches = _auth_patches(MOCK_DOCTOR)
+        with patches[0], patches[1]:
+            with patch(
+                "api.routes.occupational.micro_learning_service.pending_tasks_for_doctor",
+                return_value=[{"id": "task-1", "track_id": "t-1", "status": "pending"}],
+            ) as pending:
+                response = _client().get("/api/occupational/micro-learning/mine")
+
+        assert response.status_code == 200
+        assert response.json()["count"] == 1
+        pending.assert_called_once_with(
+            hospital_id="hospital-1", doctor_id="doc-role-1"
+        )
+
+    def test_manager_cannot_use_the_doctor_micro_learning_listing(self) -> None:
+        manager = {**MOCK_DOCTOR, "user_id": "mgr-role-1", "role": "manager"}
+        patches = _auth_patches(manager)
+        with patches[0], patches[1]:
+            response = _client().get("/api/occupational/micro-learning/mine")
+
+        assert response.status_code == 403

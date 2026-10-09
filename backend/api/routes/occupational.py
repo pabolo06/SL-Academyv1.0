@@ -65,3 +65,19 @@ async def run_micro_learning_scan(
     result = await micro_learning_service.generate_tasks(hospital_id)
 
     return {"status": "completed", **result}
+
+
+@router.get("/micro-learning/mine")
+async def list_my_micro_learning_tasks(
+    current_user: dict = Depends(require_role("doctor")),
+):
+    """
+    The authenticated doctor's pending recertification tasks, with the track
+    title. Tasks already satisfied by a newer passing post-test are resolved
+    before listing, so the doctor only sees what is still due.
+    """
+    tasks = micro_learning_service.pending_tasks_for_doctor(
+        hospital_id=current_user["hospital_id"],
+        doctor_id=str(current_user["user_id"]),
+    )
+    return {"tasks": tasks, "count": len(tasks)}
