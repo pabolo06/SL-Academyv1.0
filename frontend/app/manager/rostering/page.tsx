@@ -17,7 +17,7 @@ import {
   Users,
 } from 'lucide-react';
 import { DashboardLayout } from '@/components/DashboardLayout';
-import { rosteringApi, scheduleApi, shiftSwapApi } from '@/lib/api';
+import { rosteringApi, scheduleApi, shiftSwapApi, shiftsApi } from '@/lib/api';
 import {
   buildRosteringAiContext,
   getScheduleCoverageCells,
@@ -26,7 +26,7 @@ import {
   RosteringAiContext,
   SCHEDULE_SHIFTS,
 } from '@/lib/schedule-utils';
-import { RosteringChatMessage, Schedule, ScheduleSlot, ShiftSwapRequest, ShiftType } from '@/types';
+import { HospitalShift, RosteringChatMessage, Schedule, ScheduleSlot, ShiftSwapRequest, ShiftType } from '@/types';
 
 const SHIFT_LABELS: Record<ShiftType, string> = {
   morning: 'Manhã',
@@ -198,7 +198,17 @@ function LoadingSkeleton() {
   );
 }
 
-function SchedulePreview({ schedule, weekStart }: { schedule: Schedule; weekStart: string }) {
+function SchedulePreview({
+  schedule,
+  weekStart,
+  shiftKeys,
+  shiftLabels,
+}: {
+  schedule: Schedule;
+  weekStart: string;
+  shiftKeys: readonly ShiftType[];
+  shiftLabels: Record<string, string>;
+}) {
   const days = getWeekDays(weekStart);
   const grouped = groupSlotsByCell(schedule.slots);
 
@@ -228,11 +238,11 @@ function SchedulePreview({ schedule, weekStart }: { schedule: Schedule; weekStar
             </p>
           </div>
         ))}
-        {SCHEDULE_SHIFTS.map((shift) => (
+        {shiftKeys.map((shift) => (
           <div key={shift} className="contents">
             <div className="min-h-24 rounded-xl bg-[#f7f9fb] dark:bg-[#041329] px-3 py-3 flex items-center">
               <p className="text-xs font-black text-[#041329] dark:text-white uppercase tracking-widest">
-                {SHIFT_LABELS[shift]}
+                {shiftLabels[shift] ?? shift}
               </p>
             </div>
             {days.map((day) => {
@@ -276,7 +286,7 @@ function SchedulePreview({ schedule, weekStart }: { schedule: Schedule; weekStar
               {formatShortDate(day)}
             </p>
             <div className="space-y-2">
-              {SCHEDULE_SHIFTS.map((shift) => {
+              {shiftKeys.map((shift) => {
                 const slots = grouped.get(`${day}:${shift}`) ?? [];
                 const isCovered = slots.length > 0;
 
@@ -286,7 +296,7 @@ function SchedulePreview({ schedule, weekStart }: { schedule: Schedule; weekStar
                     className="flex items-start justify-between gap-3 rounded-lg bg-white dark:bg-[#0d1c32] px-3 py-2 border border-[#e2e8f0] dark:border-white/5"
                   >
                     <span className="text-[10px] font-black text-[#76849f] dark:text-slate-400 uppercase tracking-widest">
-                      {SHIFT_LABELS[shift]}
+                      {shiftLabels[shift] ?? shift}
                     </span>
                     <span
                       className={`text-xs font-bold text-right ${
@@ -313,7 +323,9 @@ function AlertsPanel({
   pendingSwaps,
   scheduleError,
   swapsError,
+  shiftKeys,
 }: {
+  shiftKeys: readonly ShiftType[];
   schedule: Schedule | null;
   pendingSwaps: ShiftSwapRequest[];
   scheduleError: string | null;
@@ -327,7 +339,7 @@ function AlertsPanel({
   }
 
   if (schedule && schedule.slots.length > 0) {
-    const uncoveredCount = getUncoveredShiftsCount(schedule.weekStart, schedule.slots);
+    const uncoveredCount = getUncoveredShiftsCount(schedule.weekStart, schedule.slots, shiftKeys);
     if (uncoveredCount > 0 && schedule.status === 'draft') {
       alerts.push('Há turnos sem cobertura nesta escala em rascunho.');
     }
@@ -529,6 +541,7 @@ export default function RosteringPage() {
   const [isSwapsLoading, setIsSwapsLoading] = useState(true);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
   const [swapsError, setSwapsError] = useState<string | null>(null);
+  const [hospitalShifts, setHospitalShifts] = useState<HospitalShift[]>([]);
   const scheduleRequestRef = useRef(0);
   const swapsRequestRef = useRef(0);
   const scheduleRef = useRef<Schedule | null>(null);
@@ -594,12 +607,41 @@ export default function RosteringPage() {
     loadPendingSwaps();
   }, [loadPendingSwaps]);
 
-  const coverageCells = useMemo(() => getScheduleCoverageCells(weekStart), [weekStart]);
+  // The grid follows the hospital's configured shifts (e.g. Cinderela), in the
+  // order set in "Configurar turnos". If they fail to load, the three default
+  // shifts keep the panel usable.
+  useEffect(() => {
+    let cancelled = false;
+    shiftsApi
+      .listShifts()
+      .then((shifts) => {
+        if (!cancelled) setHospitalShifts(shifts);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const activeShifts = useMemo(
+    () => [...hospitalShifts].filter((shift) => shift.isActive).sort((a, b) => a.position - b.position),
+    [hospitalShifts]
+  );
+  const shiftKeys = useMemo<readonly ShiftType[]>(
+    () => (activeShifts.length > 0 ? activeShifts.map((shift) => shift.key) : SCHEDULE_SHIFTS),
+    [activeShifts]
+  );
+  const shiftLabels = useMemo<Record<string, string>>(
+    () => ({ ...SHIFT_LABELS, ...Object.fromEntries(activeShifts.map((shift) => [shift.key, shift.label])) }),
+    [activeShifts]
+  );
+
+  const coverageCells = useMemo(() => getScheduleCoverageCells(weekStart, shiftKeys), [shiftKeys, weekStart]);
   const metrics = useMemo(() => {
     const slots = schedule?.slots ?? [];
     const distinctDoctors = new Set(slots.map((slot) => slot.doctorId)).size;
     const uncoveredCount = schedule
-      ? getUncoveredShiftsCount(schedule.weekStart, schedule.slots)
+      ? getUncoveredShiftsCount(schedule.weekStart, schedule.slots, shiftKeys)
       : coverageCells.length;
 
     return {
@@ -609,12 +651,12 @@ export default function RosteringPage() {
       pendingSwapsCount: pendingSwaps.length,
       uncoveredCount,
     };
-  }, [coverageCells.length, pendingSwaps.length, schedule]);
+  }, [coverageCells.length, pendingSwaps.length, schedule, shiftKeys]);
 
   const aiContext = useMemo(() => {
     if (!schedule || scheduleError) return null;
-    return buildRosteringAiContext(schedule, pendingSwaps.length);
-  }, [pendingSwaps.length, schedule, scheduleError]);
+    return buildRosteringAiContext(schedule, pendingSwaps.length, shiftKeys);
+  }, [pendingSwaps.length, schedule, scheduleError, shiftKeys]);
 
   const changeWeek = (days: number) => {
     const [year, month, day] = weekStart.split('-').map(Number);
@@ -705,10 +747,11 @@ export default function RosteringPage() {
               pendingSwaps={pendingSwaps}
               scheduleError={scheduleError}
               swapsError={swapsError}
+              shiftKeys={shiftKeys}
             />
 
             {hasScheduleBlocks ? (
-              <SchedulePreview schedule={schedule} weekStart={weekStart} />
+              <SchedulePreview schedule={schedule} weekStart={weekStart} shiftKeys={shiftKeys} shiftLabels={shiftLabels} />
             ) : (
               <section className="rounded-2xl border border-rose-200 dark:border-rose-500/20 bg-rose-50 dark:bg-rose-500/5 p-5 flex items-center gap-3 text-sm font-bold text-rose-700 dark:text-rose-300">
                 <AlertCircle size={18} />

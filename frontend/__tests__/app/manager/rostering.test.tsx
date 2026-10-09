@@ -67,11 +67,14 @@ jest.mock('@/lib/api', () => ({
   rosteringApi: {
     chat: jest.fn(),
   },
+  shiftsApi: {
+    listShifts: jest.fn(),
+  },
 }));
 
 // ─── Imports pós-mock ─────────────────────────────────────────────────────────
 
-import { scheduleApi, shiftSwapApi, rosteringApi } from '@/lib/api';
+import { scheduleApi, shiftSwapApi, rosteringApi, shiftsApi } from '@/lib/api';
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
 
@@ -123,6 +126,8 @@ async function waitForMetricsToLoad() {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  // Default: no configured shifts, so the panel falls back to the three defaults.
+  (shiftsApi.listShifts as jest.Mock).mockResolvedValue([]);
 });
 
 // ─── 1. Ausência de fluxo médico ─────────────────────────────────────────────
@@ -338,5 +343,52 @@ describe('RosteringPage — grade semanal exibe células corretamente', () => {
     // Com apenas 1 slot de 21 possíveis, haverá múltiplas células "Sem cobertura"
     const uncoveredCells = screen.getAllByText('Sem cobertura');
     expect(uncoveredCells.length).toBeGreaterThan(0);
+  });
+});
+
+// ─── Turnos configurados pelo hospital ───────────────────────────────────────
+
+describe('RosteringPage — turnos configurados', () => {
+  const shift = (key: string, label: string, position: number, isActive = true) => ({
+    id: `shift-${key}`,
+    key,
+    label,
+    startTime: '07:00',
+    endTime: '13:00',
+    color: 'amber',
+    position,
+    isActive,
+  });
+
+  beforeEach(setupSuccessfulLoad);
+
+  it('desenha a grade com os turnos ativos do hospital, na ordem configurada', async () => {
+    (shiftsApi.listShifts as jest.Mock).mockResolvedValue([
+      shift('night', 'Noite', 3),
+      shift('morning', 'Manhã', 0),
+      shift('cinderela', 'Cinderela', 2),
+      shift('afternoon', 'Tarde', 1),
+      shift('extra', 'Extra desativado', 4, false),
+    ]);
+
+    render(<RosteringPage />);
+    await waitForMetricsToLoad();
+    await waitFor(() => expect(screen.getAllByText('Cinderela').length).toBeGreaterThan(0));
+
+    expect(screen.queryByText('Extra desativado')).not.toBeInTheDocument();
+    const text = document.body.textContent ?? '';
+    const positions = ['Manhã', 'Tarde', 'Cinderela', 'Noite'].map((label) => text.indexOf(label));
+    expect(positions).toEqual([...positions].sort((a, b) => a - b));
+  });
+
+  it('volta aos três turnos padrão quando os turnos não carregam', async () => {
+    (shiftsApi.listShifts as jest.Mock).mockRejectedValue(new Error('offline'));
+
+    render(<RosteringPage />);
+    await waitForMetricsToLoad();
+
+    expect(screen.getAllByText('Manhã').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Noite').length).toBeGreaterThan(0);
+    expect(screen.queryByText('Cinderela')).not.toBeInTheDocument();
   });
 });
