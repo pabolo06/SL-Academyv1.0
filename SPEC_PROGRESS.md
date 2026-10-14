@@ -1,7 +1,7 @@
 # SPEC_PROGRESS - Oslo - IA Gestor e Limpeza de Fluxos Ativos
 
-## Status: TODAS AS SPRINTS CONCLUÍDAS E EM PRODUÇÃO (commit 249e264, Railway e Vercel). Pendências abertas no fim do arquivo, em "Pendências".
-Ultima atualizacao: 2026-10-09
+## Status: TODAS AS SPRINTS CONCLUÍDAS E EM PRODUÇÃO (commit fcaf33d, Railway e Vercel). Pendências abertas no fim do arquivo, em "Pendências".
+Ultima atualizacao: 2026-10-14
 
 ---
 
@@ -1016,10 +1016,10 @@ Adicionado a `TestManagerAIAsyncContract`:
 - Suíte E2E verde [CONCLUIDA — 1baf673]: 45/45 com `--workers=1` (antes 20/43). As 23 falhas eram anteriores às mudanças (confirmado rodando o commit publicado 20e6f2d): testes do Painel de Escala IA escritos para uma tela que não existe mais (reescritos), seletores ambíguos no export de faturamento, mock de CSRF ausente em Resultados do PA e na troca de plantão, janela de novidades bloqueando cliques e contrato antigo de cancelamento (DELETE /request → POST /cancel).
 - Botões Remover e Limpar do histórico de trocas do médico [CONCLUIDA, em produção — 499dfb7]: haviam sumido da tela na refatoração 2f8c74d (2026-07-21); o backend (DELETE /api/shift-swap/history/{id}) nunca saiu. Restaurados em `/shifts/swap`. O Limpar agora só tira da tela o que foi de fato apagado (antes, falhas parciais sumiam e voltavam ao recarregar).
 
-## Pendências - atualizado em 2026-10-09
-- Painel de Escala IA ignora turnos configurados pelo hospital [CONCLUIDA, sem commit — 2026-10-09]: a grade, o alerta de turnos sem cobertura, as métricas e o contexto enviado à IA passam a usar os turnos ativos do hospital (`shiftsApi.listShifts`), na ordem configurada e com o nome cadastrado. Se a lista não carregar, volta aos três turnos padrão. 2 testes novos; Jest 457/457 e E2E 45/45.
-- Gatilho automático do micro-learning [CONCLUIDA, sem commit — 2026-10-09; decisão do dono]: tarefa Celery `tasks.micro_learning_tasks.scan_all_hospitals` agendada para sexta 23h (sábado 02:00 UTC), com o agendador (`-B`) embutido no serviço `worker`. Isso também liga a limpeza de reenvio de convite (a cada 15 min), que nunca tinha rodado em produção por falta de agendador. Critério corrigido: a reciclagem é por trilha (antes, um pós-teste antigo em qualquer trilha gerava tarefa em todas). Tarefas pendentes passam a "passed" quando o médico refaz o pós-teste. O médico vê um card "Reciclagem pendente" na tela inicial (`GET /api/occupational/micro-learning/mine`).
-- Regra do médico Elite com turno dobrado [CONCLUIDA, sem commit — 2026-10-09; decisão do dono]: troca com aviso de turno no mesmo dia (TARGET_CONFLICT) ou descanso < 11h (REST_VIOLATION) não é mais aprovada sozinha, mesmo para Elite; vai para a fila do gestor (PENDING_MANAGER).
+## Pendências - atualizado em 2026-10-14
+- Painel de Escala IA ignora turnos configurados pelo hospital [CONCLUIDA, em produção — 2e3f017]: a grade, o alerta de turnos sem cobertura, as métricas e o contexto enviado à IA passam a usar os turnos ativos do hospital (`shiftsApi.listShifts`), na ordem configurada e com o nome cadastrado. Se a lista não carregar, volta aos três turnos padrão. 2 testes novos; Jest 457/457 e E2E 45/45.
+- Gatilho automático do micro-learning [CONCLUIDA, em produção — c14d0c6; decisão do dono]: tarefa Celery `tasks.micro_learning_tasks.scan_all_hospitals` agendada para sexta 23h (sábado 02:00 UTC), com o agendador (`-B`) embutido no serviço `worker`. Isso também liga a limpeza de reenvio de convite (a cada 15 min), que nunca tinha rodado em produção por falta de agendador. Critério corrigido: a reciclagem é por trilha (antes, um pós-teste antigo em qualquer trilha gerava tarefa em todas). Tarefas pendentes passam a "passed" quando o médico refaz o pós-teste. O médico vê um card "Reciclagem pendente" na tela inicial (`GET /api/occupational/micro-learning/mine`). Primeira execução real em 2026-10-10 02:00 UTC: 4 hospitais, 0 falhas, 0 tarefas criadas e 0 resolvidas (igual à simulação somente leitura feita antes). A limpeza de convite rodou 167 vezes até 2026-10-14 sem falha; na primeira execução removeu 20 operações antigas já encerradas.
+- Regra do médico Elite com turno dobrado [CONCLUIDA, em produção — 5fcb26d; decisão do dono]: troca com aviso de turno no mesmo dia (TARGET_CONFLICT) ou descanso < 11h (REST_VIOLATION) não é mais aprovada sozinha, mesmo para Elite; vai para a fila do gestor (PENDING_MANAGER).
 - Teste em celular físico com conta real [AGUARDANDO DONO].
 - Arrumação [AGUARDANDO DECISÃO]: `discovery-notes.md` fora do git; branches `fix/vercel-node24` e `test/node24-engines` sem uso.
 - Memória do projeto no LionCode cheia [AGUARDANDO DONO]: registros desta fase foram recusados; decisões estão neste arquivo.
