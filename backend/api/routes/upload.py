@@ -4,9 +4,7 @@ from io import BytesIO
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
 from pydantic import BaseModel
-from supabase import Client
 
-from core.database import get_db
 from utils.file_validation import file_validator
 from utils.rate_limiter import _get_client_ip, rate_limiter
 from utils.session import get_current_user
@@ -32,7 +30,6 @@ async def upload_image(
     request: Request,
     file: UploadFile = File(...),
     current_user: dict = Depends(get_current_user),
-    db: Client = Depends(get_db),
 ):
     """
     Upload image file to Supabase Storage
@@ -90,7 +87,6 @@ async def upload_image(
         from utils.audit_logger import audit_logger
 
         await audit_logger.log_file_upload(
-            db=db,
             user_id=current_user["user_id"],
             hospital_id=current_user["hospital_id"],
             filename=random_filename,

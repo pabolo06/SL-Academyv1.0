@@ -695,7 +695,6 @@ async def upload_track_attachment(
         from utils.audit_logger import audit_logger
 
         await audit_logger.log_file_upload(
-            db=db,
             user_id=current_user["user_id"],
             hospital_id=current_user["hospital_id"],
             filename=random_filename,

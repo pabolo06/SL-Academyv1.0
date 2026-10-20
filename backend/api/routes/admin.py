@@ -565,7 +565,6 @@ async def purge_deleted_records(
         from utils.audit_logger import audit_logger
 
         await audit_logger.log_event(
-            db=db,
             event_type="purge_deleted_records",
             user_id=current_user["user_id"],
             hospital_id=hospital_id,
@@ -775,7 +774,6 @@ async def invite_user(
                                     f"{request.email} by {current_user['email']}"
                                 )
                                 await audit_logger.log_cross_hospital_access(
-                                    db=_svc,
                                     user_id=current_user["user_id"],
                                     user_hospital_id=hospital_id,
                                     attempted_hospital_id=row["hospital_id"],
@@ -905,7 +903,6 @@ async def invite_user(
                     f"{request.email} by {current_user['email']}"
                 )
                 await audit_logger.log_cross_hospital_access(
-                    db=_svc,
                     user_id=current_user["user_id"],
                     user_hospital_id=hospital_id,
                     attempted_hospital_id=row["hospital_id"],

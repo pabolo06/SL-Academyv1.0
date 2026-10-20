@@ -7,7 +7,7 @@ import logging
 from datetime import datetime
 from typing import Dict, Optional
 
-from supabase import Client
+from core.database import get_admin_db
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +34,6 @@ class AuditLogger:
 
     @staticmethod
     async def log_event(
-        db: Client,
         event_type: str,
         user_id: Optional[str],
         hospital_id: Optional[str],
@@ -46,7 +45,6 @@ class AuditLogger:
         Log audit event
 
         Args:
-            db: Supabase client
             event_type: Event type key
             user_id: User UUID (if authenticated)
             hospital_id: Hospital UUID (if applicable)
@@ -68,8 +66,8 @@ class AuditLogger:
                 "timestamp": datetime.utcnow().isoformat(),
             }
 
-            # Log to database
-            db.table("audit_logs").insert(audit_data).execute()
+            # audit_logs has no INSERT policy: writes need the service role
+            get_admin_db().table("audit_logs").insert(audit_data).execute()
 
             # Also log to application logger
             logger.info(
@@ -88,7 +86,6 @@ class AuditLogger:
 
     @staticmethod
     async def log_auth_success(
-        db: Client,
         user_id: str,
         hospital_id: str,
         role: str = "unknown",
@@ -97,7 +94,6 @@ class AuditLogger:
     ) -> None:
         """Log successful authentication"""
         await AuditLogger.log_event(
-            db=db,
             event_type="AUTH_LOGIN_SUCCESS",
             user_id=user_id,
             hospital_id=hospital_id,
@@ -108,14 +104,12 @@ class AuditLogger:
 
     @staticmethod
     async def log_auth_failure(
-        db: Client,
         reason: str,
         ip_address: Optional[str] = None,
         user_agent: Optional[str] = None,
     ) -> None:
         """Log failed authentication attempt"""
         await AuditLogger.log_event(
-            db=db,
             event_type="AUTH_LOGIN_FAILURE",
             user_id=None,
             hospital_id=None,
@@ -126,7 +120,6 @@ class AuditLogger:
 
     @staticmethod
     async def log_authz_failure(
-        db: Client,
         user_id: str,
         hospital_id: str,
         resource: str,
@@ -135,7 +128,6 @@ class AuditLogger:
     ) -> None:
         """Log authorization failure"""
         await AuditLogger.log_event(
-            db=db,
             event_type="AUTHZ_FORBIDDEN",
             user_id=user_id,
             hospital_id=hospital_id,
@@ -145,7 +137,6 @@ class AuditLogger:
 
     @staticmethod
     async def log_file_upload(
-        db: Client,
         user_id: str,
         hospital_id: str,
         filename: str,
@@ -155,7 +146,6 @@ class AuditLogger:
     ) -> None:
         """Log file upload"""
         await AuditLogger.log_event(
-            db=db,
             event_type="FILE_UPLOAD",
             user_id=user_id,
             hospital_id=hospital_id,
@@ -169,7 +159,6 @@ class AuditLogger:
 
     @staticmethod
     async def log_indicator_import(
-        db: Client,
         user_id: str,
         hospital_id: str,
         success_count: int,
@@ -178,7 +167,6 @@ class AuditLogger:
     ) -> None:
         """Log indicator import"""
         await AuditLogger.log_event(
-            db=db,
             event_type="INDICATOR_IMPORT",
             user_id=user_id,
             hospital_id=hospital_id,
@@ -188,7 +176,6 @@ class AuditLogger:
 
     @staticmethod
     async def log_cross_hospital_access(
-        db: Client,
         user_id: str,
         user_hospital_id: str,
         attempted_hospital_id: str,
@@ -197,7 +184,6 @@ class AuditLogger:
     ) -> None:
         """Log cross-hospital access attempt"""
         await AuditLogger.log_event(
-            db=db,
             event_type="CROSS_HOSPITAL_ACCESS",
             user_id=user_id,
             hospital_id=user_hospital_id,
@@ -210,7 +196,6 @@ class AuditLogger:
 
     @staticmethod
     async def log_account_deletion(
-        db: Client,
         user_id: str,
         hospital_id: str,
         test_attempts_deleted: int,
@@ -220,7 +205,6 @@ class AuditLogger:
     ) -> None:
         """Log account deletion for GDPR compliance"""
         await AuditLogger.log_event(
-            db=db,
             event_type="ACCOUNT_DELETION",
             user_id=user_id,
             hospital_id=hospital_id,

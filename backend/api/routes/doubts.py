@@ -527,7 +527,6 @@ async def review_doubt_criticality(
         )
 
         await audit_logger.log_event(
-            db=db,
             event_type="DOUBT_CRITICALITY_REVIEW",
             user_id=current_user["user_id"],
             hospital_id=current_user["hospital_id"],

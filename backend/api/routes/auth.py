@@ -128,7 +128,6 @@ async def _domain_login(
                     detail="Authentication service unavailable",
                 ) from e
             await logger_service.log_auth_failure(
-                db=db,
                 reason="invalid_credentials",
                 ip_address=request.client.host if request.client else "unknown",
                 user_agent=request.headers.get("user-agent", "unknown"),
@@ -152,7 +151,6 @@ async def _domain_login(
                 extra={"error_type": type(e).__name__},
             )
             await logger_service.log_auth_failure(
-                db=db,
                 reason="authentication_service_unavailable",
                 ip_address=request.client.host if request.client else "unknown",
                 user_agent=request.headers.get("user-agent", "unknown"),
@@ -338,7 +336,6 @@ async def _domain_login(
 
     # Log successful login
     await logger_service.log_auth_success(
-        db=db,
         user_id=user_id,
         hospital_id=str(profile["hospital_id"]),
         role=profile["role"],
@@ -833,7 +830,6 @@ async def delete_user_account(
             logger.info("Auth account was already absent during deletion.")
 
         await logger_service.log_account_deletion(
-            db=admin_db,
             user_id=None,
             hospital_id=current_user["hospital_id"],
             test_attempts_deleted=test_attempts_count,

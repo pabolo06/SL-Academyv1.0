@@ -416,6 +416,7 @@ class TestManagerialDoubtCriticalityReview:
 
     def test_review_updates_only_managerial_fields_and_audits(self) -> None:
         db = _FakeDb()
+        admin_db = _FakeDb()
         app.dependency_overrides[get_db] = lambda: db
         patches = _auth_patches(MOCK_MANAGER)
 
@@ -427,6 +428,7 @@ class TestManagerialDoubtCriticalityReview:
         with (
             patches[0],
             patches[1],
+            patch("utils.audit_logger.get_admin_db", return_value=admin_db),
             patch(
                 "api.routes.doubts.idempotency_service.check_and_execute",
                 side_effect=_idempotent_passthrough,
@@ -454,6 +456,7 @@ class TestManagerialDoubtCriticalityReview:
         assert "profile_id" not in payload
         assert "lesson_id" not in payload
 
-        assert db.inserts[0][0] == "audit_logs"
-        assert db.inserts[0][1]["event_type"] == "DOUBT_CRITICALITY_REVIEW"
+        assert db.inserts == []
+        assert admin_db.inserts[0][0] == "audit_logs"
+        assert admin_db.inserts[0][1]["event_type"] == "DOUBT_CRITICALITY_REVIEW"
         assert invalidate.await_count == 2
