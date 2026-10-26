@@ -34,7 +34,7 @@ async def test_log_auth_failure_inserts_with_admin_client():
         await AuditLogger.log_auth_failure(reason="bad_password")
 
     admin.table.return_value.insert.return_value.execute.assert_called_once_with()
-    row =admin.table.return_value.insert.call_args[0][0]
+    row = admin.table.return_value.insert.call_args[0][0]
     assert row["event_type"] == "AUTH_LOGIN_FAILURE"
     assert row["details"] == {"reason": "bad_password"}
 
