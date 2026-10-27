@@ -29,7 +29,7 @@ export function LoginForm({ loading, onSubmit, status = loading ? 'submitting' :
     const result = loginSchema.safeParse(loginData);
     if (!result.success) {
       const errs: Record<string, string> = {};
-      result.error.errors.forEach((err) => {
+      result.error.issues.forEach((err) => {
         if (err.path[0]) errs[err.path[0] as string] = err.message;
       });
       setLoginErrors(errs);

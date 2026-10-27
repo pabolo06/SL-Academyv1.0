@@ -1,3 +1,5 @@
+import { fileURLToPath } from 'node:url'
+
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL
 const API_URL = process.env.NEXT_PUBLIC_API_URL
 if (!SUPABASE_URL) throw new Error('NEXT_PUBLIC_SUPABASE_URL is required')
@@ -32,6 +34,7 @@ const securityHeaders = [
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  outputFileTracingRoot: fileURLToPath(new URL('.', import.meta.url)),
   // ESLint runs in CI (GitHub Actions) — skip during Vercel build to avoid
   // pre-existing warnings blocking deployment.
   eslint: { ignoreDuringBuilds: true },

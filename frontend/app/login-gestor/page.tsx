@@ -43,7 +43,7 @@ function GestorLoginContent() {
     const result = loginSchema.safeParse(loginData);
     if (!result.success) {
       const errs: Record<string, string> = {};
-      result.error.errors.forEach((err) => { if (err.path[0]) errs[err.path[0] as string] = err.message; });
+      result.error.issues.forEach((err) => { if (err.path[0]) errs[err.path[0] as string] = err.message; });
       setLoginErrors(errs);
       return;
     }
