@@ -8,7 +8,7 @@ on:
 
 env:
   PYTHON_VERSION: '3.11'
-  NODE_VERSION: '18'
+  NODE_VERSION: '24.x'
 
 jobs:
   # Backend tests
@@ -235,6 +235,11 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
       - name: Deploy backend to staging
         env:
           RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
@@ -347,6 +352,11 @@ jobs:
           path: artifacts/supabase-auth-config-verification.json
           if-no-files-found: error
           retention-days: 30
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
 
       - name: Create backup
         env:
