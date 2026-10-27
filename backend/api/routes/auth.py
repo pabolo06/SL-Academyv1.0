@@ -4,6 +4,7 @@ Handles user login, logout, and session management
 """
 
 import logging
+import re
 from datetime import datetime
 from typing import Optional
 from urllib.parse import quote
@@ -58,6 +59,29 @@ def _clear_auth_cookies(response: Response) -> None:
     response.delete_cookie(key="sl_academy_csrf", **cookie_options)
 
 
+_SUPABASE_AUTH_ERROR_CODE_RE = re.compile(r"[a-z0-9_]{1,64}")
+
+
+def _supabase_auth_error_code(auth_response: httpx.Response) -> str:
+    """
+    Return the machine-readable error code of a failed Supabase Auth call.
+
+    Only the code is kept (never the message), so no user data reaches logs
+    or audit records. Returns "unknown" when the body has no usable code.
+    """
+    try:
+        body = auth_response.json()
+    except ValueError:
+        return "unknown"
+    if not isinstance(body, dict):
+        return "unknown"
+    for key in ("error_code", "error"):
+        value = body.get(key)
+        if isinstance(value, str) and _SUPABASE_AUTH_ERROR_CODE_RE.fullmatch(value):
+            return value
+    return "unknown"
+
+
 async def _domain_login(
     request: Request,
     response: Response,
@@ -104,10 +128,14 @@ async def _domain_login(
             auth_data = auth_response.json()
         except httpx.HTTPStatusError as e:
             upstream_status = e.response.status_code
-            logger.error(
+            upstream_error_code = _supabase_auth_error_code(e.response)
+            log_level = logging.ERROR if upstream_status >= 500 else logging.WARNING
+            logger.log(
+                log_level,
                 "Supabase auth failed",
                 extra={
                     "status_code": upstream_status,
+                    "upstream_error_code": upstream_error_code,
                     "error_type": type(e).__name__,
                 },
             )
@@ -131,6 +159,7 @@ async def _domain_login(
                 reason="invalid_credentials",
                 ip_address=request.client.host if request.client else "unknown",
                 user_agent=request.headers.get("user-agent", "unknown"),
+                upstream_error_code=upstream_error_code,
             )
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
@@ -236,6 +265,10 @@ async def _domain_login(
             ) from e
 
         if not isinstance(profiles, list) or not profiles:
+            logger.warning(
+                "Login rejected: profile not found",
+                extra={"reason": "profile_not_found"},
+            )
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="User profile not found",
@@ -249,6 +282,10 @@ async def _domain_login(
             or not profile.get("hospital_id")
             or profile.get("role") not in {"doctor", "manager"}
         ):
+            logger.warning(
+                "Login rejected: invalid profile",
+                extra={"reason": "profile_invalid"},
+            )
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="User profile is invalid",

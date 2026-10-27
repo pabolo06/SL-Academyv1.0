@@ -107,13 +107,17 @@ class AuditLogger:
         reason: str,
         ip_address: Optional[str] = None,
         user_agent: Optional[str] = None,
+        upstream_error_code: Optional[str] = None,
     ) -> None:
         """Log failed authentication attempt"""
+        details = {"reason": reason}
+        if upstream_error_code:
+            details["upstream_error_code"] = upstream_error_code
         await AuditLogger.log_event(
             event_type="AUTH_LOGIN_FAILURE",
             user_id=None,
             hospital_id=None,
-            details={"reason": reason},
+            details=details,
             ip_address=ip_address,
             user_agent=user_agent,
         )
