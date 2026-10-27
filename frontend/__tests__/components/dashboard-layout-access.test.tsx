@@ -76,7 +76,7 @@ describe('DashboardLayout — acesso visual por papel', () => {
     expect(screen.queryByTestId('system-health')).not.toBeInTheDocument();
   });
 
-  it('renderiza assistência de IA apenas para gestor', () => {
+  it('renderiza assistência de IA para gestor sem o alerta de worker', () => {
     mockUseAuth.mockReturnValue({
       user: manager,
       loading: false,
@@ -97,6 +97,7 @@ describe('DashboardLayout — acesso visual por papel', () => {
     );
 
     expect(screen.getByTestId('manager-ai-assistant')).toBeInTheDocument();
-    expect(screen.getByTestId('system-health')).toBeInTheDocument();
+    expect(screen.getByText('Conteúdo gerencial')).toBeInTheDocument();
+    expect(screen.queryByTestId('system-health')).not.toBeInTheDocument();
   });
 });
