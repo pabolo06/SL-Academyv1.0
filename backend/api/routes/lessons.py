@@ -594,11 +594,31 @@ async def submit_lesson_feedback(
     current_user: dict = Depends(get_current_user),
 ):
     """Submit or update a rating (1-5) and optional comment for a lesson."""
-    # Use service-role client: user_id is already validated by get_current_user,
-    # and the user JWT may have been issued by Iron Session without a valid
-    # auth.uid() context, which makes RLS-protected upserts return empty data.
+    hospital_id = current_user.get("hospital_id")
+    if not hospital_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Hospital context required"
+        )
+
+    # The service-role writer bypasses RLS, so session identity alone is not
+    # enough: authorize the lesson through its track before allowing any write.
     admin_db = Database.get_client()
     try:
+        lesson_response = (
+            admin_db.table("lessons")
+            .select("id, tracks!inner(hospital_id)")
+            .eq("id", str(lesson_id))
+            .eq("tracks.hospital_id", str(hospital_id))
+            .is_("deleted_at", "null")
+            .is_("tracks.deleted_at", "null")
+            .limit(1)
+            .execute()
+        )
+        if not lesson_response.data:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Lesson not found"
+            )
+
         # Upsert — if the user already rated this lesson, update it
         response = (
             admin_db.table("lesson_feedbacks")
@@ -613,8 +633,6 @@ async def submit_lesson_feedback(
             )
             .execute()
         )
-        # admin_db bypasses RLS; user identity already validated by get_current_user
-
         if not response.data:
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
