@@ -90,9 +90,11 @@ Serviços no Railway:
 
 | Serviço | Comando |
 |---|---|
-| `web` | `uvicorn main:app` (ver `railway.json`) |
+| `web` | `uvicorn main:app` (health check `/health`) |
 | `worker` | `celery -A core.celery_app worker -B ...` (worker com agendador embutido; manter 1 réplica) |
 | `Redis` | broker do Celery |
+
+Build (Dockerfile da raiz), comando de start, health check e restart ficam nas configurações de cada serviço no Railway. Os arquivos `railway.json` / `railway.worker.json` (Config as Code) foram removidos em 2026-10-28, porque deixam de ser lidos em 2026-12-01. O `worker` precisa manter `--concurrency=2 --pool=prefork` no comando de start (evita falta de memória).
 
 ### Tarefas agendadas (Celery beat, no `worker`)
 
