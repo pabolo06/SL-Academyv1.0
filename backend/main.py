@@ -17,6 +17,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from core.config import settings
+from core.log_streams import split_stderr_handlers
 from middleware.auth import SessionValidationMiddleware
 from middleware.error_handler import (
     RequestContextMiddleware,
@@ -61,6 +62,11 @@ except ImportError:
         "python-json-logger not installed — using plain-text logs. "
         "Run: pip install python-json-logger"
     )
+
+# Uvicorn's own INFO lines go to stderr by default and Railway shows them as
+# errors; send them to stdout (warnings and errors stay on stderr).
+split_stderr_handlers(logging.getLogger("uvicorn"))
+
 logger = logging.getLogger(__name__)
 
 

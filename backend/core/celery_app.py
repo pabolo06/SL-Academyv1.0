@@ -17,14 +17,26 @@ if _backend_dir not in sys.path:
 
 from celery import Celery  # noqa: E402
 from celery.schedules import crontab  # noqa: E402
+from celery.signals import after_setup_logger, after_setup_task_logger  # noqa: E402
 
 from core.config import settings  # noqa: E402
+from core.log_streams import split_stderr_handlers  # noqa: E402
 
 celery_app = Celery(
     "sl_academy",
     broker=settings.celery_broker_url,
     backend=settings.celery_result_backend,
 )
+
+
+# Celery logs to stderr by default and Railway shows every stderr line as an
+# error ("Task ... succeeded", "beat: Starting..."). Send INFO to stdout.
+@after_setup_logger.connect
+@after_setup_task_logger.connect
+def _route_info_logs_to_stdout(logger=None, **_kwargs):
+    if logger is not None:
+        split_stderr_handlers(logger)
+
 
 # ── Configuration ──────────────────────────────────────────────────────────────
 celery_app.conf.update(
