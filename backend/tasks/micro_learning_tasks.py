@@ -5,12 +5,14 @@ import logging
 
 from core.celery_app import celery_app
 from core.database import Database
+from core.task_locks import single_run_per_window
 from services.micro_learning_service import micro_learning_service
 
 logger = logging.getLogger(__name__)
 
 
 @celery_app.task(name="tasks.micro_learning_tasks.scan_all_hospitals")
+@single_run_per_window(window_seconds=6 * 60 * 60)  # scheduled weekly
 def scan_all_hospitals() -> dict:
     """Create and resolve recertification tasks hospital by hospital.
 

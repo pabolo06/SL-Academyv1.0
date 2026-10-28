@@ -6,6 +6,7 @@ import logging
 from celery.exceptions import MaxRetriesExceededError
 
 from core.celery_app import celery_app
+from core.task_locks import single_run_per_window
 from services.invite_resend_service import InviteResendError, invite_resend_service
 
 logger = logging.getLogger(__name__)
@@ -16,6 +17,7 @@ logger = logging.getLogger(__name__)
     bind=True,
     max_retries=3,
 )
+@single_run_per_window(window_seconds=10 * 60)  # scheduled every 15 min
 def cleanup_invite_resend_operations(self):
     """Recover leases and prune terminal resend data without calling Auth."""
     try:
