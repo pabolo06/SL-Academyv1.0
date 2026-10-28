@@ -95,7 +95,7 @@ async def _get_redis() -> Optional[redis.Redis]:
 def cache_key(*args, **kwargs) -> str:
     """Generate cache key from function arguments."""
     key_data = json.dumps({"args": args, "kwargs": kwargs}, sort_keys=True, default=str)
-    return hashlib.md5(key_data.encode()).hexdigest()
+    return hashlib.md5(key_data.encode(), usedforsecurity=False).hexdigest()
 
 
 def cached(ttl: int = 300, prefix: str = ""):
