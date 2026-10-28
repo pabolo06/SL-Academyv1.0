@@ -30,6 +30,13 @@ COPY backend/ /app/
 ENV PYTHONPATH=/app
 ENV PYTHONUNBUFFERED=1
 
+# Run web and worker as an unprivileged user (OSLO-34). The code stays owned by
+# root (read-only for the app), so bytecode is compiled here; /tmp stays
+# writable for the Celery beat schedule.
+RUN python -m compileall -q /app && \
+    useradd --create-home --uid 10001 appuser
+USER appuser
+
 EXPOSE ${PORT:-8000}
 
 # Run the application — Railway injects $PORT at runtime; fall back to 8000 locally

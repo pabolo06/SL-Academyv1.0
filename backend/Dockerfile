@@ -24,4 +24,9 @@ COPY . /app/
 ENV PYTHONPATH=/app
 ENV PYTHONUNBUFFERED=1
 
+# Run as an unprivileged user (OSLO-34); see the root Dockerfile.
+RUN python -m compileall -q /app && \
+    useradd --create-home --uid 10001 appuser
+USER appuser
+
 CMD ["sh", "-c", "python -m uvicorn main:app --host 0.0.0.0 --port ${PORT:-8000} --log-level info"]
