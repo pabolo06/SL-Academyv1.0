@@ -145,6 +145,8 @@ export const testAttemptApi = {
     fetchApi<TestAttempt>('/api/test-attempts', { method: 'POST', body: JSON.stringify(data) }),
   getByLesson: (lessonId: string, options: RequestInit = {}) =>
     fetchApi<TestAttempt[]>(`/api/test-attempts/lessons/${lessonId}/attempts`, options),
+  getMine: (options: RequestInit = {}) =>
+    fetchApi<TestAttempt[]>('/api/test-attempts/mine', options),
   getCompletedInTrack: (trackId: string) =>
     fetchApi<{ completed_lesson_ids: string[] }>(`/api/test-attempts/track/${trackId}/completed`),
 };

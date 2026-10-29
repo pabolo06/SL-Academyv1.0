@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { DashboardLayout } from '@/components/DashboardLayout';
 import { useAuth } from '@/lib/hooks/useAuth';
 import { lessonApi, testAttemptApi } from '@/lib/api';
+import { computeLessonProgress } from '@/lib/lesson-progress';
 import { TestAttempt } from '@/types';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -172,31 +173,18 @@ export default function DashboardPage() {
 
     const fetchStats = async () => {
       try {
-        const lessons = await lessonApi.getAll({ signal: controller.signal });
+        // One request for all of the doctor's attempts instead of one per lesson.
+        const [lessons, attempts] = await Promise.all([
+          lessonApi.getAll({ signal: controller.signal }),
+          testAttemptApi.getMine({ signal: controller.signal }).catch(() => [] as TestAttempt[]),
+        ]);
         if (!isActive || controller.signal.aborted) return;
 
-        const attemptResults = await Promise.all(
-          lessons.map((l) =>
-            testAttemptApi.getByLesson(l.id, { signal: controller.signal }).catch(() => [] as TestAttempt[])
-          )
-        );
-        if (!isActive || controller.signal.aborted) return;
+        const progress = computeLessonProgress(lessons, attempts);
+        const hasPriority =
+          progress.pct >= COMPLETION_THRESHOLD && progress.avgScore >= PRIORITY_THRESHOLD;
 
-        const allAttempts = attemptResults.flat();
-        const postTests = allAttempts.filter((a) => a.type === 'post');
-        const completed = attemptResults.filter((attempts) =>
-          attempts.some((a) => a.type === 'post')
-        ).length;
-
-        const avgScore =
-          postTests.length > 0
-            ? postTests.reduce((s, a) => s + a.score, 0) / postTests.length
-            : 0;
-
-        const pct = lessons.length > 0 ? Math.round((completed / lessons.length) * 100) : 0;
-        const hasPriority = pct >= COMPLETION_THRESHOLD && avgScore >= PRIORITY_THRESHOLD;
-
-        setStats({ completed, total: lessons.length, pct, avgScore, hasPriority });
+        setStats({ ...progress, hasPriority });
       } catch (err) {
         if ((err as { name?: string })?.name === 'AbortError') return;
         // silently fail — dashboard degrades gracefully

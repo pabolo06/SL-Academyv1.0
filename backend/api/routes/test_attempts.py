@@ -3,6 +3,7 @@ SL Academy Platform - Test Attempt Routes
 Handles test submission and scoring
 """
 
+import json
 import logging
 from datetime import datetime
 from typing import List
@@ -20,7 +21,38 @@ from utils.session import get_current_user
 logger = logging.getLogger(__name__)
 INVALID_ANSWERS_MESSAGE = "Invalid test answers"
 
+# PostgREST caps each response at 1000 rows, so /mine reads in pages.
+_ATTEMPTS_PAGE_SIZE = 1000
+
 router = APIRouter()
+
+
+def _attempt_from_row(attempt_data: dict) -> TestAttemptResponse:
+    """Build the API response for one test_attempts row."""
+    # answers may be a JSONB dict, a JSON string, or None depending on
+    # the Supabase driver version and how the record was originally stored.
+    raw_answers = attempt_data.get("answers") or {}
+    if isinstance(raw_answers, str):
+        try:
+            raw_answers = json.loads(raw_answers)
+        except (ValueError, TypeError):
+            raw_answers = {}
+    # Ensure values are ints (JSONB numbers sometimes come back as floats)
+    answers_dict: dict = {
+        str(k): int(v) for k, v in raw_answers.items() if v is not None
+    }
+
+    return TestAttemptResponse(
+        id=UUID(attempt_data["id"]),
+        profile_id=UUID(attempt_data["profile_id"]),
+        lesson_id=UUID(attempt_data["lesson_id"]),
+        type=attempt_data.get("type") or "pre",
+        score=float(attempt_data.get("score") or 0),
+        answers=answers_dict,
+        created_at=(
+            attempt_data.get("created_at") or attempt_data.get("started_at") or ""
+        ),
+    )
 
 
 @router.post(
@@ -201,6 +233,45 @@ def get_completed_lessons_in_track(
         return {"completed_lesson_ids": []}
 
 
+@router.get("/mine", response_model=List[TestAttemptResponse])
+def get_my_attempts(
+    current_user: dict = Depends(get_current_user),
+    db: Client = Depends(get_db),
+):
+    """
+    Get all of the current user's test attempts, newest first
+
+    Lets the doctor dashboard load its stats in one request instead of one
+    request per lesson. Automatically filtered by profile_id.
+    """
+    try:
+        rows: list = []
+        offset = 0
+        while True:
+            page = (
+                db.table("test_attempts")
+                .select("*")
+                .eq("profile_id", current_user["user_id"])
+                .order("started_at", desc=True)
+                .order("id", desc=True)
+                .range(offset, offset + _ATTEMPTS_PAGE_SIZE - 1)
+                .execute()
+            ).data or []
+            rows.extend(page)
+            if len(page) < _ATTEMPTS_PAGE_SIZE:
+                break
+            offset += _ATTEMPTS_PAGE_SIZE
+
+        return [_attempt_from_row(row) for row in rows]
+
+    except Exception as e:
+        logger.error(f"Error fetching test attempts for current user: {str(e)}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="An error occurred while fetching test attempts",
+        )
+
+
 @router.get("/lessons/{lesson_id}/attempts", response_model=List[TestAttemptResponse])
 def get_lesson_attempts(
     lesson_id: UUID,
@@ -213,8 +284,6 @@ def get_lesson_attempts(
     Returns only current user's attempts
     Automatically filtered by profile_id
     """
-    import json as _json
-
     try:
         response = (
             db.table("test_attempts")
@@ -225,40 +294,7 @@ def get_lesson_attempts(
             .execute()
         )
 
-        attempts = []
-        for attempt_data in response.data:
-            # answers may be a JSONB dict, a JSON string, or None depending on
-            # the Supabase driver version and how the record was originally stored.
-            raw_answers = attempt_data.get("answers") or {}
-            if isinstance(raw_answers, str):
-                try:
-                    raw_answers = _json.loads(raw_answers)
-                except (ValueError, TypeError):
-                    raw_answers = {}
-            # Ensure values are ints (JSONB numbers sometimes come back as floats)
-            answers_dict: dict = {
-                str(k): int(v) for k, v in raw_answers.items() if v is not None
-            }
-
-            attempt_type = attempt_data.get("type") or "pre"
-
-            attempts.append(
-                TestAttemptResponse(
-                    id=UUID(attempt_data["id"]),
-                    profile_id=UUID(attempt_data["profile_id"]),
-                    lesson_id=UUID(attempt_data["lesson_id"]),
-                    type=attempt_type,
-                    score=float(attempt_data.get("score") or 0),
-                    answers=answers_dict,
-                    created_at=(
-                        attempt_data.get("created_at")
-                        or attempt_data.get("started_at")
-                        or ""
-                    ),
-                )
-            )
-
-        return attempts
+        return [_attempt_from_row(attempt_data) for attempt_data in response.data]
 
     except HTTPException:
         raise
