@@ -709,11 +709,10 @@ async def invite_user(
                     "type": "invite",
                     "email": request.email,
                     "options": {
-                        "data": {
-                            "full_name": request.full_name,
-                            "role": request.role,
-                            "hospital_id": hospital_id,
-                        },
+                        # Role and hospital never travel in auth metadata: the
+                        # profile is written below from the authenticated
+                        # manager (OSLO-23).
+                        "data": {"full_name": request.full_name},
                         "redirect_to": f"{_get_invite_base_url()}/auth/accept-invite",
                     },
                 },

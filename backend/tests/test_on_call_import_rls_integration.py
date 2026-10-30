@@ -37,6 +37,15 @@ def test_import_rows_and_idempotency_scope_are_isolated_between_hospitals() -> N
       ('20000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000000',
        'authenticated', 'authenticated', 'manager-b@sprint005.local',
        '{"hospital_id":"10000000-0000-0000-0000-000000000002","full_name":"Manager B","role":"manager"}');
+    -- Profiles are written explicitly, as the invite route does: since OSLO-23
+    -- handle_new_user() no longer creates them from auth metadata.
+    INSERT INTO public.profiles (id, hospital_id, full_name, role) VALUES
+      ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001',
+       'Manager A', 'manager'),
+      ('20000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000002',
+       'Manager B', 'manager')
+    ON CONFLICT (id) DO UPDATE SET hospital_id = EXCLUDED.hospital_id,
+      full_name = EXCLUDED.full_name, role = EXCLUDED.role;
     INSERT INTO public.on_call_specialties (id, hospital_id, name) VALUES
       ('30000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001', 'Pediatria A'),
       ('30000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000002', 'Pediatria B');
