@@ -33,13 +33,14 @@ def _mk_exec(data):
 # ── Chain builders ──────────────────────────────────────────────────────────
 
 
-def _table_select_eq_gte_lte_order(data):
-    """Chain: .select().eq().gte().lte().order().execute()"""
+def _recording_table(data, calls: list):
+    """Any-order query chain that records (method, *args) and returns `data`."""
     t = MagicMock()
-    ex = _mk_exec(data)
-    (
-        t.select.return_value.eq.return_value.gte.return_value.lte.return_value.order.return_value.execute.return_value
-    ) = ex
+    for method in ("select", "eq", "gte", "lte", "order"):
+        getattr(t, method).side_effect = (
+            lambda *args, _m=method, **kwargs: calls.append((_m, *args)) or t
+        )
+    t.execute.return_value = _mk_exec(data)
     return t
 
 
@@ -146,8 +147,9 @@ async def test_get_doctor_schedule_valid():
             },
         }
     ]
+    calls: list = []
     mock_db = MagicMock()
-    mock_db.table.side_effect = [_table_select_eq_gte_lte_order(raw)]
+    mock_db.table.side_effect = [_recording_table(raw, calls)]
 
     with patch("core.database.Database") as mD:
         mD.get_client.return_value = mock_db
@@ -164,13 +166,18 @@ async def test_get_doctor_schedule_valid():
     assert result[0]["notes"] is None
     assert result[0]["week_start"] == "2026-04-28"
     mock_db.table.assert_any_call("schedule_slots")
+    # Service role ignores RLS: the published filter must be in the query, on
+    # an `!inner` embed so it drops the slot row and not just the embed.
+    assert any(c[0] == "select" and "schedules!inner" in c[1] for c in calls)
+    assert ("eq", "schedules.status", "published") in calls
+    assert ("eq", "schedules.hospital_id", "hosp-1") in calls
 
 
 @pytest.mark.asyncio
 async def test_get_doctor_schedule_empty():
     """get_doctor_schedule returns empty list when no slots."""
     mock_db = MagicMock()
-    mock_db.table.side_effect = [_table_select_eq_gte_lte_order([])]
+    mock_db.table.side_effect = [_recording_table([], [])]
 
     with patch("core.database.Database") as mD:
         mD.get_client.return_value = mock_db
@@ -181,6 +188,70 @@ async def test_get_doctor_schedule_empty():
         result = await service.get_doctor_schedule("doc-1", "2026-05-01", "2026-05-31")
 
     assert result == []
+
+
+@pytest.mark.asyncio
+async def test_get_doctor_schedule_drops_draft_rows_even_if_returned():
+    """Second line of defence: a draft row that slips through is not returned."""
+    raw = [
+        {
+            "id": "slot-draft",
+            "slot_date": "2026-05-02",
+            "shift": "night",
+            "notes": None,
+            "schedules": {
+                "week_start": "2026-04-28",
+                "status": "draft",
+                "hospital_id": "hosp-1",
+            },
+        }
+    ]
+    mock_db = MagicMock()
+    mock_db.table.side_effect = [_recording_table(raw, [])]
+
+    with patch("core.database.Database") as mD:
+        mD.get_client.return_value = mock_db
+        _clear_service()
+        from services.rostering_service import RosteringService
+
+        service = RosteringService(hospital_id="hosp-1", user_id="doc-1")
+        result = await service.get_doctor_schedule("doc-1", "2026-05-01", "2026-05-31")
+
+    assert result == []
+
+
+@pytest.mark.asyncio
+async def test_get_doctor_schedule_include_drafts_keeps_manager_view():
+    """Managers (include_drafts) see draft weeks and no status filter is applied."""
+    raw = [
+        {
+            "id": "slot-draft",
+            "slot_date": "2026-05-02",
+            "shift": "night",
+            "notes": None,
+            "schedules": {
+                "week_start": "2026-04-28",
+                "status": "draft",
+                "hospital_id": "hosp-1",
+            },
+        }
+    ]
+    calls: list = []
+    mock_db = MagicMock()
+    mock_db.table.side_effect = [_recording_table(raw, calls)]
+
+    with patch("core.database.Database") as mD:
+        mD.get_client.return_value = mock_db
+        _clear_service()
+        from services.rostering_service import RosteringService
+
+        service = RosteringService(hospital_id="hosp-1", user_id="mgr-1")
+        result = await service.get_doctor_schedule(
+            "doc-1", "2026-05-01", "2026-05-31", include_drafts=True
+        )
+
+    assert [row["slot_id"] for row in result] == ["slot-draft"]
+    assert not any(c[:2] == ("eq", "schedules.status") for c in calls)
 
 
 @pytest.mark.asyncio

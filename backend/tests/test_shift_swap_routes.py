@@ -208,6 +208,7 @@ def _db_for_create_request(
     slot_date: str = TOMORROW,
     target_rows: list | None = None,
     insert_data: list | None = None,
+    slot_status: str = "published",
 ):
     """
     Builds a mock DB whose table() calls match the sequence inside
@@ -231,7 +232,7 @@ def _db_for_create_request(
         "slot_date": slot_date,
         "shift": "manhã",
         "team_id": TEAM_ID,
-        "schedules": {"hospital_id": slot_hospital},
+        "schedules": {"hospital_id": slot_hospital, "status": slot_status},
     }
 
     call_counts: dict[str, int] = {}
@@ -328,7 +329,7 @@ class TestCreateSwapRequest:
             "slot_date": TOMORROW,
             "shift": "manhã",
             "team_id": TEAM_ID,
-            "schedules": {"hospital_id": HOSP_ID},
+            "schedules": {"hospital_id": HOSP_ID, "status": "published"},
         }
         auto_record = {**_SWAP_RECORD, "status": ShiftSwapStatus.APPROVED_AUTO.value}
         call_counts: dict[str, int] = {}
@@ -381,8 +382,10 @@ class TestCreateSwapRequest:
         db.table.side_effect = _table
         _override_db(db)
 
-        # RPC mock returns the auto-approved record
+        # RPC mock returns the auto-approved record. The Elite rules run on the
+        # service client, so it answers the constraint queries with the same data.
         mock_svc_client = MagicMock()
+        mock_svc_client.table.side_effect = _table
         mock_svc_client.rpc.return_value.execute.return_value = _mk_exec([auto_record])
 
         patches = _auth_patches(MOCK_DOCTOR)
@@ -402,6 +405,8 @@ class TestCreateSwapRequest:
         assert resp.status_code == 201
         data = resp.json()
         assert data["status"] == "approved"
+        # Rules were weighed with the service client, not the doctor's RLS view.
+        mock_svc_client.table.assert_any_call("schedule_slots")
 
     # ── Elite + fatigue warning → manager review, never auto-approval ─────────
 
@@ -458,7 +463,7 @@ class TestCreateSwapRequest:
             "slot_date": TOMORROW,
             "shift": "manhã",
             "team_id": TEAM_ID,
-            "schedules": {"hospital_id": HOSP_ID},
+            "schedules": {"hospital_id": HOSP_ID, "status": "published"},
         }
         call_counts: dict[str, int] = {}
 
@@ -499,7 +504,9 @@ class TestCreateSwapRequest:
         db.table.side_effect = _table
         _override_db(db)
 
+        # The Elite rules run on the service client: it answers the same data.
         mock_svc = MagicMock()
+        mock_svc.table.side_effect = _table
         mock_svc.rpc.return_value.execute.side_effect = Exception(
             "slot_already_reassigned: slot taken"
         )
@@ -578,7 +585,7 @@ class TestCreateSwapRequest:
             "doctor_id": DOC_ID,
             "slot_date": TOMORROW,
             "shift": "manhã",
-            "schedules": {"hospital_id": "other-hosp"},
+            "schedules": {"hospital_id": "other-hosp", "status": "published"},
         }
         db = MagicMock()
         db.table.return_value = _chainable_exec([other_hosp_slot])
@@ -604,7 +611,7 @@ class TestCreateSwapRequest:
             "doctor_id": DOC2_ID,  # belongs to a different doctor
             "slot_date": TOMORROW,
             "shift": "manhã",
-            "schedules": {"hospital_id": HOSP_ID},
+            "schedules": {"hospital_id": HOSP_ID, "status": "published"},
         }
         db = MagicMock()
         db.table.return_value = _chainable_exec([slot_row])
@@ -621,6 +628,26 @@ class TestCreateSwapRequest:
 
     # ── Past slot ─────────────────────────────────────────────────────────────
 
+    def test_draft_slot_returns_404_without_creating_request(self):
+        """OSLO-29: a slot of a draft week does not exist for the doctor yet."""
+        _override_user(MOCK_DOCTOR)
+        db = _db_for_create_request(slot_status="draft")
+        _override_db(db)
+
+        patches = _auth_patches(MOCK_DOCTOR)
+        with patches[0], patches[1]:
+            with patch("core.database.Database") as mD:
+                resp = client.post(
+                    "/api/shift-swap/request",
+                    json={"slot_id": SLOT_ID, "target_id": DOC2_ID, "reason": "Family"},
+                )
+
+        assert resp.status_code == 404
+        assert resp.json()["detail"]["message"] == "Schedule slot not found"
+        tables = [c.args[0] for c in db.table.call_args_list]
+        assert "shift_swap_requests" not in tables
+        mD.get_client.assert_not_called()
+
     def test_past_slot_returns_400(self):
         """slot_date <= today → 400."""
         _override_user(MOCK_DOCTOR)
@@ -631,7 +658,7 @@ class TestCreateSwapRequest:
             "slot_date": YESTERDAY,
             "shift": "manhã",
             "team_id": TEAM_ID,
-            "schedules": {"hospital_id": HOSP_ID},
+            "schedules": {"hospital_id": HOSP_ID, "status": "published"},
         }
         db = MagicMock()
         db.table.return_value = _chainable_exec([slot_row])
@@ -659,7 +686,7 @@ class TestCreateSwapRequest:
             "slot_date": TOMORROW,
             "shift": "manhã",
             "team_id": TEAM_ID,
-            "schedules": {"hospital_id": HOSP_ID},
+            "schedules": {"hospital_id": HOSP_ID, "status": "published"},
         }
         call_counts: dict[str, int] = {}
 
@@ -697,7 +724,7 @@ class TestCreateSwapRequest:
             "slot_date": TOMORROW,
             "shift": "manhã",
             "team_id": TEAM_ID,
-            "schedules": {"hospital_id": HOSP_ID},
+            "schedules": {"hospital_id": HOSP_ID, "status": "published"},
         }
 
         def _table(name):
@@ -2169,6 +2196,7 @@ class TestAvailableDoctors:
         slot_hospital: str = HOSP_ID,
         team_member_ids: list = None,
         validate_valid: bool = True,
+        slot_status: str = "published",
     ) -> MagicMock:
         """Build a mock DB for the available-doctors endpoint."""
         if team_member_ids is None:
@@ -2179,7 +2207,7 @@ class TestAvailableDoctors:
             "doctor_id": DOC_ID,
             "slot_date": TOMORROW,
             "team_id": slot_team_id,
-            "schedules": {"hospital_id": slot_hospital},
+            "schedules": {"hospital_id": slot_hospital, "status": slot_status},
         }
 
         from models.shift_swap import SwapValidationResult
@@ -2239,6 +2267,43 @@ class TestAvailableDoctors:
         assert data[0]["eligible"] is True
         assert data[0]["blocked_reason"] is None
 
+    def test_doctor_gets_404_for_slot_of_draft_week(self):
+        """OSLO-29: doctors do not learn about slots of unpublished weeks."""
+        _override_user(MOCK_DOCTOR)
+        db = self._build_db(slot_team_id=self.TEAM_ID, slot_status="draft")
+        _override_db(db)
+
+        patches = _auth_patches(MOCK_DOCTOR)
+        with patches[0], patches[1]:
+            with patch(
+                "api.routes.shift_swap.validate_swap_constraints_batch"
+            ) as batch:
+                resp = client.get(f"/api/shift-swap/available-doctors/{SLOT_ID}")
+
+        assert resp.status_code == 404
+        batch.assert_not_called()
+
+    def test_manager_still_lists_candidates_for_slot_of_draft_week(self):
+        """Managers plan inside drafts, so the draft slot stays reachable."""
+        _override_user(MOCK_MANAGER)
+
+        from models.shift_swap import SwapValidationResult
+
+        valid = SwapValidationResult(is_valid=True, warnings=[])
+        db = self._build_db(slot_team_id=self.TEAM_ID, slot_status="draft")
+        _override_db(db)
+
+        patches = _auth_patches(MOCK_MANAGER)
+        with patches[0], patches[1]:
+            with patch(
+                "api.routes.shift_swap.validate_swap_constraints_batch",
+                return_value={DOC2_ID: valid},
+            ):
+                resp = client.get(f"/api/shift-swap/available-doctors/{SLOT_ID}")
+
+        assert resp.status_code == 200
+        assert [candidate["doctor_id"] for candidate in resp.json()] == [DOC2_ID]
+
     def test_slot_without_team_returns_409(self):
         """
         GET /available-doctors/{slot_id} when slot has no team_id → 409.
@@ -2250,7 +2315,7 @@ class TestAvailableDoctors:
             "doctor_id": DOC_ID,
             "slot_date": TOMORROW,
             "team_id": None,  # no team assigned
-            "schedules": {"hospital_id": HOSP_ID},
+            "schedules": {"hospital_id": HOSP_ID, "status": "published"},
         }
         db = MagicMock()
         db.table.return_value = _chainable_exec([slot_without_team])
@@ -2274,7 +2339,7 @@ class TestAvailableDoctors:
             "doctor_id": DOC_ID,
             "slot_date": TOMORROW,
             "team_id": self.TEAM_ID,
-            "schedules": {"hospital_id": "other-hosp-id"},
+            "schedules": {"hospital_id": "other-hosp-id", "status": "published"},
         }
         db = MagicMock()
         db.table.return_value = _chainable_exec([slot_other_hosp])
@@ -2297,7 +2362,7 @@ class TestAvailableDoctors:
             "doctor_id": DOC_ID,
             "slot_date": TOMORROW,
             "team_id": self.TEAM_ID,
-            "schedules": {"hospital_id": HOSP_ID},
+            "schedules": {"hospital_id": HOSP_ID, "status": "published"},
         }
 
         def _table(name: str):
@@ -2359,7 +2424,7 @@ class TestAvailableDoctors:
             "doctor_id": DOC_ID,
             "slot_date": TOMORROW,
             "team_id": self.TEAM_ID,
-            "schedules": {"hospital_id": HOSP_ID},
+            "schedules": {"hospital_id": HOSP_ID, "status": "published"},
         }
 
         def _table(name: str):
@@ -2443,7 +2508,7 @@ class TestCreateSwapRequestTeamChecks:
             "doctor_id": DOC_ID,
             "slot_date": TOMORROW,
             "team_id": None,  # ← no team: should block the swap
-            "schedules": {"hospital_id": HOSP_ID},
+            "schedules": {"hospital_id": HOSP_ID, "status": "published"},
         }
         target_row = [{"id": DOC2_ID, "full_name": "Dr. Target", "role": "doctor"}]
 
@@ -2484,7 +2549,7 @@ class TestCreateSwapRequestTeamChecks:
             "doctor_id": DOC_ID,
             "slot_date": TOMORROW,
             "team_id": self.TEAM_ID,
-            "schedules": {"hospital_id": HOSP_ID},
+            "schedules": {"hospital_id": HOSP_ID, "status": "published"},
         }
         target_row = [{"id": DOC2_ID, "full_name": "Dr. Target", "role": "doctor"}]
 

@@ -146,7 +146,12 @@ async def get_doctor_schedule(
     from services.rostering_service import RosteringService
 
     service = RosteringService(hospital_id=current_user["hospital_id"])
-    return await service.get_doctor_schedule(doctor_id, start_date, end_date)
+    return await service.get_doctor_schedule(
+        doctor_id,
+        start_date,
+        end_date,
+        include_drafts=current_user["role"] == "manager",
+    )
 
 
 @router.get("/available-doctors")
@@ -159,6 +164,9 @@ async def get_available_doctors(
     List active doctors in the hospital who are free for a given date and shift.
     Applies credential filtering when the schedule has a required track.
     """
+    # Who is busy includes draft weeks, which only managers may see.
+    if current_user["role"] != "manager":
+        raise HTTPException(status_code=403, detail="Access denied")
     if shift not in ["morning", "afternoon", "night"]:
         raise HTTPException(status_code=400, detail="Invalid shift")
     from services.rostering_service import RosteringService

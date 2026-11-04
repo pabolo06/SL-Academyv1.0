@@ -114,25 +114,35 @@ class RosteringService:
     # ── Core service methods ──────────────────────────────────────────────────
 
     async def get_doctor_schedule(
-        self, doctor_id: str, start_date: str, end_date: str
+        self,
+        doctor_id: str,
+        start_date: str,
+        end_date: str,
+        include_drafts: bool = False,
     ) -> List[Dict[str, Any]]:
         """
         Fetch the list of scheduled shifts for a specific doctor between two dates.
 
         Returns: [{slot_id, slot_date, shift, notes, week_start}, ...]
-        Filters by hospital_id for data isolation.
+        Filters by hospital_id for data isolation. Draft weeks are only
+        returned when include_drafts is set (managers): this client uses the
+        service role, so RLS does not hide them.
         """
-        resp = (
+        query = (
             self.db.table("schedule_slots")
             .select(
-                "id, slot_date, shift, notes, schedules(week_start, status, hospital_id)"
+                "id, slot_date, shift, notes, "
+                "schedules!inner(week_start, status, hospital_id)"
             )
             .eq("doctor_id", doctor_id)
+            .eq("schedules.hospital_id", self.hospital_id)
             .gte("slot_date", start_date)
             .lte("slot_date", end_date)
-            .order("slot_date")
-            .execute()
         )
+        if not include_drafts:
+            # `!inner` makes this drop the slot row, not just empty the embed.
+            query = query.eq("schedules.status", "published")
+        resp = query.order("slot_date").execute()
         return [
             {
                 "slot_id": s["id"],
@@ -144,7 +154,11 @@ class RosteringService:
                 else None,
             }
             for s in (resp.data or [])
-            if s.get("schedules", {}).get("hospital_id") == self.hospital_id
+            if (s.get("schedules") or {}).get("hospital_id") == self.hospital_id
+            and (
+                include_drafts
+                or (s.get("schedules") or {}).get("status") == "published"
+            )
         ]
 
     async def get_available_doctors(

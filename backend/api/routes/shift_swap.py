@@ -207,7 +207,8 @@ async def create_swap_request(
     slot_resp = (
         db.table("schedule_slots")
         .select(
-            "id, doctor_id, slot_date, shift, team_id, schedules!inner(hospital_id)"
+            "id, doctor_id, slot_date, shift, team_id, "
+            "schedules!inner(hospital_id, status)"
         )
         .eq("id", str(body.slot_id))
         .limit(1)
@@ -224,6 +225,10 @@ async def create_swap_request(
             status_code=403,
             detail="Access denied: slot does not belong to your hospital",
         )
+
+    # A draft week is not visible to doctors yet: answer as if it did not exist.
+    if slot["schedules"].get("status") != "published":
+        raise HTTPException(status_code=404, detail="Schedule slot not found")
 
     if slot["doctor_id"] != str(user_id):
         raise HTTPException(
@@ -277,34 +282,44 @@ async def create_swap_request(
             db, str(user_id), hospital_id
         )
 
-        validation = validate_swap_constraints(
-            db=db,
-            requester_id=str(user_id),
-            target_id=str(body.target_id),
-            slot_id=str(body.slot_id),
-            hospital_id=hospital_id,
-        )
+        # Only an Elite request can skip the manager, so only it needs the rules
+        # up front; the manager approval re-runs them for everyone else. Use the
+        # service client, as that approval does: the doctor's RLS view hides
+        # draft weeks, and an automatic approval must weigh every slot the
+        # manager would. The result is never returned to the doctor.
+        validation = None
+        fatigue_warnings: list[str] = []
+        if is_elite:
+            from core.database import Database
 
-        fatigue_warnings = [
-            w.code for w in validation.warnings if w.code in FATIGUE_WARNING_CODES
-        ]
-        if is_elite and fatigue_warnings:
-            logger.info(
-                "Elite swap routed to manager review because of fatigue warnings",
-                extra={"slot_id": str(body.slot_id), "warning_codes": fatigue_warnings},
+            svc = Database.get_client()
+            validation = validate_swap_constraints(
+                db=svc,
+                requester_id=str(user_id),
+                target_id=str(body.target_id),
+                slot_id=str(body.slot_id),
+                hospital_id=hospital_id,
             )
+            fatigue_warnings = [
+                w.code for w in validation.warnings if w.code in FATIGUE_WARNING_CODES
+            ]
+            if fatigue_warnings:
+                logger.info(
+                    "Elite swap routed to manager review because of fatigue warnings",
+                    extra={
+                        "slot_id": str(body.slot_id),
+                        "warning_codes": fatigue_warnings,
+                    },
+                )
 
         if is_elite and validation.is_valid and not fatigue_warnings:
             # ── H-03: Atomic Elite auto-approval via RPC (SELECT FOR UPDATE) ──
             # Prevents two Elite doctors from grabbing the same slot simultaneously.
-            from core.database import Database
-
             auto_reason = {
                 "avg_score": avg_score,
                 "completion_pct": completion_pct,
                 "validated_at": datetime.now(timezone.utc).isoformat(),
             }
-            svc = Database.get_client()
             try:
                 rpc_resp = svc.rpc(
                     "auto_approve_shift_swap_atomic",
@@ -372,7 +387,8 @@ async def create_swap_request(
             logger.info(
                 f"Swap request created (pending): requester={user_id} "
                 f"target={body.target_id} slot={body.slot_id} "
-                f"is_elite={is_elite} valid={validation.is_valid}"
+                f"is_elite={is_elite} "
+                f"valid={validation.is_valid if validation else None}"
             )
 
         return _enrich_swap_rows(db, [record], hospital_id)[0]
@@ -500,7 +516,9 @@ async def available_doctors_for_slot(
 
     slot_resp = (
         db.table("schedule_slots")
-        .select("id, doctor_id, slot_date, team_id, schedules!inner(hospital_id)")
+        .select(
+            "id, doctor_id, slot_date, team_id, schedules!inner(hospital_id, status)"
+        )
         .eq("id", str(slot_id))
         .limit(1)
         .execute()
@@ -515,6 +533,13 @@ async def available_doctors_for_slot(
             status_code=403,
             detail="Access denied: slot does not belong to your hospital",
         )
+
+    # Managers plan swaps inside drafts; anyone else only sees published weeks.
+    if (
+        current_user.get("role") != "manager"
+        and slot["schedules"].get("status") != "published"
+    ):
+        raise HTTPException(status_code=404, detail="Schedule slot not found")
 
     if not slot.get("team_id"):
         raise HTTPException(

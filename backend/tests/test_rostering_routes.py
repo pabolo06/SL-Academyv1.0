@@ -199,6 +199,58 @@ class TestGetAvailableDoctors:
             )
         assert resp.status_code == 400
 
+    def test_get_available_doctors_forbidden_to_doctors(self):
+        """Busy doctors include draft weeks, so only managers may ask — 403."""
+        _override_user(MOCK_DOCTOR)
+        _override_db()
+        patches = _auth_patches(MOCK_DOCTOR)
+        with patches[0], patches[1]:
+            with patch("services.rostering_service.RosteringService") as MockSvc:
+                resp = client.get(
+                    "/api/rostering/available-doctors",
+                    params={"slot_date": "2026-05-10", "shift": "morning"},
+                )
+        assert resp.status_code == 403
+        MockSvc.assert_not_called()
+
+
+# ── OSLO-29: drafts stay with the manager ───────────────────────────────────
+
+
+class TestGetScheduleDrafts:
+    def setup_method(self):
+        _clear_overrides()
+
+    def teardown_method(self):
+        _clear_overrides()
+
+    def _get_schedule_as(self, user: dict, doctor_id: str):
+        _override_user(user)
+        _override_db()
+        patches = _auth_patches(user)
+        with patches[0], patches[1]:
+            with patch("services.rostering_service.RosteringService") as MockSvc:
+                MockSvc.return_value.get_doctor_schedule = AsyncMock(return_value=[])
+                resp = client.get(
+                    "/api/rostering/schedule",
+                    params={
+                        "doctor_id": doctor_id,
+                        "start_date": "2026-05-01",
+                        "end_date": "2026-05-31",
+                    },
+                )
+        return resp, MockSvc.return_value.get_doctor_schedule
+
+    def test_doctor_reads_published_weeks_only(self):
+        resp, get_schedule = self._get_schedule_as(MOCK_DOCTOR, "doc-1")
+        assert resp.status_code == 200
+        assert get_schedule.await_args.kwargs["include_drafts"] is False
+
+    def test_manager_keeps_draft_weeks(self):
+        resp, get_schedule = self._get_schedule_as(MOCK_MANAGER, "doc-1")
+        assert resp.status_code == 200
+        assert get_schedule.await_args.kwargs["include_drafts"] is True
+
 
 # ── POST /api/rostering/swaps ─────────────────────────────────────────────────
 

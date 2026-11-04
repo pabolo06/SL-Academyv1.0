@@ -960,3 +960,33 @@ def test_month_scope_team_returns_empty_when_the_doctor_has_no_team() -> None:
 
     assert response.status_code == 200
     assert response.json() == []
+
+
+# ── OSLO-29: the weekly view is the manager's draft workspace ────────────────
+
+
+def test_weekly_schedule_is_forbidden_to_doctors_before_any_query() -> None:
+    db, calls = _recording_db(
+        {"schedules": [{"id": "70000000-0000-0000-0000-00000000000a", "status": "draft"}]}
+    )
+    app.dependency_overrides[get_current_user] = lambda: DOCTOR
+    app.dependency_overrides[get_db] = lambda: db
+
+    response = _authenticated_get("/api/schedule?week_start=2026-10-05", DOCTOR)
+
+    assert response.status_code == 403
+    # No read of the draft and, for a missing week, no INSERT attempt either.
+    assert calls == []
+    db.table.assert_not_called()
+
+
+def test_weekly_schedule_is_forbidden_to_doctors_for_a_missing_week() -> None:
+    db, calls = _recording_db({"schedules": []})
+    app.dependency_overrides[get_current_user] = lambda: DOCTOR
+    app.dependency_overrides[get_db] = lambda: db
+
+    response = _authenticated_get("/api/schedule?week_start=2030-01-07", DOCTOR)
+
+    assert response.status_code == 403
+    assert not any(call[1] == "insert" for call in calls)
+    db.table.assert_not_called()

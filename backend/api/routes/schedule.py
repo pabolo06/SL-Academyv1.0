@@ -824,6 +824,12 @@ async def get_schedule(
 
     - **week_start**: Start date of week (should be Monday)
     """
+    # The weekly view returns drafts and creates missing weeks: it is the
+    # manager's workspace. Doctors read published weeks through /month,
+    # /my-shifts and /my-next-shift, so they never reach the INSERT below.
+    if current_user.get("role") != "manager":
+        raise HTTPException(status_code=403, detail="Only managers can view draft schedules")
+
     try:
         week_date = datetime.strptime(week_start, "%Y-%m-%d").date()
         week_monday = get_week_start(week_date)
