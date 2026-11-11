@@ -108,8 +108,10 @@ export interface OnCallAssignment {
   id: string;
   specialty_id: string;
   specialty_name: string;
+  specialty_is_active?: boolean;
   contact_id: string;
   contact_name: string;
+  contact_is_active?: boolean;
   phone: string;
   crm?: string | null;
   starts_at: string;
@@ -120,6 +122,7 @@ export interface OnCallAssignment {
 export interface OnCallNowEntry {
   specialty_id: string;
   specialty_name: string;
+  specialty_is_active?: boolean;
   /** Vazio = especialidade sem cobertura agora (diferente de não cadastrada). */
   on_call: OnCallAssignment[];
 }

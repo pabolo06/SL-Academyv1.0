@@ -475,8 +475,10 @@ class OnCallAssignmentResponse(BaseModel):
     id: UUID
     specialty_id: UUID
     specialty_name: str
+    specialty_is_active: bool
     contact_id: UUID
     contact_name: str
+    contact_is_active: bool
     phone: str
     crm: Optional[str] = None
     starts_at: datetime
@@ -494,6 +496,7 @@ class OnCallNowEntry(BaseModel):
 
     specialty_id: UUID
     specialty_name: str
+    specialty_is_active: bool
     # Vazio quando ninguém está de sobreaviso: a tela precisa dizer "sem
     # cobertura" em vez de omitir a especialidade, senão o plantonista não
     # distingue "não tem" de "não cadastraram".

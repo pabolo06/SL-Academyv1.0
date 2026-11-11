@@ -308,6 +308,64 @@ class TestGetNow:
 # ── Roster window ────────────────────────────────────────────────────────────
 
 
+@pytest.mark.parametrize(
+    "contact_active,specialty_active",
+    [(False, True), (True, False), (False, False), (True, True)],
+)
+def test_inactive_links_remain_visible_and_flagged_in_both_views(
+    contact_active, specialty_active
+):
+    service = OnCallService(
+        db=_db(
+            {
+                "hospitals": [{"timezone": "America/Sao_Paulo"}],
+                "on_call_specialties": [_specialty(is_active=specialty_active)],
+                "on_call_contacts": [_contact(is_active=contact_active)],
+                "on_call_assignments": [
+                    _assignment(
+                        "2026-09-20T00:00:00+00:00", "2026-09-21T00:00:00+00:00"
+                    )
+                ],
+            }
+        ),
+        admin_db=_db({}),
+    )
+    start = datetime(2026, 9, 20, tzinfo=timezone.utc)
+    end = start + timedelta(days=1)
+    roster = service.list_assignments(hospital_id=HOSPITAL_ID, start=start, end=end)
+    now = service.get_now(hospital_id=HOSPITAL_ID, as_of=start + timedelta(hours=12))
+    assert len(roster) == 1
+    assert now["specialties"][0]["specialty_is_active"] is specialty_active
+    assert now["specialties"][0]["on_call"] == roster
+    assert roster[0]["contact_is_active"] is contact_active
+    assert roster[0]["specialty_is_active"] is specialty_active
+
+
+@pytest.mark.parametrize(
+    "deleted_table", ["on_call_contacts", "on_call_specialties", "on_call_assignments"]
+)
+def test_soft_deleted_links_are_omitted_from_both_views(deleted_table):
+    tables = {
+        "hospitals": [{"timezone": "America/Sao_Paulo"}],
+        "on_call_specialties": [_specialty(is_active=False)],
+        "on_call_contacts": [_contact(is_active=False)],
+        "on_call_assignments": [
+            _assignment("2026-09-20T00:00:00+00:00", "2026-09-21T00:00:00+00:00")
+        ],
+    }
+    tables[deleted_table][0]["deleted_at"] = "2026-09-19T00:00:00+00:00"
+    service = OnCallService(db=_db(tables), admin_db=_db({}))
+    start = datetime(2026, 9, 20, tzinfo=timezone.utc)
+    assert (
+        service.list_assignments(
+            hospital_id=HOSPITAL_ID, start=start, end=start + timedelta(days=1)
+        )
+        == []
+    )
+    now = service.get_now(hospital_id=HOSPITAL_ID, as_of=start + timedelta(hours=12))
+    assert all(entry["on_call"] == [] for entry in now["specialties"])
+
+
 class TestListAssignments:
     def _service(self, assignments: list[dict]):
         return OnCallService(

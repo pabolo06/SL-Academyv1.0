@@ -38,6 +38,11 @@ function ContactCard({ assignment, timeZone }: { assignment: OnCallAssignment; t
           <h3 className="text-xl font-black text-[#041329] dark:text-white tracking-tighter">
             {assignment.contact_name}
           </h3>
+          {assignment.contact_is_active === false && (
+            <p className="text-sm font-bold text-amber-800 dark:text-amber-300">
+              Contato inativo. Confirme a cobertura com a gestão.
+            </p>
+          )}
           <p className="text-2xl font-black text-[#00dce5] tracking-tight">
             {formatPhone(assignment.phone)}
           </p>
@@ -130,7 +135,7 @@ export default function OnCallPage() {
               Sobreaviso
             </h1>
             <p className="mt-2 text-sm font-semibold text-[#44474d] dark:text-slate-300 max-w-2xl">
-              Equipe médica de apoio disponível agora. Toque em Ligar para falar direto com o
+              Escala da equipe médica de apoio. Toque em Ligar para falar direto com o
               especialista de plantão.
             </p>
           </div>
@@ -178,6 +183,11 @@ export default function OnCallPage() {
                   <h2 className="text-xs font-black text-[#041329] dark:text-white uppercase tracking-[0.25em]">
                     {entry.specialty_name}
                   </h2>
+                  {entry.specialty_is_active === false && (
+                    <span className="text-sm font-bold text-amber-800 dark:text-amber-300">
+                      Especialidade inativa
+                    </span>
+                  )}
                 </div>
 
                 {entry.on_call.length === 0 ? (
@@ -218,9 +228,15 @@ export default function OnCallPage() {
                     <span className="text-[10px] font-black text-[#E9C349] uppercase tracking-widest">
                       {assignment.specialty_name}
                     </span>
+                    {assignment.specialty_is_active === false && (
+                      <p className="text-sm font-bold text-amber-800 dark:text-amber-300">Especialidade inativa</p>
+                    )}
                     <p className="text-base font-black text-[#041329] dark:text-white tracking-tight">
                       {assignment.contact_name}
                     </p>
+                    {assignment.contact_is_active === false && (
+                      <p className="text-sm font-bold text-amber-800 dark:text-amber-300">Contato inativo</p>
+                    )}
                   </div>
                   <span className="text-[11px] font-black text-[#76849f] dark:text-slate-400 uppercase tracking-widest">
                     {formatPeriod(assignment, timeZone)}

@@ -893,9 +893,15 @@ export default function ManagerOnCallPage() {
                     <span className="text-[10px] font-black text-[#E9C349] uppercase tracking-widest">
                       {assignment.specialty_name}
                     </span>
+                    {assignment.specialty_is_active === false && (
+                      <p className="text-sm font-bold text-amber-800 dark:text-amber-300">Especialidade inativa</p>
+                    )}
                     <p className="text-base font-black text-[#041329] dark:text-white tracking-tight">
                       {assignment.contact_name}
                     </p>
+                    {assignment.contact_is_active === false && (
+                      <p className="text-sm font-bold text-amber-800 dark:text-amber-300">Contato inativo</p>
+                    )}
                     <p className="text-[11px] font-black text-[#76849f] dark:text-slate-400 uppercase tracking-widest">
                       {formatPeriod(assignment, timeZone)}
                     </p>

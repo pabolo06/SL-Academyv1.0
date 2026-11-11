@@ -635,9 +635,12 @@ class OnCallService:
             {
                 "specialty_id": specialty["id"],
                 "specialty_name": specialty["name"],
+                "specialty_is_active": specialty["is_active"],
                 "on_call": by_specialty.get(str(specialty["id"]), []),
             }
-            for specialty in self.list_specialties(hospital_id=hospital_id, include_inactive=False)
+            for specialty in self.list_specialties(
+                hospital_id=hospital_id, include_inactive=True
+            )
         ]
 
         return {
@@ -671,8 +674,10 @@ class OnCallService:
                     "id": row["id"],
                     "specialty_id": row["specialty_id"],
                     "specialty_name": specialty["name"],
+                    "specialty_is_active": specialty["is_active"],
                     "contact_id": row["contact_id"],
                     "contact_name": contact["full_name"],
+                    "contact_is_active": contact["is_active"],
                     "phone": contact["phone"],
                     "crm": contact.get("crm"),
                     "starts_at": row["starts_at"],
