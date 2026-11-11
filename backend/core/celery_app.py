@@ -64,6 +64,7 @@ celery_app.conf.include = [
     "tasks.watcher_tasks",
     "tasks.invite_resend_tasks",
     "tasks.micro_learning_tasks",
+    "tasks.account_deletion_tasks",
 ]
 
 # ── Celery Beat: periodic task schedule ──────────────────────────────────────
@@ -71,6 +72,10 @@ celery_app.conf.include = [
 # Automatic Watcher routines remain disabled. Invite resend maintenance is
 # operational cleanup only and never calls Supabase Auth or emits a new link.
 celery_app.conf.beat_schedule = {
+    "account-deletion-audit-delivery": {
+        "task": "tasks.account_deletion_tasks.deliver_audits",
+        "schedule": crontab(minute="*"),
+    },
     "invite-resend-operational-cleanup": {
         "task": "tasks.invite_resend_tasks.cleanup_invite_resend_operations",
         "schedule": crontab(minute="*/15"),

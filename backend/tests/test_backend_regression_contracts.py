@@ -249,7 +249,6 @@ class TestAccountDeletionIdempotency:
                 response=response,
                 current_user=SESSION,
                 admin_db=admin_db,
-                logger_service=MagicMock(),
             )
 
         assert result["success"] is True

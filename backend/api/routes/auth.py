@@ -21,6 +21,9 @@ from services.account_deletion_service import (
     AccountDeletionDependencyUnavailable,
     AccountDeletionInProgress,
     claim_account_deletion,
+    prepare_account_deletion_audit,
+    complete_account_deletion_with_audit,
+    record_account_deletion_cleanup,
     mark_account_deletion,
 )
 from utils.audit_logger import AuditLogger, audit_logger
@@ -706,14 +709,13 @@ async def delete_user_account(
     response: Response,
     current_user: dict = Depends(get_current_user),
     admin_db: Client = Depends(get_admin_db),
-    logger_service: AuditLogger = Depends(get_audit_logger),
 ):
     """
     Permanently delete user account and all personal data (GDPR Right to be Forgotten).
 
     A durable global session revocation is persisted before data cleanup. The
     operation is recoverable and is marked completed only after cleanup, Auth
-    deletion, audit logging, and operation persistence succeed.
+    deletion and durable audit enqueue succeed. Audit delivery is retried separately.
 
     This action is IRREVERSIBLE.
 
@@ -809,8 +811,12 @@ async def delete_user_account(
             },
         )
 
-    step_error_code = "ACCOUNT_DELETION_CLEANUP_FAILED"
+    step_error_code = "ACCOUNT_DELETION_AUDIT_UNAVAILABLE"
     try:
+        prepare_account_deletion_audit(
+            admin_db, operation_id, current_user["hospital_id"]
+        )
+        step_error_code = "ACCOUNT_DELETION_CLEANUP_FAILED"
         # 2. Delete all test attempts
         test_attempts_response = (
             admin_db.table("test_attempts").delete().eq("profile_id", user_id).execute()
@@ -855,6 +861,14 @@ async def delete_user_account(
         if not profile_response.data:
             logger.info("Account profile was already absent during deletion.")
 
+        step_error_code = "ACCOUNT_DELETION_AUDIT_UNAVAILABLE"
+        record_account_deletion_cleanup(
+            admin_db,
+            operation_id,
+            test_attempts_count,
+            doubts_count,
+            answered_doubts_count,
+        )
         step_error_code = "ACCOUNT_DELETION_AUTH_FAILED"
         try:
             admin_db.auth.admin.delete_user(user_id)
@@ -866,15 +880,14 @@ async def delete_user_account(
                 raise
             logger.info("Auth account was already absent during deletion.")
 
-        await logger_service.log_account_deletion(
-            user_id=None,
-            hospital_id=current_user["hospital_id"],
-            test_attempts_deleted=test_attempts_count,
-            doubts_deleted=doubts_count,
-            doubts_anonymized=answered_doubts_count,
+        step_error_code = "ACCOUNT_DELETION_AUDIT_UNAVAILABLE"
+        complete_account_deletion_with_audit(
+            admin_db,
+            operation_id,
+            test_attempts_count,
+            doubts_count,
+            answered_doubts_count,
         )
-
-        mark_account_deletion(admin_db, operation_id, "completed")
         session_manager.destroy_session(response)
 
         return {
@@ -887,7 +900,7 @@ async def delete_user_account(
             },
         }
 
-    except SessionDependencyUnavailable as exc:
+    except (SessionDependencyUnavailable, AccountDeletionDependencyUnavailable) as exc:
         try:
             mark_account_deletion(admin_db, operation_id, "failed", step_error_code)
         except AccountDeletionDependencyUnavailable:

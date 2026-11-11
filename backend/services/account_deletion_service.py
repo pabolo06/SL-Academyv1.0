@@ -16,6 +16,59 @@ class AccountDeletionInProgress(RuntimeError):
     """Raised when another request already owns the deletion operation."""
 
 
+def _confirm_audit_rpc(db: Client, name: str, payload: dict) -> None:
+    try:
+        if db.rpc(name, payload).execute().data is not True:
+            raise AccountDeletionDependencyUnavailable("Deletion audit not confirmed")
+    except Exception as exc:
+        raise AccountDeletionDependencyUnavailable(
+            "Deletion audit unavailable"
+        ) from exc
+
+
+def prepare_account_deletion_audit(
+    db: Client, operation_id: str, hospital_id: str
+) -> None:
+    _confirm_audit_rpc(
+        db,
+        "prepare_account_deletion_audit",
+        {
+            "p_operation_id": operation_id,
+            "p_hospital_id": hospital_id,
+        },
+    )
+
+
+def complete_account_deletion_with_audit(
+    db: Client, operation_id: str, attempts: int, doubts: int, anonymized: int
+) -> None:
+    _confirm_audit_rpc(
+        db,
+        "complete_account_deletion_with_audit",
+        {
+            "p_operation_id": operation_id,
+            "p_test_attempts_deleted": attempts,
+            "p_doubts_deleted": doubts,
+            "p_doubts_anonymized": anonymized,
+        },
+    )
+
+
+def record_account_deletion_cleanup(
+    db: Client, operation_id: str, attempts: int, doubts: int, anonymized: int
+) -> None:
+    _confirm_audit_rpc(
+        db,
+        "record_account_deletion_cleanup",
+        {
+            "p_operation_id": operation_id,
+            "p_test_attempts_deleted": attempts,
+            "p_doubts_deleted": doubts,
+            "p_doubts_anonymized": anonymized,
+        },
+    )
+
+
 def _first_row(response: object) -> Optional[dict]:
     data = getattr(response, "data", None)
     if isinstance(data, list):

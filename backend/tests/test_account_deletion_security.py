@@ -22,8 +22,10 @@ for _key, _value in {
 from api.routes import admin  # noqa: E402
 from api.routes.auth import delete_user_account  # noqa: E402
 from services.account_deletion_service import (  # noqa: E402
+    AccountDeletionDependencyUnavailable,
     AccountDeletionInProgress,
     claim_account_deletion,
+    prepare_account_deletion_audit,
 )
 from utils.session import (  # noqa: E402
     SessionDependencyUnavailable,
@@ -37,6 +39,81 @@ MANAGER = {
     "hospital_id": "hospital-1",
     "role": "manager",
 }
+
+
+@pytest.mark.parametrize("data", [None, False, [], {}])
+def test_deletion_requires_positive_confirmation_of_durable_audit(data):
+    db = MagicMock()
+    db.rpc.return_value.execute.return_value.data = data
+    with pytest.raises(AccountDeletionDependencyUnavailable):
+        prepare_account_deletion_audit(db, "operation-1", "hospital-1")
+
+
+@pytest.mark.asyncio
+async def test_deletion_prepares_durable_audit_before_any_cleanup():
+    events = []
+    db = MagicMock()
+    db.table.return_value.delete.return_value.eq.return_value.execute.side_effect = (
+        lambda: (events.append("delete") or SimpleNamespace(data=[{}]))
+    )
+    db.table.return_value.update.return_value.eq.return_value.execute.return_value = (
+        SimpleNamespace(data=[{}])
+    )
+    db.auth.admin.delete_user.side_effect = lambda _: events.append("auth")
+    request = Request({"type": "http", "headers": []})
+    with (
+        patch("api.routes.auth.validate_mutation_source"),
+        patch("api.routes.auth.session_manager.revoke_user_sessions"),
+        patch("api.routes.auth.session_manager.destroy_session") as destroy,
+        patch(
+            "api.routes.auth.claim_account_deletion",
+            return_value={"id": "operation-1", "claimed": True, "status": "processing"},
+        ),
+        patch(
+            "api.routes.auth.prepare_account_deletion_audit",
+            side_effect=lambda *_: events.append("prepare"),
+        ),
+        patch(
+            "api.routes.auth.complete_account_deletion_with_audit",
+            side_effect=lambda *_: events.append("complete"),
+        ) as complete,
+        patch(
+            "api.routes.auth.record_account_deletion_cleanup",
+            side_effect=lambda *_: events.append("record"),
+        ),
+    ):
+        result = await delete_user_account(request, Response(), MANAGER, db)
+    assert result["success"] is True
+    assert events[0] == "prepare"
+    assert events[-2:] == ["auth", "complete"]
+    assert events.index("record") < events.index("auth")
+    complete.assert_called_once_with(db, "operation-1", 1, 1, 1)
+    destroy.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_outbox_unavailable_stops_before_deleting_user_data():
+    db = MagicMock()
+    with (
+        patch("api.routes.auth.validate_mutation_source"),
+        patch("api.routes.auth.session_manager.revoke_user_sessions"),
+        patch(
+            "api.routes.auth.claim_account_deletion",
+            return_value={"id": "operation-1", "claimed": True, "status": "processing"},
+        ),
+        patch(
+            "api.routes.auth.prepare_account_deletion_audit",
+            side_effect=AccountDeletionDependencyUnavailable,
+        ),
+        patch("api.routes.auth.mark_account_deletion"),
+    ):
+        with pytest.raises(HTTPException) as error:
+            await delete_user_account(
+                Request({"type": "http", "headers": []}), Response(), MANAGER, db
+            )
+    assert error.value.detail["code"] == "ACCOUNT_DELETION_AUDIT_UNAVAILABLE"
+    db.table.assert_not_called()
+    db.auth.admin.delete_user.assert_not_called()
 
 
 class _Query:
@@ -201,7 +278,6 @@ async def test_account_deletion_stops_before_cleanup_when_global_revocation_fail
                 response=Response(),
                 current_user={**MANAGER, "user_id": "user-1"},
                 admin_db=admin_db,
-                logger_service=MagicMock(),
             )
 
     assert error.value.status_code == 503
@@ -241,7 +317,6 @@ async def test_account_deletion_stops_when_operation_is_not_claimed() -> None:
                 response=Response(),
                 current_user={**MANAGER, "user_id": "user-1"},
                 admin_db=admin_db,
-                logger_service=MagicMock(),
             )
 
     assert error.value.status_code == 409
